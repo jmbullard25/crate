@@ -102,6 +102,8 @@ struct MediaItem: Identifiable, Codable, Hashable {
     var catalogNumber: String = ""
     var genre: String = ""
     var condition: MediaCondition = .unknown
+    var sleeveCondition: MediaCondition = .unknown
+    var discogsID: Int?
     var location: String = ""
     var notes: String = ""
     var rating: Int = 0
@@ -129,6 +131,8 @@ struct MediaItem: Identifiable, Codable, Hashable {
         catalogNumber = try c.decodeIfPresent(String.self, forKey: .catalogNumber) ?? ""
         genre = try c.decodeIfPresent(String.self, forKey: .genre) ?? ""
         condition = (try? c.decodeIfPresent(MediaCondition.self, forKey: .condition)) ?? .unknown
+        sleeveCondition = (try? c.decodeIfPresent(MediaCondition.self, forKey: .sleeveCondition)) ?? .unknown
+        discogsID = try c.decodeIfPresent(Int.self, forKey: .discogsID)
         location = try c.decodeIfPresent(String.self, forKey: .location) ?? ""
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         rating = try c.decodeIfPresent(Int.self, forKey: .rating) ?? 0
@@ -144,6 +148,7 @@ struct MediaItem: Identifiable, Codable, Hashable {
     var sortArtist: String { Self.sortKey(artist) }
     var sortYear: Int { year ?? 0 }
     var formatName: String { format.name }
+    var discogsURL: URL? { discogsID.map { URL(string: "https://www.discogs.com/release/\($0)")! } }
 
     /// "The Beatles" sorts under B, like a record store bin.
     private static func sortKey(_ s: String) -> String {

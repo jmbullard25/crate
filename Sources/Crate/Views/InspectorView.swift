@@ -57,7 +57,11 @@ private struct ItemDetailForm: View {
             }
 
             Section("Your Copy") {
-                Picker("Condition", selection: $item.condition) {
+                Picker(item.format == .vinyl || item.format == .cassette || item.format == .cd ? "Media" : "Condition",
+                       selection: $item.condition) {
+                    ForEach(MediaCondition.allCases) { Text($0.name).tag($0) }
+                }
+                Picker("Sleeve / Case", selection: $item.sleeveCondition) {
                     ForEach(MediaCondition.allCases) { Text($0.name).tag($0) }
                 }
                 TextField("Shelf / Location", text: $item.location, prompt: Text("e.g. Living room, Crate 3"))
@@ -65,6 +69,11 @@ private struct ItemDetailForm: View {
                 LabeledContent("Rating") { RatingControl(rating: $item.rating) }
                 LabeledContent("Added") {
                     Text(item.dateAdded, format: .dateTime.day().month().year())
+                }
+                if let url = item.discogsURL {
+                    LabeledContent("Discogs") {
+                        Link("View Release", destination: url)
+                    }
                 }
             }
 

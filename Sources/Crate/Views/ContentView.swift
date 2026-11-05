@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var sidebar: SidebarItem? = .all
     @State private var selection = Set<UUID>()
     @State private var query = ""
+    @State private var importResult: LibraryStore.ImportSummary?
     @State private var sortOrder = [KeyPathComparator(\MediaItem.sortArtist), KeyPathComparator(\MediaItem.sortTitle)]
 
     private var section: SidebarItem { sidebar ?? .all }
@@ -38,8 +39,22 @@ struct ContentView: View {
                 selection = [newID]
             }
         }
-        .fileExporter(isPresented: $ui.isExporting, document: CSVDocument(text: store.exportCSV()),
+        .fileExporter(isPresented: $ui.isExporting, document: ui.isExporting ? CSVDocument(text: store.exportCSV()) : nil,
                       contentType: .commaSeparatedText, defaultFilename: "Crate Collection") { _ in }
+        .fileImporter(isPresented: $ui.isImporting, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+            if case .success(let url) = result { ui.pendingImport = url }
+        }
+        .onChange(of: ui.pendingImport, initial: true) {
+            guard let url = ui.pendingImport else { return }
+            ui.pendingImport = nil
+            importResult = store.importDiscogs(from: url, undoManager: undoManager)
+            if (importResult?.added ?? 0) > 0 { sidebar = .all }
+        }
+        .alert(importResult?.title ?? "", isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(importResult?.message ?? "")
+        }
         .alert("Library Problem", isPresented: Binding(get: { store.loadError != nil }, set: { if !$0 { store.loadError = nil } })) {
             Button("OK") {}
         } message: {

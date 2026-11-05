@@ -10,12 +10,25 @@ enum ViewMode: String { case grid, list }
 final class UIState {
     var isAddingItem = false
     var isExporting = false
+    var isImporting = false
+    /// A CSV handed to the app (menu, Finder "Open With", or dropped on the Dock icon) waiting to be imported.
+    var pendingImport: URL?
     var showInspector = true
     var viewMode: ViewMode = .grid
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var onTerminate: (() -> Void)?
+    /// Files opened before the window is ready are buffered until it is.
+    var pendingURLs: [URL] = []
+    var onOpen: (([URL]) -> Void)? {
+        didSet { if let onOpen, !pendingURLs.isEmpty { onOpen(pendingURLs); pendingURLs = [] } }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let onOpen { onOpen(urls) } else { pendingURLs += urls }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Launched as a bare SwiftPM binary we still want a proper Dock icon and focus.
         NSApp.setActivationPolicy(.regular)
@@ -50,6 +63,11 @@ struct CrateApp: App {
                 .environment(ui)
                 .frame(minWidth: 860, minHeight: 520)
                 .onAppear {
+                    appDelegate.onOpen = { [ui] urls in
+                        MainActor.assumeIsolated {
+                            if let csv = urls.first(where: { $0.pathExtension.lowercased() == "csv" }) { ui.pendingImport = csv }
+                        }
+                    }
                     appDelegate.onTerminate = { [store] in
                         MainActor.assumeIsolated {
                             store.saveNow()
@@ -65,6 +83,8 @@ struct CrateApp: App {
                     .keyboardShortcut("n")
             }
             CommandGroup(replacing: .importExport) {
+                Button("Import Discogs Collection…") { ui.isImporting = true }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
                 Button("Export Collection as CSV…") { ui.isExporting = true }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Button("Show Library in Finder") {
