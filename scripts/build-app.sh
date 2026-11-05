@@ -1,0 +1,41 @@
+#!/bin/zsh
+# Builds Crate.app into ./build. Works with just the Command Line Tools (no Xcode needed).
+set -euo pipefail
+cd "${0:A:h}/.."
+
+SDK_DIR=/Library/Developer/CommandLineTools/SDKs
+# The newest CLT SDKs implement @State as a macro whose plugin ships only with Xcode,
+# so prefer the macOS 26 SDK when building without Xcode.
+if ! xcode-select -p | grep -q Xcode.app && [[ -d $SDK_DIR/MacOSX26.sdk ]]; then
+  export SDKROOT=$SDK_DIR/MacOSX26.sdk
+fi
+
+swift build -c release
+APP=build/Crate.app
+rm -rf $APP
+mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+cp .build/release/Crate $APP/Contents/MacOS/Crate
+[[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns $APP/Contents/Resources/
+
+cat > $APP/Contents/Info.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Crate</string>
+  <key>CFBundleDisplayName</key><string>Crate</string>
+  <key>CFBundleIdentifier</key><string>com.michaelbullard.crate</string>
+  <key>CFBundleExecutable</key><string>Crate</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.lifestyle</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - $APP >/dev/null 2>&1 || true
+echo "Built $APP"
