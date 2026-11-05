@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SidebarView: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     @Binding var selection: SidebarItem?
 
     var body: some View {

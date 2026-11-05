@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @Environment(LibraryStore.self) private var store
-    @Environment(UIState.self) private var ui
+    private var store: LibraryStore { .shared }
+    private var ui: UIState { .shared }
     @Environment(\.undoManager) private var undoManager
 
     @State private var sidebar: SidebarItem? = .all
@@ -219,7 +219,7 @@ struct ContentView: View {
 // MARK: - Context menu (shared by grid and list)
 
 struct ItemContextMenu: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     let ids: Set<UUID>
     @Binding var selection: Set<UUID>
     let onDelete: (Set<UUID>) -> Void

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Cover art, or a format-tinted placeholder that still tells you what the item is.
 struct ArtworkView: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     let item: MediaItem
     var cornerRadius: CGFloat = 8
 

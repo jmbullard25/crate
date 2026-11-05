@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 struct CoverGridView: View {
-    @Environment(LibraryStore.self) private var store
-    @Environment(UIState.self) private var ui
+    private var store: LibraryStore { .shared }
+    private var ui: UIState { .shared }
     let items: [MediaItem]
     @Binding var selection: Set<UUID>
     let onDelete: (Set<UUID>) -> Void

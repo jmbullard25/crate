@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct InspectorView: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     let selection: Set<UUID>
 
     var body: some View {
@@ -23,12 +23,18 @@ struct InspectorView: View {
 // MARK: - Single item
 
 private struct ItemDetailForm: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     @Binding var item: MediaItem
     @State private var isDropTargeted = false
     @State private var isPickingImage = false
 
     var body: some View {
+        // Suggestion lists are computed here, not inside .textInputSuggestions: that content is
+        // rendered in a separate popup that can't see the environment, so reading `store` there crashes.
+        let artistSuggestions = matches(\.artist, current: item.artist)
+        let labelSuggestions = matches(\.label, current: item.label)
+        let genreSuggestions = matches(\.genre, current: item.genre)
+        let locationSuggestions = matches(\.location, current: item.location)
         Form {
             Section {
                 artwork
@@ -39,7 +45,7 @@ private struct ItemDetailForm: View {
             Section {
                 TextField("Title", text: $item.title)
                 TextField(item.format.creatorLabel, text: $item.artist)
-                    .textInputSuggestions { suggestions(\.artist, current: item.artist) }
+                    .textInputSuggestions { SuggestionRows(values: artistSuggestions) }
                 Picker("Format", selection: $item.format) {
                     ForEach(MediaFormat.allCases) { f in
                         Label(f.name, systemImage: f.symbol).tag(f)
@@ -50,11 +56,11 @@ private struct ItemDetailForm: View {
 
             Section("Release") {
                 TextField("Label", text: $item.label)
-                    .textInputSuggestions { suggestions(\.label, current: item.label) }
+                    .textInputSuggestions { SuggestionRows(values: labelSuggestions) }
                 TextField("Catalog #", text: $item.catalogNumber)
                 TextField("Barcode", text: $item.barcode)
                 TextField("Genre", text: $item.genre)
-                    .textInputSuggestions { suggestions(\.genre, current: item.genre) }
+                    .textInputSuggestions { SuggestionRows(values: genreSuggestions) }
             }
 
             Section("Your Copy") {
@@ -66,7 +72,7 @@ private struct ItemDetailForm: View {
                     ForEach(MediaCondition.allCases) { Text($0.name).tag($0) }
                 }
                 TextField("Shelf / Location", text: $item.location, prompt: Text("e.g. Living room, Crate 3"))
-                    .textInputSuggestions { suggestions(\.location, current: item.location) }
+                    .textInputSuggestions { SuggestionRows(values: locationSuggestions) }
                 LabeledContent("Rating") { RatingControl(rating: $item.rating) }
                 LabeledContent("Added") {
                     Text(item.dateAdded, format: .dateTime.day().month().year())
@@ -160,11 +166,10 @@ private struct ItemDetailForm: View {
         }
     }
 
-    private func suggestions(_ keyPath: KeyPath<MediaItem, String>, current: String) -> some View {
-        let matches = store.suggestions(for: keyPath)
+    private func matches(_ keyPath: KeyPath<MediaItem, String>, current: String) -> [String] {
+        Array(store.suggestions(for: keyPath)
             .filter { current.isEmpty || ($0.localizedCaseInsensitiveContains(current) && $0 != current) }
-            .prefix(8)
-        return ForEach(Array(matches), id: \.self) { Text($0).textInputCompletion($0) }
+            .prefix(8))
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -195,6 +200,14 @@ private struct ItemDetailForm: View {
 
     private func pasteImage() {
         if let image = NSImage(pasteboard: .general) { store.setArtwork(image, for: item.id) }
+    }
+}
+
+/// Autocomplete rows built only from plain values (see the note in ItemDetailForm.body).
+struct SuggestionRows: View {
+    let values: [String]
+    var body: some View {
+        ForEach(values, id: \.self) { Text($0).textInputCompletion($0) }
     }
 }
 
@@ -231,7 +244,7 @@ struct RatingControl: View {
 // MARK: - Nothing selected: an at-a-glance overview
 
 private struct CollectionSummary: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
 
     var body: some View {
         let owned = store.items.filter { !$0.isWishlist }
@@ -289,11 +302,12 @@ private struct CollectionSummary: View {
 // MARK: - Multiple items
 
 private struct MultiSelectionPanel: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     let ids: Set<UUID>
     @State private var location = ""
 
     var body: some View {
+        let locations = store.locations
         let items = ids.compactMap(store.item)
         Form {
             Section {
@@ -323,9 +337,7 @@ private struct MultiSelectionPanel: View {
                 }
                 HStack {
                     TextField("Shelf / Location", text: $location)
-                        .textInputSuggestions {
-                            ForEach(store.locations, id: \.self) { Text($0).textInputCompletion($0) }
-                        }
+                        .textInputSuggestions { SuggestionRows(values: locations) }
                         .onSubmit(applyLocation)
                     Button("Apply", action: applyLocation).disabled(location.isEmpty)
                 }

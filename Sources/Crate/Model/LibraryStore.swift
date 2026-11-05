@@ -25,6 +25,7 @@ enum SidebarItem: Hashable {
 @MainActor
 @Observable
 final class LibraryStore {
+    static let shared = LibraryStore()
     private(set) var items: [MediaItem] = []
     var loadError: String?
 

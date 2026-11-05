@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Fast entry: just the essentials. Everything else lives in the inspector, one click away.
 struct AddItemSheet: View {
-    @Environment(LibraryStore.self) private var store
+    private var store: LibraryStore { .shared }
     @Environment(\.dismiss) private var dismiss
 
     let defaultFormat: MediaFormat
@@ -17,6 +17,13 @@ struct AddItemSheet: View {
     @State private var lastAdded: String?
     @FocusState private var titleFocused: Bool
 
+    // Computed outside .textInputSuggestions, whose popup can't read the environment.
+    private var artistSuggestions: [String] {
+        Array(store.suggestions(for: \.artist)
+            .filter { artist.isEmpty || ($0.localizedCaseInsensitiveContains(artist) && $0 != artist) }
+            .prefix(8))
+    }
+
     private var canAdd: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
@@ -30,12 +37,7 @@ struct AddItemSheet: View {
                 TextField("Title", text: $title, prompt: Text("Required"))
                     .focused($titleFocused)
                 TextField(format.creatorLabel, text: $artist)
-                    .textInputSuggestions {
-                        let matches = store.suggestions(for: \.artist)
-                            .filter { artist.isEmpty || ($0.localizedCaseInsensitiveContains(artist) && $0 != artist) }
-                            .prefix(8)
-                        ForEach(Array(matches), id: \.self) { Text($0).textInputCompletion($0) }
-                    }
+                    .textInputSuggestions { SuggestionRows(values: artistSuggestions) }
                 TextField("Year", text: $year, prompt: Text("Optional"))
                     .onChange(of: year) { year = String(year.filter(\.isNumber).prefix(4)) }
                 Toggle("Add to Wishlist (I don't own this yet)", isOn: $wishlist)

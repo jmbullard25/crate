@@ -8,6 +8,7 @@ enum ViewMode: String { case grid, list }
 @MainActor
 @Observable
 final class UIState {
+    static let shared = UIState()
     var isAddingItem = false
     var isExporting = false
     var isImporting = false
@@ -53,14 +54,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct CrateApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var store = LibraryStore()
-    @State private var ui = UIState()
+    // Shared directly rather than through the SwiftUI environment: views hosted outside the main
+    // window's hierarchy (e.g. while an AppKit pop-up menu is open) can't see environment objects,
+    // and a missing @Environment object is a hard crash.
+    private var store: LibraryStore { .shared }
+    private var ui: UIState { .shared }
 
     var body: some Scene {
         Window("Crate", id: "main") {
             ContentView()
-                .environment(store)
-                .environment(ui)
                 .frame(minWidth: 860, minHeight: 520)
                 .onAppear {
                     appDelegate.onOpen = { [ui] urls in
