@@ -239,12 +239,12 @@ final class LibraryStore {
         }
     }
 
-    func importDiscogs(from url: URL, undoManager: UndoManager?) -> ImportSummary {
+    func importCollection(from url: URL, undoManager: UndoManager?) -> ImportSummary {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
-            let result = try DiscogsImport.parse(text, existing: items)
+            let result = try CollectionImport.parse(text, existing: items)
             guard !result.items.isEmpty else { return ImportSummary(added: 0, skipped: result.skippedDuplicates) }
             add(contentsOf: result.items)
             let ids = Set(result.items.map(\.id))
@@ -261,11 +261,11 @@ final class LibraryStore {
     // MARK: CSV export
 
     func exportCSV() -> String {
-        let header = ["Title", "Artist", "Format", "Year", "Label", "Catalog #", "Genre", "Condition", "Sleeve", "Location", "Rating", "Favorite", "Wishlist", "Date Added", "Notes"]
+        let header = ["Title", "Artist", "Format", "Year", "Label", "Catalog #", "Barcode", "Genre", "Condition", "Sleeve", "Location", "Rating", "Favorite", "Wishlist", "Date Added", "Notes"]
         func esc(_ s: String) -> String { "\"\(s.replacingOccurrences(of: "\"", with: "\"\""))\"" }
         let df = ISO8601DateFormatter()
         let rows = items.map { i in
-            [i.title, i.artist, i.format.name, i.year.map(String.init) ?? "", i.label, i.catalogNumber, i.genre,
+            [i.title, i.artist, i.format.name, i.year.map(String.init) ?? "", i.label, i.catalogNumber, i.barcode, i.genre,
              i.condition == .unknown ? "" : i.condition.short,
              i.sleeveCondition == .unknown ? "" : i.sleeveCondition.short, i.location, i.rating > 0 ? String(i.rating) : "",
              i.isFavorite ? "Yes" : "", i.isWishlist ? "Yes" : "", df.string(from: i.dateAdded), i.notes]

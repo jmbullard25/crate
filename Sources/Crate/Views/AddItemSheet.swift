@@ -29,7 +29,7 @@ struct AddItemSheet: View {
             Form {
                 TextField("Title", text: $title, prompt: Text("Required"))
                     .focused($titleFocused)
-                TextField(format.isVideo ? "Director / Studio" : "Artist", text: $artist)
+                TextField(format.creatorLabel, text: $artist)
                     .textInputSuggestions {
                         let matches = store.suggestions(for: \.artist)
                             .filter { artist.isEmpty || ($0.localizedCaseInsensitiveContains(artist) && $0 != artist) }

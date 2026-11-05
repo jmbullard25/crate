@@ -38,7 +38,7 @@ private struct ItemDetailForm: View {
 
             Section {
                 TextField("Title", text: $item.title)
-                TextField(item.format.isVideo ? "Director / Studio" : "Artist", text: $item.artist)
+                TextField(item.format.creatorLabel, text: $item.artist)
                     .textInputSuggestions { suggestions(\.artist, current: item.artist) }
                 Picker("Format", selection: $item.format) {
                     ForEach(MediaFormat.allCases) { f in
@@ -52,6 +52,7 @@ private struct ItemDetailForm: View {
                 TextField("Label", text: $item.label)
                     .textInputSuggestions { suggestions(\.label, current: item.label) }
                 TextField("Catalog #", text: $item.catalogNumber)
+                TextField("Barcode", text: $item.barcode)
                 TextField("Genre", text: $item.genre)
                     .textInputSuggestions { suggestions(\.genre, current: item.genre) }
             }
@@ -100,7 +101,7 @@ private struct ItemDetailForm: View {
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
                     .opacity(isDropTargeted ? 1 : 0)
             }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .top) {
                 if !item.hasArtwork {
                     Text("Drop cover art here")
                         .font(.caption.weight(.medium))

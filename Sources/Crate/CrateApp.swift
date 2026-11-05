@@ -83,7 +83,7 @@ struct CrateApp: App {
                     .keyboardShortcut("n")
             }
             CommandGroup(replacing: .importExport) {
-                Button("Import Discogs Collection…") { ui.isImporting = true }
+                Button("Import Collection…") { ui.isImporting = true }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                 Button("Export Collection as CSV…") { ui.isExporting = true }
                     .keyboardShortcut("e", modifiers: [.command, .shift])

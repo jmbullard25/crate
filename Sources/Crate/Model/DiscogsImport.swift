@@ -1,5 +1,145 @@
 import Foundation
 
+/// Picks the right reader for a collection export by looking at its columns.
+enum CollectionImport {
+    static func parse(_ text: String, existing: [MediaItem]) throws -> DiscogsImport.Result {
+        let header = CSV.parse(String(text.prefix(4000))).first?.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? []
+        if header.contains("product-name") && header.contains("console-name") {
+            return PriceChartingImport.parse(text, existing: existing)
+        }
+        if header.contains("Item ID") || header.contains("Movie Release Year") {
+            return try ICollectImport.parse(text, existing: existing)
+        }
+        return try DiscogsImport.parse(text, existing: existing)
+    }
+}
+
+/// Reads a PriceCharting collection export (video games and hardware) into MediaItems.
+enum PriceChartingImport {
+    static func parse(_ text: String, existing: [MediaItem]) -> DiscogsImport.Result {
+        let rows = CSV.parse(text)
+        let header = rows.first?.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? []
+        let col = Dictionary(header.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // Title + platform + format identifies a copy; counting keeps real duplicates (quantity > 1)
+        // while re-importing the same file adds nothing.
+        var already: [String: Int] = [:]
+        for item in existing where item.format.isGame { already[key(item), default: 0] += 1 }
+
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.dateFormat = "yyyy-MM-dd"
+
+        var items: [MediaItem] = []
+        var skipped = 0
+        for row in rows.dropFirst() where row.contains(where: { !$0.isEmpty }) {
+            func field(_ name: String) -> String {
+                guard let i = col[name], i < row.count else { return "" }
+                return row[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let title = field("product-name")
+            guard !title.isEmpty else { continue }
+            var item = MediaItem(title: title, artist: platformName(field("console-name")),
+                                 format: isHardware(title) ? .gameHardware : .videoGame)
+            if let d = dateFormatter.date(from: field("date-entered")) { item.dateAdded = d }
+            let includes = field("include-string")
+            item.notes = [includes.isEmpty ? nil : "Includes: \(includes)", field("notes").isEmpty ? nil : field("notes")]
+                .compactMap { $0 }.joined(separator: "\n")
+            item.isWishlist = field("folder").lowercased().contains("wish")
+
+            for _ in 0..<max(1, Int(field("quantity")) ?? 1) {
+                let k = key(item)
+                if let n = already[k], n > 0 { already[k] = n - 1; skipped += 1; continue }
+                var copy = item
+                copy.id = UUID()
+                items.append(copy)
+            }
+        }
+        return DiscogsImport.Result(items: items, skippedDuplicates: skipped)
+    }
+
+    private static func key(_ i: MediaItem) -> String { "\(i.title.lowercased())|\(i.artist.lowercased())|\(i.format.rawValue)" }
+
+    static func platformName(_ s: String) -> String {
+        s.replacingOccurrences(of: "Playstation", with: "PlayStation")
+    }
+
+    /// Consoles, controllers and add-ons rather than games.
+    static func isHardware(_ title: String) -> Bool {
+        let t = title.lowercased()
+        return ["console", "controller", "system", "zapper", "light gun", "game genie", "dualshock", "nes max", "nes advantage"]
+            .contains { t.contains($0) }
+    }
+}
+
+/// Reads an iCollect Everything export (Movies collection) into MediaItems.
+enum ICollectImport {
+    static func parse(_ text: String, existing: [MediaItem]) throws -> DiscogsImport.Result {
+        let rows = CSV.parse(text)
+        guard let header = rows.first?.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }), header.contains("Title") else {
+            throw DiscogsImport.ImportError.notDiscogs
+        }
+        let col = Dictionary(header.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // A copy matches if barcode + title match. Counting lets genuine duplicate copies through
+        // while re-importing the same file adds nothing.
+        var already: [String: Int] = [:]
+        for item in existing { already[key(item), default: 0] += 1 }
+
+        var items: [MediaItem] = []
+        var skipped = 0
+        for row in rows.dropFirst() where row.contains(where: { !$0.isEmpty }) {
+            func field(_ name: String) -> String {
+                guard let i = col[name], i < row.count else { return "" }
+                return row[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let formats = field("Format")
+            var item = MediaItem(
+                title: articleFirst(field("Title")),
+                artist: "",
+                format: format(from: formats),
+                year: Int(field("Movie Release Year")).flatMap { $0 > 0 ? $0 : nil }
+            )
+            item.barcode = field("Barcode")
+            item.isWishlist = field("Collection/Wishlist").lowercased().hasPrefix("wish")
+            if formats.contains(",") { item.notes = "Formats: \(formats)" }
+
+            let k = key(item)
+            if let n = already[k], n > 0 {
+                already[k] = n - 1
+                skipped += 1
+                continue
+            }
+            items.append(item)
+        }
+        return DiscogsImport.Result(items: items, skippedDuplicates: skipped)
+    }
+
+    private static func key(_ item: MediaItem) -> String {
+        "\(item.barcode)|\(item.title.lowercased())"
+    }
+
+    /// "Godfather, The" → "The Godfather"
+    static func articleFirst(_ s: String) -> String {
+        for article in ["The", "A", "An"] where s.hasSuffix(", \(article)") {
+            return "\(article) " + s.dropLast(article.count + 2)
+        }
+        return s
+    }
+
+    /// iCollect lists formats like "DVD, VHS"; the first one decides.
+    static func format(from s: String) -> MediaFormat {
+        let first = s.split(separator: ",").first?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        switch first {
+        case "vhs": return .vhs
+        case "dvd", "dvd-r": return .dvd
+        case "blu-ray", "4k ultra hd", "4k": return .bluRay
+        case "laser disc", "laserdisc": return .laserDisc
+        default: return .other
+        }
+    }
+}
+
 /// Reads a Discogs collection export (Discogs → Collection → Export) into MediaItems.
 enum DiscogsImport {
     struct Result {
@@ -10,7 +150,7 @@ enum DiscogsImport {
     enum ImportError: LocalizedError {
         case notDiscogs
         var errorDescription: String? {
-            "This doesn't look like a Discogs collection export. Expected columns like Artist, Title, Format and release_id."
+            "This doesn't look like a Discogs or iCollect export. Expected columns like Title and Format."
         }
     }
 

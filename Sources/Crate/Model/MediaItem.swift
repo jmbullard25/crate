@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Format
 
 enum MediaFormat: String, Codable, CaseIterable, Identifiable {
-    case vinyl, cassette, cd, eightTrack, reelToReel, miniDisc, vhs, dvd, bluRay, laserDisc, other
+    case vinyl, cassette, cd, eightTrack, reelToReel, miniDisc, vhs, dvd, bluRay, laserDisc, videoGame, gameHardware, other
 
     var id: String { rawValue }
 
@@ -19,6 +19,8 @@ enum MediaFormat: String, Codable, CaseIterable, Identifiable {
         case .dvd: "DVD"
         case .bluRay: "Blu-ray"
         case .laserDisc: "LaserDisc"
+        case .videoGame: "Video Game"
+        case .gameHardware: "Hardware"
         case .other: "Other"
         }
     }
@@ -30,6 +32,8 @@ enum MediaFormat: String, Codable, CaseIterable, Identifiable {
         case .cd, .miniDisc: "opticaldisc"
         case .vhs: "film"
         case .dvd, .bluRay, .laserDisc: "play.rectangle"
+        case .videoGame: "gamecontroller"
+        case .gameHardware: "arcade.stick.console"
         case .other: "shippingbox"
         }
     }
@@ -47,12 +51,18 @@ enum MediaFormat: String, Codable, CaseIterable, Identifiable {
         case .dvd: Color(red: 0.58, green: 0.38, blue: 0.78)
         case .bluRay: Color(red: 0.20, green: 0.45, blue: 0.85)
         case .laserDisc: Color(red: 0.75, green: 0.62, blue: 0.25)
+        case .videoGame: Color(red: 0.24, green: 0.66, blue: 0.45)
+        case .gameHardware: Color(red: 0.40, green: 0.47, blue: 0.55)
         case .other: Color.gray
         }
     }
 
     /// Music vs. video — used to pick friendlier field labels ("Artist" vs "Director").
     var isVideo: Bool { [.vhs, .dvd, .bluRay, .laserDisc].contains(self) }
+    var isGame: Bool { self == .videoGame || self == .gameHardware }
+
+    /// What the "artist" field means for this kind of item.
+    var creatorLabel: String { isGame ? "Platform" : isVideo ? "Director / Studio" : "Artist" }
 }
 
 // MARK: - Condition (Goldmine-style grading)
@@ -100,6 +110,7 @@ struct MediaItem: Identifiable, Codable, Hashable {
     var year: Int?
     var label: String = ""
     var catalogNumber: String = ""
+    var barcode: String = ""
     var genre: String = ""
     var condition: MediaCondition = .unknown
     var sleeveCondition: MediaCondition = .unknown
@@ -129,6 +140,7 @@ struct MediaItem: Identifiable, Codable, Hashable {
         year = try c.decodeIfPresent(Int.self, forKey: .year)
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
         catalogNumber = try c.decodeIfPresent(String.self, forKey: .catalogNumber) ?? ""
+        barcode = try c.decodeIfPresent(String.self, forKey: .barcode) ?? ""
         genre = try c.decodeIfPresent(String.self, forKey: .genre) ?? ""
         condition = (try? c.decodeIfPresent(MediaCondition.self, forKey: .condition)) ?? .unknown
         sleeveCondition = (try? c.decodeIfPresent(MediaCondition.self, forKey: .sleeveCondition)) ?? .unknown
@@ -161,7 +173,7 @@ struct MediaItem: Identifiable, Codable, Hashable {
 
     func matches(_ query: String) -> Bool {
         guard !query.isEmpty else { return true }
-        return [title, artist, label, catalogNumber, genre, location, notes, format.name, year.map(String.init) ?? ""]
+        return [title, artist, label, catalogNumber, barcode, genre, location, notes, format.name, year.map(String.init) ?? ""]
             .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }
