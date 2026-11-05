@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Crate</title>
+  <meta name="description" content="Catalogue your records, tapes, CDs and videos.">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Crate">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar" aria-label="Library"></aside>
+
+    <main class="main" id="main">
+      <header class="toolbar" id="toolbar">
+        <div class="toolbar-row">
+          <div class="titles">
+            <h1 id="title">All Items</h1>
+            <p id="subtitle" class="subtitle"></p>
+          </div>
+          <div class="toolbar-actions">
+            <label class="search" id="search-wide">
+              <span class="search-icon"></span>
+              <input type="search" id="search" placeholder="Search title, artist, label…" autocomplete="off" aria-label="Search collection">
+            </label>
+            <div class="segmented" role="radiogroup" aria-label="View">
+              <button class="seg" data-view="grid" role="radio" title="Covers"></button>
+              <button class="seg" data-view="list" role="radio" title="List"></button>
+            </div>
+            <button class="icon-btn" id="sort-btn" title="Sort" aria-haspopup="menu"></button>
+            <button class="icon-btn wide-only" id="inspector-btn" title="Show or hide details"></button>
+            <button class="icon-btn" id="more-btn" title="More" aria-haspopup="menu"></button>
+            <button class="icon-btn primary" id="add-btn" title="Add item (N)"></button>
+          </div>
+        </div>
+        <label class="search narrow-only" id="search-narrow">
+          <span class="search-icon"></span>
+          <input type="search" id="search-mobile" placeholder="Search" autocomplete="off" aria-label="Search collection">
+        </label>
+        <nav class="chips narrow-only" id="chips" aria-label="Sections"></nav>
+      </header>
+
+      <div class="collection" id="collection" tabindex="0" aria-label="Collection"></div>
+
+      <div class="select-bar" id="select-bar" hidden></div>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="Details"></aside>
+  </div>
+
+  <div class="layer" id="layer" hidden>
+    <div class="scrim" id="scrim"></div>
+    <section class="sheet" id="sheet" role="dialog" aria-modal="true">
+      <div class="grabber" aria-hidden="true"></div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </section>
+  </div>
+
+  <div class="menu" id="menu" role="menu" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <input type="file" id="file-discogs" accept=".csv,text/csv" hidden>
+  <input type="file" id="file-backup" accept=".json,application/json" hidden>
+  <input type="file" id="file-image" accept="image/*" hidden>
+</body>
+</html>

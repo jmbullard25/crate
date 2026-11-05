@@ -1,0 +1,275 @@
+// Import/export: Discogs CSV, Crate CSV export, and full backups (JSON with artwork).
+import { CONDITIONS as C, FORMATS, newItem, normalize } from './model.js';
+
+/** RFC 4180 CSV reader: quoted fields, escaped quotes, newlines inside quotes. */
+export function parseCSV(text) {
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+      } else field += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else if (c !== '\r') field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+// ---------- Discogs ----------
+
+const cleanArtist = (s) => s.replace(/\s\(\d+\)/g, '').replace(/\*/g, '').trim();
+
+function dedupeList(s) {
+  const seen = new Set();
+  return s.split(',').map(cleanArtist).filter((x) => x && !seen.has(x) && seen.add(x)).join(', ');
+}
+
+export function discogsFormat(s, folder = '') {
+  const tokens = s.split(/[,+]/).map((t) => t.trim().toLowerCase().replace(/^\d+x/, ''));
+  for (const t of tokens) {
+    if (['lp', '7"', '10"', '12"', 'flexi', 'vinyl', 'shellac', 'lathe cut', 'acetate'].includes(t)) return 'vinyl';
+    if (['cass', 'cassette', 'microcassette'].includes(t)) return 'cassette';
+    if (['cd', 'cdr', 'hdcd', 'sacd', 'hybrid', 'cdv', 'minimax'].includes(t)) return 'cd';
+    if (['8-trk', '8-track cartridge'].includes(t)) return 'eightTrack';
+    if (['reel', 'reel-to-reel'].includes(t)) return 'reelToReel';
+    if (['minidisc', 'md'].includes(t)) return 'miniDisc';
+    if (t === 'vhs') return 'vhs';
+    if (['dvd', 'dvd-v', 'dvd-a', 'dvdr'].includes(t)) return 'dvd';
+    if (['blu-ray', 'blu-ray-r'].includes(t)) return 'bluRay';
+    if (['laserdisc', 'ld'].includes(t)) return 'laserDisc';
+  }
+  const f = folder.toLowerCase();
+  if (/record|vinyl|lp/.test(f)) return 'vinyl';
+  if (/cass|tape/.test(f)) return 'cassette';
+  if (/cd/.test(f)) return 'cd';
+  return 'other';
+}
+
+const DISCOGS_CONDITION = {
+  'Mint (M)': 'mint', 'Near Mint (NM or M-)': 'nearMint', 'Very Good Plus (VG+)': 'veryGoodPlus',
+  'Very Good (VG)': 'veryGood', 'Good Plus (G+)': 'goodPlus', 'Good (G)': 'good', 'Fair (F)': 'fair', 'Poor (P)': 'poor',
+};
+
+// Same Discogs release added at the same second = same physical copy.
+const importKey = (i) => (i.discogsID ? `${i.discogsID}@${Math.floor(Date.parse(i.dateAdded) / 1000)}` : null);
+
+// ---------- iCollect Everything (Movies) ----------
+
+/** "Godfather, The" → "The Godfather" */
+function articleFirst(s) {
+  const m = s.match(/^(.*), (The|A|An)$/);
+  return m ? `${m[2]} ${m[1]}` : s;
+}
+
+function icollectFormat(s) {
+  const first = (s.split(',')[0] || '').trim().toLowerCase();
+  if (first === 'vhs') return 'vhs';
+  if (first === 'dvd' || first === 'dvd-r') return 'dvd';
+  if (first === 'blu-ray' || first === '4k ultra hd' || first === '4k') return 'bluRay';
+  if (first === 'laser disc' || first === 'laserdisc') return 'laserDisc';
+  return 'other';
+}
+
+export function parseICollect(text, existing) {
+  const rows = parseCSV(text);
+  const header = (rows[0] || []).map((h) => h.trim());
+  const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  // Barcode + title identifies a copy. Counting lets genuine duplicate copies through,
+  // while re-importing the same file adds nothing.
+  const key = (i) => `${i.barcode}|${i.title.toLowerCase()}`;
+  const already = new Map();
+  for (const i of existing) already.set(key(i), (already.get(key(i)) ?? 0) + 1);
+
+  const items = [];
+  let skipped = 0;
+  for (const row of rows.slice(1)) {
+    if (!row.some((f) => f.trim())) continue;
+    const f = (name) => (col[name] != null ? (row[col[name]] ?? '').trim() : '');
+    const formats = f('Format');
+    const item = newItem({
+      title: articleFirst(f('Title')),
+      format: icollectFormat(formats),
+      year: parseInt(f('Movie Release Year'), 10) || null,
+      barcode: f('Barcode'),
+      isWishlist: f('Collection/Wishlist').toLowerCase().startsWith('wish'),
+      notes: formats.includes(',') ? `Formats: ${formats}` : '',
+    });
+    const n = already.get(key(item)) ?? 0;
+    if (n > 0) { already.set(key(item), n - 1); skipped++; continue; }
+    items.push(item);
+  }
+  return { items, skipped };
+}
+
+// ---------- PriceCharting (video games & hardware) ----------
+
+const isHardware = (title) => ['console', 'controller', 'system', 'zapper', 'light gun', 'game genie', 'dualshock', 'nes max', 'nes advantage']
+  .some((w) => title.toLowerCase().includes(w));
+
+export function parsePriceCharting(text, existing) {
+  const rows = parseCSV(text);
+  const header = (rows[0] || []).map((h) => h.trim());
+  const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  // Title + platform + format identifies a copy; counting keeps real duplicates (quantity > 1)
+  // while re-importing the same file adds nothing.
+  const key = (i) => `${i.title.toLowerCase()}|${i.artist.toLowerCase()}|${i.format}`;
+  const already = new Map();
+  for (const i of existing) if (FORMATS[i.format].game) already.set(key(i), (already.get(key(i)) ?? 0) + 1);
+
+  const items = [];
+  let skipped = 0;
+  for (const row of rows.slice(1)) {
+    const f = (name) => (col[name] != null ? (row[col[name]] ?? '').trim() : '');
+    const title = f('product-name');
+    if (!title) continue;
+    const date = new Date(`${f('date-entered')}T00:00:00`);
+    const base = {
+      title,
+      artist: f('console-name').replace(/Playstation/g, 'PlayStation'),
+      format: isHardware(title) ? 'gameHardware' : 'videoGame',
+      dateAdded: isNaN(date) ? undefined : date.toISOString(),
+      notes: [f('include-string') && `Includes: ${f('include-string')}`, f('notes')].filter(Boolean).join('\n'),
+      isWishlist: f('folder').toLowerCase().includes('wish'),
+    };
+    const qty = Math.max(1, parseInt(f('quantity'), 10) || 1);
+    for (let n = 0; n < qty; n++) {
+      const item = newItem(base);
+      const have = already.get(key(item)) ?? 0;
+      if (have > 0) { already.set(key(item), have - 1); skipped++; continue; }
+      items.push(item);
+    }
+  }
+  return { items, skipped };
+}
+
+/** Reads a Discogs, iCollect Everything or PriceCharting CSV export, picked by its columns. */
+export function parseCollectionCSV(text, existing) {
+  const header = (parseCSV(text.slice(0, 4000))[0] || []).map((h) => h.trim());
+  if (header.includes('product-name') && header.includes('console-name')) return parsePriceCharting(text, existing);
+  if (header.includes('Item ID') || header.includes('Movie Release Year')) return parseICollect(text, existing);
+  return parseDiscogs(text, existing);
+}
+
+export function parseDiscogs(text, existing) {
+  const rows = parseCSV(text);
+  const header = (rows[0] || []).map((h) => h.trim());
+  if (!['Artist', 'Title', 'Format'].every((h) => header.includes(h))) {
+    throw new Error("This doesn't look like a Discogs or iCollect export (expected Title and Format columns).");
+  }
+  const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  const seen = new Set(existing.map(importKey).filter(Boolean));
+  const items = [];
+  let skipped = 0;
+
+  for (const row of rows.slice(1)) {
+    if (!row.some((f) => f.trim())) continue;
+    const f = (name) => (col[name] != null ? (row[col[name]] ?? '').trim() : '');
+    const sleeve = f('Collection Sleeve Condition');
+    const catalog = f('Catalog#');
+    // Discogs dates are local time "YYYY-MM-DD HH:MM:SS".
+    const added = new Date(f('Date Added').replace(' ', 'T'));
+    let notes = f('Collection Notes');
+    if (['No Cover', 'Generic'].includes(sleeve)) notes = [notes, `Sleeve: ${sleeve}`].filter(Boolean).join('\n');
+
+    const item = newItem({
+      title: f('Title'),
+      artist: cleanArtist(f('Artist')),
+      format: discogsFormat(f('Format'), f('CollectionFolder')),
+      year: parseInt(f('Released'), 10) || null,
+      label: dedupeList(f('Label')),
+      catalogNumber: catalog.toLowerCase() === 'none' ? '' : catalog,
+      genre: f('Collection Genre'),
+      condition: DISCOGS_CONDITION[f('Collection Media Condition')] ?? 'unknown',
+      sleeveCondition: DISCOGS_CONDITION[sleeve] ?? 'unknown',
+      rating: parseInt(f('Rating'), 10) || 0,
+      discogsID: parseInt(f('release_id'), 10) || null,
+      dateAdded: isNaN(added) ? new Date().toISOString() : added.toISOString(),
+      notes,
+    });
+    const key = importKey(item);
+    if (key && seen.has(key)) { skipped++; continue; }
+    if (key) seen.add(key);
+    items.push(item);
+  }
+  return { items, skipped };
+}
+
+// ---------- CSV export ----------
+
+export function exportCSV(items) {
+  const header = ['Title', 'Artist', 'Format', 'Year', 'Label', 'Catalog #', 'Barcode', 'Genre', 'Condition', 'Sleeve',
+                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes'];
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = items.map((i) => [
+    i.title, i.artist, FORMATS[i.format].name, i.year ?? '', i.label, i.catalogNumber, i.barcode, i.genre,
+    C[i.condition].short, C[i.sleeveCondition].short, i.location, i.rating || '', i.isFavorite ? 'Yes' : '',
+    i.isWishlist ? 'Yes' : '', i.dateAdded, i.discogsID ?? '', i.notes,
+  ].map(esc).join(','));
+  return [header.map(esc).join(','), ...rows].join('\n');
+}
+
+// ---------- Backups ----------
+
+const blobToDataURL = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+export async function makeBackup(items, getArtwork) {
+  const artwork = {};
+  for (const i of items) {
+    if (!i.hasArtwork) continue;
+    const blob = await getArtwork(i.id);
+    if (blob) artwork[i.id] = await blobToDataURL(blob);
+  }
+  return JSON.stringify({ app: 'Crate', version: 1, exportedAt: new Date().toISOString(), items, artwork });
+}
+
+/** Accepts a Crate web backup ({items, artwork}) or the Mac app's library.json (a bare array). */
+export async function readBackup(text) {
+  const data = JSON.parse(text);
+  const rawItems = Array.isArray(data) ? data : data.items;
+  if (!Array.isArray(rawItems)) throw new Error("This file isn't a Crate backup.");
+  const artwork = new Map();
+  for (const [id, url] of Object.entries(data.artwork ?? {})) {
+    artwork.set(id, await (await fetch(url)).blob());
+  }
+  const items = rawItems.map((raw) => {
+    const item = normalize(raw);
+    item.hasArtwork = artwork.has(item.id); // Mac library.json has no embedded art
+    return item;
+  });
+  return { items, artwork };
+}
+
+export function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Downscale an image file to a JPEG blob, longest side ≤ max. */
+export async function downscaleImage(file, max = 800) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = Object.assign(document.createElement('canvas'), {
+    width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale),
+  });
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+}
+

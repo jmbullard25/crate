@@ -1,0 +1,1183 @@
+import { icon } from './icons.js';
+import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, newItem, SECTIONS, sectionName, SORTS } from './model.js';
+import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
+import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
+import { store } from './store.js';
+
+// ============ State ============
+
+const prefs = loadPrefs();
+const state = {
+  section: prefs.section ?? 'all',
+  query: '',
+  sort: SORTS[prefs.sort] ? prefs.sort : 'artist',
+  view: prefs.view === 'list' ? 'list' : 'grid',
+  inspector: prefs.inspector !== false,
+  selection: new Set(),
+  anchor: null,
+  selecting: false, // phone/tablet multi-select mode
+};
+
+function loadPrefs() {
+  try { return JSON.parse(localStorage.getItem('crate.prefs')) ?? {}; } catch { return {}; }
+}
+function savePrefs() {
+  try {
+    localStorage.setItem('crate.prefs', JSON.stringify({
+      section: state.section, sort: state.sort, view: state.view, inspector: state.inspector,
+    }));
+  } catch { /* private mode — fine */ }
+}
+
+const $ = (id) => document.getElementById(id);
+const wideMQ = matchMedia('(min-width: 1100px)');
+const narrowMQ = matchMedia('(max-width: 759px)');
+const isWide = () => wideMQ.matches;
+const isNarrow = () => narrowMQ.matches;
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+
+let visible = []; // items currently shown, in display order
+
+// ============ Rendering ============
+
+function artHTML(item, { small = false } = {}) {
+  const f = FORMATS[item.format];
+  const cached = item.hasArtwork ? store.cachedArtworkURL(item.id) : null;
+  const img = item.hasArtwork
+    ? (cached ? `<img src="${cached}" class="loaded" alt="">` : `<img data-art="${item.id}" alt="">`)
+    : '';
+  return `<div class="art${small ? ' small' : ''}" style="--tint:${f.tint}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}</div>`;
+}
+
+function subtitleFor(item) {
+  const parts = [item.artist, item.year].filter(Boolean);
+  return parts.length ? parts.join(' · ') : FORMATS[item.format].name;
+}
+
+function renderSidebar() {
+  const row = (section, name, iconName, tint) => `
+    <button class="side-item" data-section="${esc(section)}" aria-current="${state.section === section}" style="${tint ? `--tint:${tint}` : ''}">
+      ${icon(iconName)}<span class="name">${esc(name)}</span><span class="count">${store.count(section).toLocaleString()}</span>
+    </button>`;
+  let html = `<div class="side-heading">Library</div>
+    ${row('all', 'All Items', 'stack')}
+    ${row('recent', 'Recently Added', 'clock')}
+    ${row('favorites', 'Favorites', 'heart', 'var(--pink)')}
+    ${row('wishlist', 'Wishlist', 'sparkle', 'var(--orange)')}`;
+  const formats = store.formatsInUse();
+  if (formats.length) {
+    html += `<div class="side-heading">Formats</div>` +
+      formats.map((f) => row(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint)).join('');
+  }
+  const shelves = store.shelves();
+  if (shelves.length) {
+    html += `<div class="side-heading">Shelves</div>` + shelves.map((s) => row(`shelf:${s}`, s, 'shelf', 'var(--text-2)')).join('');
+  }
+  html += `<p class="side-footer">Stored on this device. <button class="link-btn" data-action="backup">Back up</button></p>`;
+  $('sidebar').innerHTML = html;
+}
+
+function renderChips() {
+  const chip = (section, name, iconName, tint) =>
+    `<button class="chip" data-section="${esc(section)}" aria-current="${state.section === section}" style="${tint ? `--tint:${tint}` : ''}">${iconName ? icon(iconName) : ''}${esc(name)}</button>`;
+  $('chips').innerHTML = [
+    chip('all', 'All'),
+    ...store.formatsInUse().map((f) => chip(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint)),
+    chip('favorites', 'Favorites', 'heart', 'var(--pink)'),
+    chip('wishlist', 'Wishlist', 'sparkle', 'var(--orange)'),
+    chip('recent', 'Recent', 'clock'),
+    ...store.shelves().map((s) => chip(`shelf:${s}`, s, 'shelf')),
+  ].join('');
+  $('chips').querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function renderToolbar() {
+  const n = visible.length;
+  const selecting = state.selecting || (!isWide() && state.selection.size > 1);
+  $('title').textContent = selecting ? `${state.selection.size} Selected` : sectionName(state.section);
+  $('subtitle').textContent = state.selection.size > 1 && !selecting
+    ? `${state.selection.size} of ${plural(n, 'item')} selected`
+    : plural(n, 'item');
+  document.title = `${sectionName(state.section)} — Crate`;
+  for (const b of document.querySelectorAll('.seg')) b.setAttribute('aria-checked', b.dataset.view === state.view);
+  $('inspector-btn').setAttribute('aria-pressed', state.inspector);
+  $('app').classList.toggle('inspector-hidden', !state.inspector);
+}
+
+function renderCollection() {
+  visible = store.query(state.section, state.query, state.sort);
+  const el = $('collection');
+  el.classList.toggle('selecting', state.selecting);
+
+  if (!store.ready) { el.innerHTML = ''; return; }
+  if (!visible.length) { el.innerHTML = emptyHTML(); return; }
+
+  if (state.view === 'grid') {
+    el.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true" aria-label="${esc(sectionName(state.section))}">${visible.map(cardHTML).join('')}</div>`;
+  } else if (isNarrow()) {
+    el.innerHTML = `<div class="rows" role="listbox" aria-multiselectable="true">${visible.map(rowHTML).join('')}</div>`;
+  } else {
+    el.innerHTML = tableHTML();
+  }
+  observeArtwork(el);
+}
+
+function cardHTML(item) {
+  return `<div class="card" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}" tabindex="-1">
+    ${artHTML(item)}
+    ${item.isFavorite ? `<span class="fav" aria-label="Favorite">${icon('heartFill')}</span>` : ''}
+    <span class="check">${icon('check')}</span>
+    <div class="meta"><div class="t">${esc(displayTitle(item))}</div><div class="s">${esc(subtitleFor(item))}</div></div>
+  </div>`;
+}
+
+function rowHTML(item) {
+  const cond = CONDITIONS[item.condition].short;
+  return `<div class="row" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}">
+    ${artHTML(item, { small: true })}
+    <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}</div>
+    <div class="s">${esc([item.artist, FORMATS[item.format].name, item.year].filter(Boolean).join(' · '))}</div></div>
+    ${cond ? `<span class="badge">${cond}</span>` : ''}
+  </div>`;
+}
+
+const COLUMNS = [
+  { key: 'title', label: 'Title', sort: 'title' },
+  { key: 'artist', label: 'Artist', sort: 'artist' },
+  { key: 'format', label: 'Format', sort: 'format', cls: 'c-format' },
+  { key: 'year', label: 'Year', sort: 'year', cls: 'c-year' },
+  { key: 'label', label: 'Label', cls: 'c-label' },
+  { key: 'condition', label: 'Cond.', cls: 'c-condition' },
+  { key: 'location', label: 'Shelf', cls: 'c-shelf' },
+  { key: 'dateAdded', label: 'Added', sort: 'dateAdded', cls: 'c-added' },
+];
+
+function tableHTML() {
+  const head = COLUMNS.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${state.sort === c.sort ? `aria-sort="${c.sort === 'dateAdded' ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
+  const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const rows = visible.map((i) => {
+    const f = FORMATS[i.format];
+    return `<tr data-id="${i.id}" aria-selected="${state.selection.has(i.id)}">
+      <td>${artHTML(i, { small: true })}</td>
+      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}</td>
+      <td>${esc(i.artist)}</td>
+      <td><span class="fmt-cell" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</span></td>
+      <td>${i.year ?? ''}</td>
+      <td class="muted c-label">${esc(i.label)}</td>
+      <td class="c-condition">${CONDITIONS[i.condition].short}</td>
+      <td class="muted c-shelf">${esc(i.location)}</td>
+      <td class="muted c-added">${dateFmt.format(new Date(i.dateAdded))}</td>
+    </tr>`;
+  }).join('');
+  return `<table class="table" role="grid" aria-multiselectable="true"><thead><tr><th aria-label="Artwork"></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function emptyHTML() {
+  if (state.query) {
+    return `<div class="empty"><div>${icon('search')}<h2>No Results for “${esc(state.query)}”</h2><p>Check the spelling or try a new search.</p></div></div>`;
+  }
+  if (!store.items.length) {
+    return `<div class="empty"><div>${icon('vinyl')}<h2>Start Your Collection</h2>
+      <p>Add the records, tapes, discs and videos you own — or want to own.</p>
+      <div class="actions">
+        <button class="btn primary large" data-action="add">${icon('plus')}Add First Item</button>
+        <button class="btn large" data-action="import-discogs">${icon('import')}Import a Collection</button>
+        <button class="btn large" data-action="restore">Restore Backup</button>
+      </div></div></div>`;
+  }
+  const msg = {
+    favorites: ['heart', 'No Favorites Yet', 'Tap the heart on any item to keep it here.'],
+    wishlist: ['sparkle', 'Your Wishlist Is Empty', 'Keep track of things you’re hunting for.'],
+    recent: ['clock', 'Nothing Added Recently', 'Items you add in the last 30 days appear here.'],
+  }[state.section] ?? ['box', 'Nothing Here', 'Nothing in your collection matches this section.'];
+  return `<div class="empty"><div>${icon(msg[0])}<h2>${msg[1]}</h2><p>${msg[2]}</p></div></div>`;
+}
+
+// Artwork loads lazily as cards scroll into view.
+const artObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    artObserver.unobserve(e.target);
+    const img = e.target;
+    const item = store.get(img.dataset.art);
+    if (!item) continue;
+    store.artworkURL(item).then((url) => {
+      if (!url) return;
+      img.onload = () => img.classList.add('loaded');
+      img.src = url;
+    });
+  }
+}, { rootMargin: '400px' });
+
+function observeArtwork(root) {
+  for (const img of root.querySelectorAll('img[data-art]')) artObserver.observe(img);
+}
+
+/** Re-render a single item in place (keeps scroll position and avoids re-sorting while editing). */
+function refreshItem(id) {
+  const item = store.get(id);
+  const el = $('collection').querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!item || !el) return;
+  const html = el.classList.contains('card') ? cardHTML(item) : el.classList.contains('row') ? rowHTML(item) : null;
+  if (html) {
+    el.outerHTML = html;
+  } else {
+    // table row: re-render whole table is cheap enough but loses nothing important
+    renderCollection();
+    return;
+  }
+  observeArtwork($('collection'));
+}
+
+function renderSelection() {
+  for (const el of $('collection').querySelectorAll('[data-id]')) {
+    el.setAttribute('aria-selected', state.selection.has(el.dataset.id));
+  }
+  renderToolbar();
+  renderSelectBar();
+  if (isWide()) renderInspector();
+}
+
+function renderAll() {
+  renderSidebar();
+  renderChips();
+  renderCollection();
+  renderToolbar();
+  renderSelectBar();
+  renderInspector();
+}
+
+// ============ Inspector & detail ============
+
+function renderInspector() {
+  const el = $('inspector');
+  if (!isWide()) { el.innerHTML = ''; return; }
+  const ids = [...state.selection];
+  if (ids.length === 1 && store.get(ids[0])) {
+    if (el.dataset.showing === ids[0]) return; // already showing; don't clobber edits in progress
+    el.dataset.showing = ids[0];
+    el.innerHTML = detailHTML(store.get(ids[0]));
+    bindDetail(el, ids[0]);
+  } else {
+    el.dataset.showing = '';
+    el.innerHTML = ids.length > 1 ? batchHTML(ids) : summaryHTML();
+    if (ids.length > 1) bindBatch(el, new Set(ids));
+  }
+  observeArtwork(el);
+}
+
+const options = (map, selected) => Object.entries(map)
+  .map(([k, v]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
+
+function datalist(id, field) {
+  return `<datalist id="${id}">${store.suggestions(field).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
+}
+
+function detailHTML(item) {
+  const f = FORMATS[item.format];
+  const isVideo = f.video;
+  const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  return `<div class="detail" data-detail="${item.id}">
+    <div class="cover" data-cover>
+      ${artHTML(item)}
+      ${item.hasArtwork ? '' : `<span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add cover art'}</span>`}
+    </div>
+    <div class="quick">
+      <button class="btn toggle fav" data-toggle="isFavorite" aria-pressed="${item.isFavorite}">${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite</button>
+      <button class="btn toggle wish" data-toggle="isWishlist" aria-pressed="${item.isWishlist}">${icon('sparkle')}Wishlist</button>
+      <span class="spacer"></span>
+      <button class="btn" data-action="artwork" title="Choose cover art" aria-label="Choose cover art">${icon('photo')}</button>
+    </div>
+
+    <div class="group">
+      <label class="field"><span>Title</span><input data-field="title" value="${esc(item.title)}" placeholder="Title"></label>
+      <label class="field"><span data-artist-label>${creatorLabel(item.format)}</span><input data-field="artist" list="dl-artist" value="${esc(item.artist)}" placeholder="${isVideo ? 'Director / Studio' : creatorLabel(item.format)}"></label>
+      <label class="field"><span>Format</span><select data-field="format">${options(FORMATS, item.format)}</select></label>
+      <label class="field"><span>Year</span><input data-field="year" inputmode="numeric" maxlength="4" value="${item.year ?? ''}" placeholder="—"></label>
+    </div>
+
+    <div class="group-title">Release</div>
+    <div class="group">
+      <label class="field"><span>Label</span><input data-field="label" list="dl-label" value="${esc(item.label)}" placeholder="—"></label>
+      <label class="field"><span>Catalog #</span><input data-field="catalogNumber" value="${esc(item.catalogNumber)}" placeholder="—"></label>
+      <label class="field"><span>Barcode</span><input data-field="barcode" inputmode="numeric" value="${esc(item.barcode)}" placeholder="—"></label>
+      <label class="field"><span>Genre</span><input data-field="genre" list="dl-genre" value="${esc(item.genre)}" placeholder="—"></label>
+    </div>
+
+    <div class="group-title">Your Copy</div>
+    <div class="group">
+      <label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, item.condition)}</select></label>
+      <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, item.sleeveCondition)}</select></label>
+      <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(item.location)}" placeholder="e.g. Living room"></label>
+      <div class="field"><span>Rating</span><div class="stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) =>
+        `<button data-star="${n}" class="${n <= item.rating ? 'on' : ''}" role="radio" aria-checked="${n === item.rating}" aria-label="${n} star${n > 1 ? 's' : ''}">${icon(n <= item.rating ? 'starFill' : 'star')}</button>`).join('')}</div></div>
+      <div class="field"><span>Added</span><span class="value">${dateFmt.format(new Date(item.dateAdded))}</span></div>
+      ${item.discogsID ? `<div class="field"><span>Discogs</span><span class="value"><a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">View Release</a></span></div>` : ''}
+    </div>
+
+    <div class="group-title">Notes</div>
+    <div class="group"><label class="field notes"><textarea data-field="notes" aria-label="Notes" placeholder="Pressing details, where you found it, memories…">${esc(item.notes)}</textarea></label></div>
+
+    <div class="danger-zone">
+      <button class="btn" data-action="duplicate">Duplicate</button>
+      <span class="spacer" style="flex:1"></span>
+      <button class="btn danger" data-action="delete-one">${icon('trash')}Delete</button>
+    </div>
+    ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre')}${datalist('dl-location', 'location')}
+  </div>`;
+}
+
+function bindDetail(root, id) {
+  const detail = root.querySelector('[data-detail]');
+
+  detail.addEventListener('input', (e) => {
+    const field = e.target.dataset.field;
+    if (!field) return;
+    let value = e.target.value;
+    if (field === 'year') {
+      value = value.replace(/\D/g, '').slice(0, 4);
+      e.target.value = value;
+      value = parseInt(value, 10) || null;
+    }
+    store.update(id, { [field]: value });
+    if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
+      const item = store.get(id);
+      detail.querySelector('[data-cover] .art').outerHTML = artHTML(item);
+      detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
+      observeArtwork(detail);
+    }
+  });
+
+  detail.addEventListener('click', async (e) => {
+    const t = e.target.closest('button, [data-cover]');
+    if (!t) return;
+    const item = store.get(id);
+    if (t.dataset.toggle) {
+      const key = t.dataset.toggle;
+      const on = !item[key];
+      store.update(id, { [key]: on });
+      t.setAttribute('aria-pressed', on);
+      if (key === 'isFavorite') t.innerHTML = `${icon(on ? 'heartFill' : 'heart')}Favorite`;
+      haptic();
+    } else if (t.dataset.star) {
+      const n = Number(t.dataset.star);
+      const rating = item.rating === n ? 0 : n; // tapping the current rating clears it
+      store.update(id, { rating });
+      for (const b of detail.querySelectorAll('[data-star]')) {
+        const on = Number(b.dataset.star) <= rating;
+        b.classList.toggle('on', on);
+        b.innerHTML = icon(on ? 'starFill' : 'star');
+        b.setAttribute('aria-checked', Number(b.dataset.star) === rating);
+      }
+    } else if (t.dataset.action === 'artwork' || t.hasAttribute('data-cover')) {
+      pickImage(id);
+    } else if (t.dataset.action === 'duplicate') {
+      const copy = await store.duplicate(id);
+      closeSheet();
+      select(copy);
+      toast('Duplicated');
+    } else if (t.dataset.action === 'delete-one') {
+      closeSheet();
+      deleteItems(new Set([id]));
+    }
+  });
+
+  // Drag-and-drop cover art onto the cover.
+  const cover = detail.querySelector('[data-cover]');
+  cover.addEventListener('dragover', (e) => { e.preventDefault(); cover.classList.add('drop'); });
+  cover.addEventListener('dragleave', () => cover.classList.remove('drop'));
+  cover.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    cover.classList.remove('drop');
+    const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
+    if (file) await setArtworkFromFile(id, file);
+  });
+}
+
+let imageTarget = null;
+function pickImage(id) {
+  imageTarget = id;
+  $('file-image').value = '';
+  $('file-image').click();
+}
+$('file-image').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (file && imageTarget) await setArtworkFromFile(imageTarget, file);
+});
+
+async function setArtworkFromFile(id, file) {
+  try {
+    const blob = await downscaleImage(file);
+    await store.setArtwork(id, blob);
+    refreshDetailCover(id);
+    refreshItem(id);
+  } catch {
+    toast('That image couldn’t be read.');
+  }
+}
+
+function refreshDetailCover(id) {
+  for (const d of document.querySelectorAll(`[data-detail="${CSS.escape(id)}"]`)) {
+    const cover = d.querySelector('[data-cover]');
+    cover.innerHTML = artHTML(store.get(id));
+    observeArtwork(cover);
+  }
+}
+
+function summaryHTML() {
+  const owned = store.items.filter((i) => !i.isWishlist);
+  const total = Math.max(owned.length, 1);
+  const bars = store.formatsInUse().map((f) => {
+    const n = owned.filter((i) => i.format === f).length;
+    const F = FORMATS[f];
+    return `<div class="bar-row" style="--tint:${F.tint}">
+      <div class="top">${icon(F.icon)}${F.name}<span class="n">${n.toLocaleString()}</span></div>
+      <div class="bar"><i style="width:${Math.max(2, (n / total) * 100)}%"></i></div></div>`;
+  }).join('');
+  return `<div class="detail">
+    <div class="summary-big"><div class="n">${owned.length.toLocaleString()}</div><div class="l">${owned.length === 1 ? 'item' : 'items'} in your collection</div></div>
+    ${bars ? `<div class="group-title">By Format</div><div class="group">${bars}</div>` : ''}
+    <p class="hint">Select an item to see and edit its details.</p></div>`;
+}
+
+function batchHTML(ids) {
+  const items = ids.map((id) => store.get(id)).filter(Boolean);
+  const fanned = items.slice(0, 3).map((it, i) =>
+    `<div style="position:absolute;transform:translateX(${(i - 1) * 22}px) rotate(${(i - 1) * 6}deg)">${artHTML(it).replace('class="art"', 'class="art" style="width:120px;--tint:' + FORMATS[it.format].tint + '"')}</div>`).join('');
+  const allFav = items.every((i) => i.isFavorite);
+  const allWish = items.every((i) => i.isWishlist);
+  const formats = new Set(items.map((i) => i.format));
+  return `<div class="detail" data-batch>
+    <div class="fan">${fanned}</div>
+    <p style="text-align:center;font-weight:700;font-size:17px;margin:8px 0 0">${items.length} Items Selected</p>
+    <div class="group-title">Change All</div>
+    <div class="group">
+      <label class="field"><span>Format</span><select data-batch-field="format">
+        ${formats.size > 1 ? '<option value="" selected disabled>Mixed</option>' : ''}${options(FORMATS, formats.size === 1 ? [...formats][0] : '')}</select></label>
+      <label class="field"><span>Shelf</span><input data-batch-field="location" list="dl-location-b" placeholder="Set shelf for all…" enterkeyhint="done"></label>
+    </div>
+    ${datalist('dl-location-b', 'location')}
+    <div class="quick" style="margin-top:14px">
+      <button class="btn" data-batch-action="fav">${icon('heart')}${allFav ? 'Unfavorite' : 'Favorite'} All</button>
+      <button class="btn" data-batch-action="wish">${icon('sparkle')}${allWish ? 'Mark Owned' : 'To Wishlist'}</button>
+    </div>
+    <div class="danger-zone"><button class="btn danger" data-batch-action="delete">${icon('trash')}Delete ${items.length} Items</button></div>
+  </div>`;
+}
+
+function bindBatch(root, ids) {
+  const panel = root.querySelector('[data-batch]');
+  panel.querySelector('[data-batch-field="format"]').addEventListener('change', (e) => {
+    store.updateMany(ids, (i) => { i.format = e.target.value; });
+    toast(`Changed format of ${plural(ids.size, 'item')}`);
+  });
+  const shelf = panel.querySelector('[data-batch-field="location"]');
+  const applyShelf = () => {
+    const v = shelf.value.trim();
+    if (!v) return;
+    store.updateMany(ids, (i) => { i.location = v; });
+    shelf.value = '';
+    toast(`Moved ${plural(ids.size, 'item')} to “${v}”`);
+  };
+  shelf.addEventListener('change', applyShelf);
+  shelf.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyShelf(); });
+  panel.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-batch-action]')?.dataset.batchAction;
+    if (!a) return;
+    const items = [...ids].map((id) => store.get(id)).filter(Boolean);
+    if (a === 'fav') { const on = !items.every((i) => i.isFavorite); store.updateMany(ids, (i) => { i.isFavorite = on; }); }
+    if (a === 'wish') { const on = !items.every((i) => i.isWishlist); store.updateMany(ids, (i) => { i.isWishlist = on; }); }
+    if (a === 'delete') { closeSheet(); deleteItems(ids); }
+  });
+}
+
+// ============ Selection & opening ============
+
+function select(id, { additive = false, range = false } = {}) {
+  if (range && state.anchor) {
+    const a = visible.findIndex((i) => i.id === state.anchor);
+    const b = visible.findIndex((i) => i.id === id);
+    if (a >= 0 && b >= 0) {
+      state.selection = new Set(visible.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id));
+    }
+  } else if (additive) {
+    state.selection.has(id) ? state.selection.delete(id) : state.selection.add(id);
+    state.anchor = id;
+  } else {
+    state.selection = new Set(id ? [id] : []);
+    state.anchor = id;
+  }
+  renderSelection();
+}
+
+function openDetail(id, originEl) {
+  if (isWide()) {
+    select(id);
+    if (!state.inspector) { state.inspector = true; savePrefs(); renderToolbar(); renderInspector(); }
+    return;
+  }
+  state.selection = new Set([id]);
+  state.anchor = id;
+  renderSelection();
+  const item = store.get(id);
+  openSheet({
+    html: `<div class="sheet-head"><span class="spacer"></span><h2>${esc(displayTitle(item))}</h2><button class="btn link-btn" data-close>Done</button></div>${detailHTML(item)}`,
+    bind: (body) => bindDetail(body, id),
+    tall: true,
+    origin: originEl,
+    onClose: () => {
+      if (!state.selecting) { state.selection.clear(); renderSelection(); }
+      // Re-sort/filter now that editing is finished.
+      renderCollection();
+      renderSidebar();
+      renderChips();
+    },
+  });
+}
+
+function onItemActivate(e) {
+  const el = e.target.closest('[data-id]');
+  if (!el) {
+    if (e.target === $('collection') || e.target.classList.contains('grid')) { select(null); }
+    return;
+  }
+  const id = el.dataset.id;
+  const additive = e.metaKey || e.ctrlKey;
+  const range = e.shiftKey;
+  if (state.selecting) { select(id, { additive: true }); haptic(); return; }
+  if (additive || range) { select(id, { additive, range }); return; }
+  if (isWide()) select(id);
+  else openDetail(id, el);
+}
+
+function setSection(section) {
+  state.section = section;
+  state.selection.clear();
+  state.anchor = null;
+  savePrefs();
+  $('collection').scrollTop = 0;
+  renderAll();
+}
+
+async function deleteItems(ids) {
+  const n = ids.size;
+  const title = n === 1 ? displayTitle(store.get([...ids][0])) : null;
+  state.selection = new Set([...state.selection].filter((id) => !ids.has(id)));
+  await store.remove(ids);
+  toast(n === 1 ? `Deleted “${title}”` : `Deleted ${plural(n, 'item')}`, 'Undo', undo);
+}
+
+async function undo() {
+  const label = await store.undo();
+  if (label) toast(`Undid: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+}
+
+// ============ Phone/tablet selection bar ============
+
+function renderSelectBar() {
+  const show = state.selecting || (!isWide() && state.selection.size > 1);
+  const bar = $('select-bar');
+  bar.hidden = !show;
+  if (!show) return;
+  const none = state.selection.size === 0;
+  bar.innerHTML = `
+    <button data-sel="fav" ${none ? 'disabled' : ''}>${icon('heart')}Favorite</button>
+    <button data-sel="edit" ${none ? 'disabled' : ''}>${icon('more')}Edit</button>
+    <button data-sel="delete" class="danger" ${none ? 'disabled' : ''}>${icon('trash')}Delete</button>
+    <button data-sel="done">${icon('check')}Done</button>`;
+}
+
+$('select-bar').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-sel]')?.dataset.sel;
+  const ids = new Set(state.selection);
+  if (a === 'fav') {
+    const on = ![...ids].every((id) => store.get(id)?.isFavorite);
+    store.updateMany(ids, (i) => { i.isFavorite = on; });
+    toast(on ? `Added ${plural(ids.size, 'item')} to Favorites` : 'Removed from Favorites');
+  } else if (a === 'edit') {
+    openSheet({
+      html: `<div class="sheet-head"><span class="spacer"></span><h2>Edit ${ids.size} Items</h2><button class="btn link-btn" data-close>Done</button></div>${batchHTML([...ids])}`,
+      bind: (body) => bindBatch(body, ids),
+    });
+  } else if (a === 'delete') {
+    deleteItems(ids);
+    exitSelecting();
+  } else if (a === 'done') {
+    exitSelecting();
+  }
+});
+
+function exitSelecting() {
+  state.selecting = false;
+  state.selection.clear();
+  renderCollection();
+  renderSelection();
+}
+
+// ============ Sheet (bottom sheet on phones, dialog on larger screens) ============
+
+const sheet = {
+  spring: new Spring(0, { damping: 1, response: 0.38 }),
+  open: false,
+  onClose: null,
+  returnFocus: null,
+  height: 0,
+  mode: 'sheet', // 'sheet' | 'dialog'
+};
+
+sheet.spring.onUpdate = (v) => applySheet(v);
+
+function applySheet(v) {
+  const el = $('sheet');
+  if (sheet.mode === 'sheet') {
+    // v = translateY in px; 0 = fully open
+    el.style.transform = `translateY(${v}px)`;
+    $('scrim').style.opacity = String(Math.max(0, Math.min(1, 1 - v / sheet.height)));
+  } else {
+    // v = progress 0…100
+    const p = v / 100;
+    el.style.transform = `translate(-50%, -50%) scale(${0.94 + 0.06 * p})`;
+    el.style.opacity = String(Math.max(0, Math.min(1, p)));
+    $('scrim').style.opacity = String(Math.max(0, Math.min(1, p)));
+  }
+}
+
+function openSheet({ html, bind, tall = false, origin, onClose, focus }) {
+  if (sheet.open) closeSheet({ immediate: true });
+  closeMenu();
+  sheet.mode = isNarrow() ? 'sheet' : 'dialog';
+  sheet.onClose = onClose ?? null;
+  sheet.returnFocus = document.activeElement;
+  const el = $('sheet');
+  el.classList.toggle('tall', tall);
+  $('sheet-body').innerHTML = html;
+  $('sheet-body').scrollTop = 0;
+  $('layer').hidden = false;
+  bind?.($('sheet-body'));
+  observeArtwork($('sheet-body'));
+  sheet.open = true;
+
+  if (sheet.mode === 'sheet') {
+    el.style.opacity = '';
+    el.style.transformOrigin = '';
+    sheet.height = el.getBoundingClientRect().height;
+    sheet.spring.set(sheet.height);
+    sheet.spring.onRest = null;
+    sheet.spring.to(0, { damping: 1, response: 0.38 });
+  } else {
+    // Grow out of the element that opened it.
+    if (origin) {
+      const o = origin.getBoundingClientRect();
+      const r = { left: innerWidth / 2 - el.offsetWidth / 2, top: innerHeight / 2 - el.offsetHeight / 2 };
+      el.style.transformOrigin = `${o.left + o.width / 2 - r.left}px ${o.top + o.height / 2 - r.top}px`;
+    } else el.style.transformOrigin = 'center';
+    sheet.spring.set(0);
+    sheet.spring.onRest = null;
+    sheet.spring.to(100, { damping: 1, response: 0.3 });
+  }
+  const target = focus ? $('sheet-body').querySelector(focus) : null;
+  (target ?? el).focus?.({ preventScroll: true });
+  if (!target) el.setAttribute('tabindex', '-1');
+}
+
+function closeSheet({ immediate = false, velocity = 0 } = {}) {
+  if (!sheet.open) return;
+  sheet.open = false;
+  const finish = () => {
+    $('layer').hidden = true;
+    $('sheet-body').innerHTML = '';
+    const cb = sheet.onClose;
+    sheet.onClose = null;
+    cb?.();
+    sheet.returnFocus?.focus?.({ preventScroll: true });
+  };
+  if (immediate || reducedMotion.matches) { sheet.spring.set(sheet.mode === 'sheet' ? sheet.height : 0); finish(); return; }
+  sheet.spring.onRest = () => { if (!sheet.open) finish(); };
+  if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
+  else sheet.spring.to(0, { damping: 1, response: 0.22 });
+}
+
+$('scrim').addEventListener('click', () => closeSheet());
+$('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+
+// Drag the sheet by its grabber/header: 1:1 tracking, rubber-band above the top,
+// and a velocity-projected decision to dismiss or settle back.
+(() => {
+  const tracker = new VelocityTracker();
+  let start = null;
+  let dragging = false;
+
+  $('sheet').addEventListener('pointerdown', (e) => {
+    if (sheet.mode !== 'sheet' || !sheet.open) return;
+    const handle = e.target.closest('.grabber, .sheet-head');
+    if (!handle || e.target.closest('button, input, select, textarea')) return;
+    start = { y: e.clientY, value: sheet.spring.value, id: e.pointerId };
+    sheet.spring.stop(); // grab it mid-flight
+    tracker.reset();
+    tracker.add(e.clientY);
+  });
+
+  $('sheet').addEventListener('pointermove', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dy = e.clientY - start.y;
+    if (!dragging && Math.abs(dy) > 6) {
+      dragging = true;
+      $('sheet').setPointerCapture(e.pointerId);
+    }
+    if (!dragging) return;
+    tracker.add(e.clientY);
+    let v = start.value + dy;
+    if (v < 0) v = rubberband(v, sheet.height);
+    sheet.spring.set(v);
+  });
+
+  const end = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const wasDragging = dragging;
+    start = null;
+    dragging = false;
+    if (!wasDragging) { if (sheet.spring.value !== 0 && sheet.open) sheet.spring.to(0); return; }
+    const velocity = tracker.velocity();
+    const projected = sheet.spring.value + project(velocity);
+    if (projected > sheet.height * 0.45 && velocity > -100) {
+      closeSheet({ velocity });
+      haptic();
+    } else {
+      // A flick back up carries a little bounce; a slow release settles calmly.
+      sheet.spring.to(0, { velocity, damping: Math.abs(velocity) > 300 ? 0.82 : 1, response: 0.35 });
+    }
+  };
+  $('sheet').addEventListener('pointerup', end);
+  $('sheet').addEventListener('pointercancel', end);
+})();
+
+// ============ Add item ============
+
+function openAdd(origin) {
+  const defaultFormat = state.section.startsWith('format:') ? state.section.slice(7) : 'vinyl';
+  let format = defaultFormat;
+  const tiles = FORMAT_KEYS.map((k) => {
+    const f = FORMATS[k];
+    return `<button class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
+  }).join('');
+
+  openSheet({
+    origin,
+    focus: '[name="title"]',
+    html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
+      <form class="add" autocomplete="off">
+        <div class="formats" role="radiogroup" aria-label="Format">${tiles}</div>
+        <div class="group-title">Details</div>
+        <div class="group">
+          <label class="field"><span>Title</span><input name="title" placeholder="Required" required enterkeyhint="done"></label>
+          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" placeholder="Optional"></label>
+          <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" placeholder="Optional"></label>
+        </div>
+        ${datalist('dl-add-artist', 'artist')}
+        <label class="check-row"><input type="checkbox" name="wishlist" ${state.section === 'wishlist' ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
+        <div class="add-actions">
+          <span class="added" aria-live="polite"></span>
+          <button type="button" class="btn" data-another disabled>Add Another</button>
+          <button type="submit" class="btn primary" disabled>Add</button>
+        </div>
+      </form>`,
+    bind: (body) => {
+      const form = body.querySelector('form');
+      const title = form.elements.title;
+      const buttons = form.querySelectorAll('[data-another], [type="submit"]');
+      const sync = () => buttons.forEach((b) => { b.disabled = !title.value.trim(); });
+      form.addEventListener('input', (e) => {
+        if (e.target.name === 'year') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+        sync();
+      });
+      body.querySelector('.formats').addEventListener('click', (e) => {
+        const t = e.target.closest('[data-format]');
+        if (!t) return;
+        format = t.dataset.format;
+        for (const b of body.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b === t);
+        body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
+        haptic();
+      });
+      const add = async (keepOpen) => {
+        if (!title.value.trim()) return;
+        const item = newItem({
+          title: title.value.trim(),
+          artist: form.elements.artist.value.trim(),
+          year: parseInt(form.elements.year.value, 10) || null,
+          format,
+          isWishlist: form.elements.wishlist.checked,
+        });
+        await store.add([item]);
+        haptic();
+        if (keepOpen) {
+          body.querySelector('.added').textContent = `✓ Added “${item.title}”`;
+          title.value = '';
+          form.elements.year.value = '';
+          // Keep artist & format: entering several by one artist is the common case.
+          sync();
+          title.focus();
+        } else {
+          closeSheet();
+          if (!state.query && (state.section === 'all' || state.section === 'recent' || state.section === `format:${format}` || (item.isWishlist && state.section === 'wishlist'))) {
+            requestAnimationFrame(() => {
+              if (isWide()) select(item.id);
+              $('collection').querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+            });
+          } else {
+            toast(`Added “${item.title}”`);
+          }
+        }
+      };
+      form.addEventListener('submit', (e) => { e.preventDefault(); add(false); });
+      form.querySelector('[data-another]').addEventListener('click', () => add(true));
+      form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.altKey) { e.preventDefault(); add(true); } });
+    },
+  });
+}
+
+// ============ Menus ============
+
+let menuTrigger = null;
+
+function openMenu(trigger, items) {
+  if (menuTrigger === trigger) { closeMenu(); return; }
+  closeMenu();
+  const menu = $('menu');
+  menu.innerHTML = items.map((it) => {
+    if (it === '-') return '<div class="menu-sep" role="separator"></div>';
+    if (it.label) return `<div class="menu-label">${esc(it.label)}</div>`;
+    return `<button class="menu-item ${it.danger ? 'danger' : ''}" role="menuitem" data-key="${esc(it.key)}">
+      ${it.icon ? icon(it.icon) : ''}<span>${esc(it.text)}</span>${it.checked ? `<span class="tick">${icon('check')}</span>` : ''}</button>`;
+  }).join('');
+  menu.hidden = false;
+  const r = trigger.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+  const below = r.bottom + 6 + h < innerHeight - 8;
+  const top = below ? r.bottom + 6 : Math.max(8, r.top - h - 6);
+  Object.assign(menu.style, { left: `${left}px`, top: `${top}px` });
+  // Scale out of the button that opened it.
+  menu.style.setProperty('--origin', `${r.left + r.width / 2 - left}px ${below ? 0 : h}px`);
+  if (!reducedMotion.matches) {
+    menu.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }],
+      { duration: 180, easing: 'cubic-bezier(.2,.9,.3,1)' });
+  }
+  menuTrigger = trigger;
+  trigger.setAttribute('aria-expanded', 'true');
+  menu.onclick = (e) => {
+    const key = e.target.closest('[data-key]')?.dataset.key;
+    if (!key) return;
+    closeMenu();
+    items.find((i) => i.key === key)?.run();
+  };
+  menu.querySelector('.menu-item')?.focus({ preventScroll: true });
+}
+
+function closeMenu() {
+  if (!menuTrigger) return;
+  menuTrigger.setAttribute('aria-expanded', 'false');
+  menuTrigger = null;
+  $('menu').hidden = true;
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (menuTrigger && !e.target.closest('#menu') && !menuTrigger.contains(e.target)) closeMenu();
+});
+$('menu').addEventListener('keydown', (e) => {
+  const items = [...$('menu').querySelectorAll('.menu-item')];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+});
+
+function sortMenu() {
+  const sortItems = Object.entries(SORTS).map(([key, s]) => ({
+    key, text: s.name, checked: state.sort === key,
+    run: () => { state.sort = key; savePrefs(); renderCollection(); },
+  }));
+  if (!isNarrow()) return [{ label: 'Sort By' }, ...sortItems];
+  // Phones have no segmented control, so the view switch lives here too.
+  return [{ label: 'View' },
+    { key: 'v-grid', text: 'Covers', icon: 'grid', checked: state.view === 'grid', run: () => setView('grid') },
+    { key: 'v-list', text: 'List', icon: 'list', checked: state.view === 'list', run: () => setView('list') },
+    '-', { label: 'Sort By' }, ...sortItems];
+}
+
+function moreMenu() {
+  return [
+    ...(!isWide() ? [{ key: 'select', text: 'Select Items', icon: 'select', run: () => { state.selecting = true; state.selection.clear(); renderCollection(); renderSelection(); } }, '-'] : []),
+    { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
+    { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
+    '-',
+    { key: 'backup', text: 'Back Up Collection', icon: 'export', run: backup },
+    { key: 'restore', text: 'Restore from Backup…', icon: 'import', run: () => $('file-backup').click() },
+  ];
+}
+
+function setView(view) {
+  state.view = view;
+  savePrefs();
+  renderCollection();
+  renderToolbar();
+}
+
+// ============ Import / export ============
+
+$('file-discogs').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const { items, skipped } = parseCollectionCSV(await file.text(), store.items);
+    if (!items.length) {
+      toast(skipped ? `Nothing new — ${plural(skipped, 'item')} already in your collection` : 'No items found in that file');
+      return;
+    }
+    await store.add(items, { undoLabel: `Imported ${plural(items.length, 'item')}` });
+    setSection('all');
+    toast(`Imported ${plural(items.length, 'item')}${skipped ? ` (${skipped} already here)` : ''}`, 'Undo', undo);
+  } catch (err) {
+    toast(err.message || 'That file couldn’t be imported.');
+  }
+});
+
+$('file-backup').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const { items, artwork } = await readBackup(await file.text());
+    const existing = new Set(store.items.map((i) => i.id));
+    const fresh = items.filter((i) => !existing.has(i.id));
+    for (const i of fresh) if (artwork.has(i.id)) await store.putArtworkBlob(i.id, artwork.get(i.id));
+    if (!fresh.length) { toast('Everything in that backup is already here'); return; }
+    await store.add(fresh, { undoLabel: `Restored ${plural(fresh.length, 'item')}` });
+    setSection('all');
+    toast(`Restored ${plural(fresh.length, 'item')}`, 'Undo', undo);
+  } catch (err) {
+    toast(err.message || 'That backup couldn’t be read.');
+  }
+});
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+function exportSpreadsheet() {
+  download(`Crate Collection ${today()}.csv`, exportCSV(store.items), 'text/csv');
+}
+
+async function backup() {
+  if (!store.items.length) { toast('Nothing to back up yet'); return; }
+  toast('Preparing backup…');
+  const json = await makeBackup(store.items, store.getArtworkBlob);
+  download(`Crate Backup ${today()}.json`, json, 'application/json');
+  toast(`Backed up ${plural(store.items.length, 'item')}`);
+}
+
+// ============ Toast ============
+
+let toastTimer;
+function toast(message, actionLabel, action) {
+  const el = $('toast');
+  el.innerHTML = `<span class="msg">${esc(message)}</span>${actionLabel ? `<button>${esc(actionLabel)}</button>` : ''}`;
+  const wasHidden = el.hidden;
+  el.hidden = false;
+  if (wasHidden && !reducedMotion.matches) {
+    el.animate([{ opacity: 0, transform: 'translate(-50%, 16px) scale(.96)' }, { opacity: 1, transform: 'translate(-50%, 0) scale(1)' }],
+      { duration: 260, easing: 'cubic-bezier(.2,.9,.3,1)' });
+  }
+  el.querySelector('button')?.addEventListener('click', () => { hideToast(); action?.(); });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, actionLabel ? 6000 : 3000);
+}
+function hideToast() {
+  const el = $('toast');
+  if (el.hidden) return;
+  if (reducedMotion.matches) { el.hidden = true; return; }
+  el.animate([{ opacity: 1 }, { opacity: 0, transform: 'translate(-50%, 8px)' }], { duration: 180, easing: 'ease-in' })
+    .onfinish = () => { el.hidden = true; };
+}
+
+const haptic = () => { try { navigator.vibrate?.(8); } catch { /* unsupported */ } };
+
+// ============ Events ============
+
+function bindEvents() {
+  $('sidebar').addEventListener('click', (e) => {
+    const s = e.target.closest('[data-section]');
+    if (s) setSection(s.dataset.section);
+    if (e.target.closest('[data-action="backup"]')) backup();
+  });
+  $('chips').addEventListener('click', (e) => {
+    const s = e.target.closest('[data-section]');
+    if (s) { setSection(s.dataset.section); haptic(); }
+  });
+
+  $('collection').addEventListener('click', (e) => {
+    const action = e.target.closest('[data-action]')?.dataset.action;
+    if (action === 'add') return openAdd(e.target.closest('button'));
+    if (action === 'import-discogs') return $('file-discogs').click();
+    if (action === 'restore') return $('file-backup').click();
+    const th = e.target.closest('th[data-sort]');
+    if (th) { state.sort = th.dataset.sort; savePrefs(); renderCollection(); return; }
+    onItemActivate(e);
+  });
+  $('collection').addEventListener('dblclick', (e) => {
+    const el = e.target.closest('[data-id]');
+    if (el && !state.selecting) openDetail(el.dataset.id, el);
+  });
+
+  // Translucent toolbar: only show its edge once content scrolls beneath it.
+  $('collection').addEventListener('scroll', () => {
+    $('toolbar').classList.toggle('scrolled', $('collection').scrollTop > 2);
+  }, { passive: true });
+  new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty('--toolbar-h', `${Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight)}px`);
+  }).observe($('toolbar'));
+
+  for (const id of ['search', 'search-mobile']) {
+    $(id).addEventListener('input', (e) => {
+      state.query = e.target.value.trim();
+      for (const other of ['search', 'search-mobile']) if (other !== id) $(other).value = e.target.value;
+      renderCollection();
+      renderToolbar();
+    });
+  }
+
+  document.querySelectorAll('.seg').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  $('sort-btn').addEventListener('click', (e) => openMenu(e.currentTarget, sortMenu()));
+  $('more-btn').addEventListener('click', (e) => openMenu(e.currentTarget, moreMenu()));
+  $('add-btn').addEventListener('click', (e) => openAdd(e.currentTarget));
+  $('inspector-btn').addEventListener('click', () => {
+    state.inspector = !state.inspector;
+    savePrefs();
+    renderToolbar();
+  });
+
+  document.addEventListener('keydown', onKey);
+
+  // Layout changes (rotate, resize) switch between inspector, dialog and sheet presentations.
+  const relayout = () => { closeSheet({ immediate: true }); renderAll(); };
+  wideMQ.addEventListener('change', relayout);
+  narrowMQ.addEventListener('change', relayout);
+
+  store.subscribe((detail) => {
+    if (detail.undo) return;
+    if (detail.id) {
+      refreshItem(detail.id);
+      return;
+    }
+    renderSidebar();
+    renderChips();
+    renderCollection();
+    renderToolbar();
+    renderSelectBar();
+    // Keep the inspector's form if it's showing an item that still exists.
+    const showing = $('inspector').dataset.showing;
+    if (showing && store.get(showing) && state.selection.size === 1) {
+      const item = store.get(showing);
+      const fav = $('inspector').querySelector('[data-toggle="isFavorite"]');
+      if (fav) { fav.setAttribute('aria-pressed', item.isFavorite); fav.innerHTML = `${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite`; }
+      $('inspector').querySelector('[data-toggle="isWishlist"]')?.setAttribute('aria-pressed', item.isWishlist);
+    } else {
+      $('inspector').dataset.showing = '';
+      renderInspector();
+    }
+  });
+}
+
+function onKey(e) {
+  const typing = e.target.closest?.('input, textarea, select, [contenteditable]');
+  const mod = e.metaKey || e.ctrlKey;
+
+  if (e.key === 'Escape') {
+    if (menuTrigger) { closeMenu(); return; }
+    if (sheet.open) { closeSheet(); return; }
+    if (typing) { e.target.blur(); return; }
+    if (state.selecting) { exitSelecting(); return; }
+    if (state.selection.size) { select(null); return; }
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) {
+    e.preventDefault();
+    undo();
+    return;
+  }
+  if (typing || sheet.open || menuTrigger) return;
+
+  if (e.key === '/' || (mod && e.key.toLowerCase() === 'f')) {
+    e.preventDefault();
+    (isNarrow() ? $('search-mobile') : $('search')).focus();
+  } else if (e.key === 'n' && !mod) {
+    e.preventDefault();
+    openAdd($('add-btn'));
+  } else if ((e.key === 'Backspace' || e.key === 'Delete') && state.selection.size) {
+    e.preventDefault();
+    deleteItems(new Set(state.selection));
+  } else if (e.key === 'f' && !mod && state.selection.size) {
+    const ids = new Set(state.selection);
+    const on = ![...ids].every((id) => store.get(id)?.isFavorite);
+    store.updateMany(ids, (i) => { i.isFavorite = on; });
+  } else if (mod && e.key.toLowerCase() === 'a' && visible.length) {
+    e.preventDefault();
+    state.selection = new Set(visible.map((i) => i.id));
+    renderSelection();
+  } else if (e.key === 'Enter' && state.selection.size === 1) {
+    openDetail([...state.selection][0]);
+  } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) && visible.length) {
+    e.preventDefault();
+    moveSelection(e.key, e.shiftKey);
+  }
+}
+
+function moveSelection(key, extend) {
+  const grid = $('collection').querySelector('.grid');
+  const cols = grid && state.view === 'grid'
+    ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
+  const current = visible.findIndex((i) => i.id === state.anchor);
+  let next = current;
+  if (key === 'ArrowLeft') next = current - 1;
+  if (key === 'ArrowRight') next = current + 1;
+  if (key === 'ArrowUp') next = current - cols;
+  if (key === 'ArrowDown') next = current < 0 ? 0 : current + cols;
+  if (state.view === 'list' && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
+  next = Math.max(0, Math.min(visible.length - 1, next));
+  const id = visible[next].id;
+  if (extend) { state.selection.add(id); state.anchor = id; renderSelection(); }
+  else select(id);
+  $('collection').querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+// ============ Boot ============
+
+function paintIcons() {
+  document.querySelector('#search-wide .search-icon').outerHTML = icon('search');
+  document.querySelector('#search-narrow .search-icon').outerHTML = icon('search');
+  document.querySelector('.seg[data-view="grid"]').innerHTML = icon('grid');
+  document.querySelector('.seg[data-view="list"]').innerHTML = icon('list');
+  $('sort-btn').innerHTML = icon('sort');
+  $('inspector-btn').innerHTML = icon('sidebar');
+  $('more-btn').innerHTML = icon('more');
+  $('add-btn').innerHTML = icon('plus');
+}
+
+async function boot() {
+  paintIcons();
+  bindEvents();
+  renderAll();
+  try {
+    await store.load();
+  } catch {
+    toast('Your browser blocked storage, so changes won’t be saved.');
+  }
+  if (state.section !== 'all' && !store.count(state.section) && !['favorites', 'wishlist', 'recent'].includes(state.section)) {
+    state.section = 'all';
+  }
+  renderAll();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+
+boot();
