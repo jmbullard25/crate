@@ -7,16 +7,19 @@ struct ArtworkView: View {
     var cornerRadius: CGFloat = 8
 
     var body: some View {
-        ZStack {
-            if let image = store.artwork(for: item) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                placeholder
+        // A square frame decides the size; the image fills it from an overlay so a non-square
+        // photo is cropped instead of pushing the layout wider than the square.
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image = store.artwork(for: item) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    placeholder
+                }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

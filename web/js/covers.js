@@ -1,0 +1,233 @@
+// Cover art from open, keyless sources (same rules as the Mac app):
+//   music    → MusicBrainz + Cover Art Archive (exact pressing via the Discogs ID when known)
+//   film     → Wikipedia
+//   games    → libretro-thumbnails box art, then Wikipedia
+//   hardware → Wikipedia, then Wikimedia Commons photos
+import { FORMATS } from './model.js';
+
+const isVideo = (f) => !!FORMATS[f]?.video;
+
+// ---------- pacing (MusicBrainz allows ~1 request/second) ----------
+const nextSlot = new Map();
+async function pace(host, ms) {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(host) ?? 0);
+  nextSlot.set(host, at + ms);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+
+async function getJSON(url) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(url);
+    if (res.status === 429 || res.status === 503) { await new Promise((r) => setTimeout(r, 2000 + attempt * 3000)); continue; }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+  throw new Error('Too many requests');
+}
+const safe = async (p) => { try { return await p; } catch { return []; } };
+
+// ---------- text helpers ----------
+export function words(s) {
+  return String(s ?? '').toLowerCase().replace(/&/g, ' and ').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .split(/[^a-z0-9]+/).filter((w) => w && !['the', 'a', 'an'].includes(w));
+}
+const lucene = (s) => String(s).replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
+const filmTitle = (t) => t.replace(/^\d{3}\s+/, '').replace(/\s*\((VHS|DVD|Blu-ray|Widescreen|Full Screen)\)/gi, '');
+export function hardwareQuery(t) {
+  return t.replace(/\b\d+\s?(GB|TB)\b/gi, '').replace(/\b(Console|System)\b/gi, '')
+    .replace(/^Nintendo\s+(?=S?NES\b)/i, '')
+    .replace(/\bSNES\b/gi, 'Super Nintendo Entertainment System')
+    .replace(/\bNES\b(?!\s+\w+\s*(Controller|Zapper|Advantage|Max))/gi, 'Nintendo Entertainment System')
+    .replace(/\s+/g, ' ').trim();
+}
+
+export function defaultQuery(item) {
+  if (item.format === 'videoGame') return item.title.replace(/\s*\[.*?\]/g, '');
+  if (item.format === 'gameHardware') return hardwareQuery(item.title);
+  if (isVideo(item.format) || !item.artist) return item.title;
+  return `${item.artist} ${item.title}`;
+}
+
+// ---------- music ----------
+async function mb(path, params) {
+  await pace('mb', 1100);
+  const q = new URLSearchParams({ ...params, fmt: 'json' });
+  return getJSON(`https://musicbrainz.org/ws/2/${path}?${q}`);
+}
+
+async function musicExact(discogsID) {
+  const json = await mb('url', { resource: `https://www.discogs.com/release/${discogsID}`, inc: 'release-rels' });
+  const out = [];
+  for (const rel of (json.relations ?? []).slice(0, 2)) {
+    const r = rel.release;
+    if (!r?.id) continue;
+    let caa;
+    try { caa = await getJSON(`https://coverartarchive.org/release/${r.id}`); } catch { continue; }
+    const imgs = [...(caa.images ?? [])].sort((a, b) => (b.front ? 1 : 0) - (a.front ? 1 : 0)).slice(0, 4);
+    for (const img of imgs) {
+      const t = img.thumbnails ?? {};
+      const thumb = (t['500'] ?? t.large ?? img.image)?.replace('http://', 'https://');
+      const full = (t['1200'] ?? img.image)?.replace('http://', 'https://');
+      if (!thumb) continue;
+      out.push({ id: thumb, thumb, full, source: 'Your pressing',
+        detail: [img.types?.[0] ?? 'Image', (r.date ?? '').slice(0, 4), r.country ?? ''].filter(Boolean).join(' · ') });
+    }
+  }
+  return out;
+}
+
+async function releaseGroups(query) {
+  const json = await mb('release-group', { query, limit: '12' });
+  return (json['release-groups'] ?? []).filter((rg) => (rg.score ?? 100) >= 60).map((rg) => {
+    const artist = (rg['artist-credit'] ?? []).map((c) => (c.name ?? '') + (c.joinphrase ?? '')).join('');
+    return {
+      id: `rg-${rg.id}`,
+      thumb: `https://coverartarchive.org/release-group/${rg.id}/front-500`,
+      full: `https://coverartarchive.org/release-group/${rg.id}/front-1200`,
+      source: 'MusicBrainz',
+      detail: [rg.title, artist, (rg['first-release-date'] ?? '').slice(0, 4), rg['primary-type'] ?? ''].filter(Boolean).join(' · '),
+      _title: rg.title, _type: rg['primary-type'], _year: parseInt(rg['first-release-date'], 10) || 9999,
+    };
+  });
+}
+
+async function musicSearch(item) {
+  const various = !item.artist || item.artist.toLowerCase() === 'various';
+  const q = various ? `releasegroup:"${lucene(item.title)}"`
+    : `releasegroup:"${lucene(item.title)}" AND artist:"${lucene(item.artist)}"`;
+  const found = await releaseGroups(q);
+  if (!found.length) return releaseGroups(lucene(`${item.artist} ${item.title}`));
+  // Best guess first: exact title, studio album, year closest to the item's (or the original release).
+  const want = words(item.title).join('');
+  const rank = (c) => [words(c._title).join('') === want ? 0 : 1, c._type === 'Album' ? 0 : 1,
+    item.year ? Math.abs(item.year - c._year) : c._year];
+  return found.map((c, i) => ({ c, i, r: rank(c) }))
+    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.r[2] - b.r[2] || a.i - b.i).map((x) => x.c);
+}
+
+// ---------- Wikipedia / Commons ----------
+async function wikipedia(query, { preferFilm = false } = {}) {
+  await pace('wiki', 500);
+  const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'search', gsrsearch: query,
+    gsrlimit: '10', prop: 'pageimages', piprop: 'thumbnail|name', pithumbsize: '1000', pilicense: 'any' });
+  const json = await getJSON(`https://en.wikipedia.org/w/api.php?${q}`);
+  let out = Object.values(json.query?.pages ?? {}).sort((a, b) => a.index - b.index)
+    .filter((p) => p.thumbnail && !/\.svg$/i.test(p.pageimage ?? ''))
+    .map((p) => ({ id: `wp-${p.title}`, thumb: p.thumbnail.source.replace('/1000px-', '/400px-'), full: p.thumbnail.source,
+      source: 'Wikipedia', detail: p.title }));
+  if (preferFilm) {
+    const other = /\((soundtrack|album|song|novel|.*TV series|.*video game|musical|book|comics)/i;
+    out = [...out.filter((c) => !other.test(c.detail)), ...out.filter((c) => other.test(c.detail))];
+  }
+  return out;
+}
+
+async function commons(query) {
+  await pace('wiki', 500);
+  const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'search',
+    gsrsearch: `${query} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '12', prop: 'imageinfo', iiprop: 'url', iiurlwidth: '1000' });
+  const json = await getJSON(`https://commons.wikimedia.org/w/api.php?${q}`);
+  return Object.values(json.query?.pages ?? {}).sort((a, b) => a.index - b.index).flatMap((p) => {
+    const info = p.imageinfo?.[0];
+    if (!info?.thumburl) return [];
+    const name = p.title.replace(/^File:/, '').replace(/\.[^.]+$/, '').replace(/-/g, ' ');
+    return [{ id: `wc-${p.title}`, thumb: info.thumburl.replace('/1000px-', '/400px-'), full: info.thumburl,
+      source: 'Wikimedia Commons', detail: name }];
+  });
+}
+
+// ---------- libretro ----------
+const LIBRETRO = [
+  ['snes', 'Nintendo - Super Nintendo Entertainment System'], ['super nintendo', 'Nintendo - Super Nintendo Entertainment System'],
+  ['nes', 'Nintendo - Nintendo Entertainment System'], ['entertainment system', 'Nintendo - Nintendo Entertainment System'],
+  ['64', 'Nintendo - Nintendo 64'], ['gamecube', 'Nintendo - GameCube'], ['wii u', 'Nintendo - Wii U'], ['wii', 'Nintendo - Wii'],
+  ['game boy advance', 'Nintendo - Game Boy Advance'], ['game boy color', 'Nintendo - Game Boy Color'], ['game boy', 'Nintendo - Game Boy'],
+  ['3ds', 'Nintendo - Nintendo 3DS'], ['ds', 'Nintendo - Nintendo DS'],
+  ['playstation 4', 'Sony - PlayStation 4'], ['playstation 3', 'Sony - PlayStation 3'], ['playstation 2', 'Sony - PlayStation 2'],
+  ['psp', 'Sony - PlayStation Portable'], ['playstation', 'Sony - PlayStation'],
+  ['xbox 360', 'Microsoft - Xbox 360'], ['xbox', 'Microsoft - Xbox'],
+  ['genesis', 'Sega - Mega Drive - Genesis'], ['dreamcast', 'Sega - Dreamcast'], ['saturn', 'Sega - Saturn'],
+  ['master system', 'Sega - Master System - Mark III'], ['game gear', 'Sega - Game Gear'], ['atari 2600', 'Atari - 2600'],
+];
+const libretroSystem = (platform) => {
+  const p = String(platform).toLowerCase().replace('nintendo ', '');
+  return LIBRETRO.find(([k]) => p.includes(k))?.[1];
+};
+const listings = new Map();
+async function libretroNames(system) {
+  if (!listings.has(system)) {
+    listings.set(system, (async () => {
+      const repo = system.replace(/ - /g, '_-_').replace(/ /g, '_');
+      const root = await getJSON(`https://api.github.com/repos/libretro-thumbnails/${repo}/git/trees/master`);
+      const dir = root.tree.find((t) => t.path === 'Named_Boxarts');
+      if (!dir) return { repo, names: [] };
+      const tree = await getJSON(`https://api.github.com/repos/libretro-thumbnails/${repo}/git/trees/${dir.sha}`);
+      return { repo, names: tree.tree.map((t) => t.path).filter((p) => p.endsWith('.png')).map((p) => p.slice(0, -4)) };
+    })().catch((e) => { listings.delete(system); throw e; }));
+  }
+  return listings.get(system);
+}
+
+async function libretro(platform, title) {
+  const system = libretroSystem(platform);
+  if (!system) return [];
+  const { repo, names } = await libretroNames(system);
+  const wantWords = words(title);
+  if (!wantWords.length) return [];
+  const want = wantWords.join('');
+  const scored = [];
+  for (const name of names) {
+    if (name.includes('[') || /\(\d{4}/.test(name)) continue; // hacks, translations, TOSEC duplicates
+    const base = words(name.split('(')[0]).join('');
+    const all = new Set(words(name));
+    let score;
+    if (base === want) score = 0;
+    else if (wantWords.every((w) => all.has(w))) score = 10;
+    else if (base.startsWith(want) || (want.startsWith(base) && base.length > 3)) score = 20;
+    else continue;
+    score += name.includes('(USA') ? 0 : name.includes('(World') ? 1 : 3;
+    if (/Beta|Proto|Demo/.test(name)) score += 5;
+    scored.push([name, score * 1000 + name.length]);
+  }
+  // Loose prefix matches ("DuckTales 2" for "DuckTales") only when there's nothing closer.
+  const close = scored.filter(([, s]) => s < 20000);
+  return (close.length ? close : scored).sort((a, b) => a[1] - b[1]).slice(0, 8).map(([name]) => {
+    const url = `https://raw.githubusercontent.com/libretro-thumbnails/${repo}/master/Named_Boxarts/${encodeURIComponent(name)}.png`;
+    const region = name.match(/\(([^)]*)\)/)?.[1] ?? '';
+    return { id: `lr-${name}`, thumb: url, full: url, source: 'libretro', detail: [name.split('(')[0].trim(), region].filter(Boolean).join(' · ') };
+  });
+}
+
+// ---------- public ----------
+export async function findCovers(item, query) {
+  const custom = query?.trim();
+  const edited = custom != null && custom !== defaultQuery(item);
+  let out = [];
+  if (item.format === 'videoGame') {
+    out.push(...await safe(libretro(item.artist, edited ? custom : item.title)));
+    out.push(...await safe(wikipedia(edited ? custom : `${defaultQuery(item)} ${item.artist} video game`)));
+  } else if (item.format === 'gameHardware') {
+    const q = edited ? custom : hardwareQuery(item.title);
+    out.push(...await safe(wikipedia(q)));
+    out.push(...await safe(commons(q)));
+  } else if (isVideo(item.format)) {
+    out.push(...await safe(wikipedia(edited ? custom : `${filmTitle(item.title)}${item.year ? ` ${item.year}` : ''} film`, { preferFilm: true })));
+  } else {
+    if (!edited && item.discogsID) out.push(...await safe(musicExact(item.discogsID)));
+    out.push(...await safe(edited ? releaseGroups(lucene(custom)) : musicSearch(item)));
+  }
+  const seen = new Set();
+  return out.filter((c) => !seen.has(c.thumb) && seen.add(c.thumb));
+}
+
+/** Downloads the chosen cover (full size, falling back to the thumbnail). */
+export async function downloadCover(c) {
+  for (const url of [c.full, c.thumb]) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.blob();
+    } catch { /* try the next */ }
+  }
+  throw new Error('Couldn’t download that cover');
+}

@@ -88,6 +88,13 @@ final class LibraryStore {
 
     func item(_ id: UUID) -> MediaItem? { items.first { $0.id == id } }
 
+    /// Items for the cover picker, sorted the way a record shop files them.
+    func orderedForCoverSearch(_ ids: Set<UUID>) -> [UUID] {
+        items.filter { ids.contains($0.id) }
+            .sorted { ($0.formatName, $0.sortArtist, $0.sortTitle) < ($1.formatName, $1.sortArtist, $1.sortTitle) }
+            .map(\.id)
+    }
+
     func binding(for id: UUID) -> Binding<MediaItem>? {
         guard item(id) != nil else { return nil }
         return Binding(

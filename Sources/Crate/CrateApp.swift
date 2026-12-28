@@ -16,6 +16,19 @@ final class UIState {
     var pendingImport: URL?
     var showInspector = true
     var viewMode: ViewMode = .grid
+    /// Mirrors the window's selection so menu commands can act on it.
+    var selection = Set<UUID>()
+    /// Items waiting in the cover picker; non-empty while it is open.
+    var coverQueue: [UUID] = []
+
+    /// Opens the cover picker for these items, in library order.
+    func findCoverArt(for ids: Set<UUID>) {
+        coverQueue = LibraryStore.shared.orderedForCoverSearch(ids)
+    }
+
+    func findMissingCoverArt() {
+        coverQueue = LibraryStore.shared.orderedForCoverSearch(Set(LibraryStore.shared.items.filter { !$0.hasArtwork }.map(\.id)))
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -37,7 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Debug aid: CRATE_SNAPSHOT=/path/to/file.png renders the window to a PNG after launch.
         if let path = ProcessInfo.processInfo.environment["CRATE_SNAPSHOT"] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { Self.snapshot(to: path) }
+            let delay = Double(ProcessInfo.processInfo.environment["CRATE_SNAPSHOT_DELAY"] ?? "") ?? 2.5
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { Self.snapshot(to: path) }
         }
     }
 
@@ -83,6 +97,14 @@ struct CrateApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Item…") { ui.isAddingItem = true }
                     .keyboardShortcut("n")
+                Divider()
+                Button(ui.selection.count > 1 ? "Find Cover Art for \(ui.selection.count) Items…" : "Find Cover Art…") {
+                    ui.findCoverArt(for: ui.selection)
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(ui.selection.isEmpty)
+                Button("Find Missing Cover Art…") { ui.findMissingCoverArt() }
+                    .disabled(!store.items.contains { !$0.hasArtwork })
             }
             CommandGroup(replacing: .importExport) {
                 Button("Import Collection…") { ui.isImporting = true }

@@ -116,10 +116,23 @@ private struct ItemDetailForm: View {
                         .padding(10)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if !item.hasArtwork {
+                    Button {
+                        UIState.shared.findCoverArt(for: [item.id])
+                    } label: {
+                        Label("Find Cover Art", systemImage: "magnifyingglass")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .padding(14)
+                }
+            }
             .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
                 handleDrop(providers)
             }
             .contextMenu {
+                Button("Find Cover Art…") { UIState.shared.findCoverArt(for: [item.id]) }
                 Button("Choose Image…") { isPickingImage = true }
                 Button("Paste Image") { pasteImage() }
                     .disabled(NSImage(pasteboard: .general) == nil)
@@ -146,6 +159,12 @@ private struct ItemDetailForm: View {
             .tint(.orange)
 
             Spacer()
+
+            Button { UIState.shared.findCoverArt(for: [item.id]) } label: {
+                Label("Find Cover Art", systemImage: "magnifyingglass")
+            }
+            .labelStyle(.iconOnly)
+            .help("Find cover art online (⇧⌘K)")
 
             Button { isPickingImage = true } label: {
                 Label("Choose Artwork", systemImage: "photo")
@@ -345,6 +364,7 @@ private struct MultiSelectionPanel: View {
                     let fav = !items.allSatisfy(\.isFavorite)
                     store.modify(ids) { $0.isFavorite = fav }
                 }
+                Button("Find Cover Art for \(items.count) Items…") { UIState.shared.findCoverArt(for: ids) }
                 Button(items.allSatisfy(\.isWishlist) ? "Mark All as Owned" : "Move All to Wishlist") {
                     let wish = !items.allSatisfy(\.isWishlist)
                     store.modify(ids) { $0.isWishlist = wish }

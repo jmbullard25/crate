@@ -40,7 +40,8 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | --- | --- |
 | Add an item | **+** button (or press N). "Add Another" keeps the sheet open with the same artist and format |
 | Edit details | Tap/click an item. Desktop shows details on the right; phones and tablets use a sheet you can drag down to close |
-| Cover art | Tap the cover to choose a photo, or drag an image onto it |
+| Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
+| Your own cover | Tap the cover to choose a photo, or drag an image onto it |
 | Filter | Sidebar on larger screens, chips under the search on phones |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
@@ -49,9 +50,22 @@ After the first visit it works offline. When you change app files, bump `VERSION
 
 ### Your data
 
-Stored in the browser on each device (IndexedDB) — nothing is sent anywhere. Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
+Stored in the browser on each device (IndexedDB) — your collection isn't uploaded anywhere (cover searches are the only thing that goes out; see below). Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
 
 ---
+
+## Cover art
+
+Only open, keyless sources — you choose every cover:
+
+| Items | Source |
+|---|---|
+| Records, CDs, tapes | [MusicBrainz](https://musicbrainz.org) + [Cover Art Archive](https://coverartarchive.org) — your exact pressing first when the item came from Discogs |
+| VHS, DVD, Blu-ray | [Wikipedia](https://en.wikipedia.org) (the film's poster) |
+| Video games | [libretro-thumbnails](https://github.com/libretro-thumbnails) box art, then Wikipedia |
+| Consoles & accessories | Wikipedia, then [Wikimedia Commons](https://commons.wikimedia.org) photos |
+
+Searching sends the item's title and artist/platform to these sites; nothing else leaves your device.
 
 ## Mac app
 
@@ -70,7 +84,8 @@ Only the Command Line Tools are needed (no Xcode). Drag `build/Crate.app` into `
 | --- | --- |
 | Add an item | ⌘N, or the **+** button. ⌥↩ adds and keeps the sheet open for the next one |
 | Edit details | Select an item — the inspector on the right edits in place, auto-saved |
-| Cover art | Drag an image onto the cover in the inspector, or right-click it to paste/choose |
+| Find cover art | ⇧⌘K (or right-click → Find Cover Art…); **File → Find Missing Cover Art…** steps through everything without a cover |
+| Your own cover | Drag an image onto the cover in the inspector, or right-click it to paste/choose |
 | Favorite | ⌘L, the heart button, or right-click |
 | Covers / list | ⌘1 / ⌘2 |
 | Show/hide inspector | ⌥⌘I, or Space in the cover grid |

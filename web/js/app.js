@@ -3,6 +3,7 @@ import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, newItem, 
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
+import { defaultQuery, downloadCover, findCovers } from './covers.js';
 
 // ============ State ============
 
@@ -282,13 +283,15 @@ function detailHTML(item) {
   return `<div class="detail" data-detail="${item.id}">
     <div class="cover" data-cover>
       ${artHTML(item)}
-      ${item.hasArtwork ? '' : `<span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add cover art'}</span>`}
+      ${item.hasArtwork ? '' : `<span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
+      <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`}
     </div>
     <div class="quick">
       <button class="btn toggle fav" data-toggle="isFavorite" aria-pressed="${item.isFavorite}">${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite</button>
       <button class="btn toggle wish" data-toggle="isWishlist" aria-pressed="${item.isWishlist}">${icon('sparkle')}Wishlist</button>
       <span class="spacer"></span>
-      <button class="btn" data-action="artwork" title="Choose cover art" aria-label="Choose cover art">${icon('photo')}</button>
+      <button class="btn" data-action="find-cover" title="Find cover art online" aria-label="Find cover art online">${icon('search')}</button>
+      <button class="btn" data-action="artwork" title="Choose your own image" aria-label="Choose your own image">${icon('photo')}</button>
     </div>
 
     <div class="group">
@@ -371,6 +374,8 @@ function bindDetail(root, id) {
         b.innerHTML = icon(on ? 'starFill' : 'star');
         b.setAttribute('aria-checked', Number(b.dataset.star) === rating);
       }
+    } else if (t.dataset.action === 'find-cover') {
+      openCoverPicker(new Set([id]), t);
     } else if (t.dataset.action === 'artwork' || t.hasAttribute('data-cover')) {
       pickImage(id);
     } else if (t.dataset.action === 'duplicate') {
@@ -426,6 +431,171 @@ function refreshDetailCover(id) {
   }
 }
 
+// ============ Find cover art (open sources) ============
+
+function openCoverPicker(ids, origin) {
+  const order = (i) => [FORMATS[i.format]?.name ?? '', sortKey(i.artist), sortKey(i.title)].join('\u0000');
+  const queue = store.items.filter((i) => ids.has(i.id)).sort((a, b) => order(a).localeCompare(order(b))).map((i) => i.id);
+  if (!queue.length) return;
+  let index = 0, applied = 0, candidates = [], selected = null, loading = false, busy = false, token = 0, query = '';
+  const prefetched = new Map();
+  const lookup = (item) => {
+    if (!prefetched.has(item.id)) prefetched.set(item.id, findCovers(item));
+    return prefetched.get(item.id);
+  };
+  let root;
+
+  const current = () => {
+    while (index < queue.length && !store.get(queue[index])) index++; // deleted meanwhile
+    return store.get(queue[index]);
+  };
+
+  function tilesHTML() {
+    if (loading) return '<div class="cp-status"><span class="spinner"></span>Searching open cover databases…</div>';
+    if (!candidates.length) return '<div class="cp-status"><strong>No covers found</strong>Try a shorter search, or a different spelling.</div>';
+    return candidates.map((c, n) => `<button class="cp-tile" role="option" data-n="${n}" aria-selected="${c.id === selected}">
+      <span class="cp-img"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>
+      <span class="cp-src">${esc(c.source)}</span><span class="cp-detail">${esc(c.detail)}</span></button>`).join('');
+  }
+
+  function render() {
+    const item = current();
+    if (!item) {
+      root.innerHTML = `<div class="cp-done">${icon('check')}<h3>${applied === 1 ? 'Added 1 cover' : `Added ${applied.toLocaleString()} covers`}</h3>
+        <button class="btn primary large" data-close>Done</button></div>`;
+      return;
+    }
+    const sub = [item.artist, FORMATS[item.format]?.name, item.year].filter(Boolean).join(' · ');
+    root.innerHTML = `
+      <div class="cp-head">
+        <div class="cp-item">${artHTML(item, { small: true })}<div><strong>${esc(displayTitle(item))}</strong><span>${esc(sub)}</span></div>
+          ${queue.length > 1 ? `<span class="cp-count">${index + 1} of ${queue.length.toLocaleString()}</span>` : ''}</div>
+        <form class="cp-search"><input type="search" name="q" value="${esc(query)}" aria-label="Search for a cover" enterkeyhint="search"><button class="btn">Search</button></form>
+      </div>
+      <div class="cp-grid" role="listbox" tabindex="0" aria-label="Covers">${tilesHTML()}</div>
+      <div class="cp-foot">
+        <span class="cp-credit">Covers from MusicBrainz, Wikipedia, Wikimedia Commons and libretro</span>
+        ${queue.length > 1 ? '<button class="btn" data-cp="skip">Skip</button>' : ''}
+        <button class="btn primary" data-cp="use" ${selected && !busy ? '' : 'disabled'}>${busy ? 'Saving…' : 'Use Cover'}</button>
+      </div>`;
+    observeArtwork(root);
+  }
+
+  function renderTiles() {
+    const grid = root.querySelector('.cp-grid');
+    if (!grid) return;
+    grid.innerHTML = tilesHTML();
+    syncUse();
+  }
+  function syncUse() {
+    const use = root.querySelector('[data-cp="use"]');
+    if (use) { use.disabled = !selected || busy; use.textContent = busy ? 'Saving…' : 'Use Cover'; }
+    for (const t of root.querySelectorAll('.cp-tile')) t.setAttribute('aria-selected', candidates[t.dataset.n]?.id === selected);
+  }
+
+  async function load(custom) {
+    const item = current();
+    const my = ++token;
+    candidates = []; selected = null; loading = true;
+    if (custom == null) query = item ? defaultQuery(item) : '';
+    render();
+    $('sheet-body').scrollTop = 0;
+    if (!item) return;
+    const found = await (custom == null ? lookup(item) : findCovers(item, custom));
+    if (my !== token) return;
+    candidates = found; selected = found[0]?.id ?? null; loading = false;
+    renderTiles();
+    root.querySelector('.cp-grid')?.focus({ preventScroll: true });
+    const next = store.get(queue[index + 1]);
+    if (next && custom == null) lookup(next); // get the next one ready while you choose
+  }
+
+  function advance() { index++; load(); }
+
+  async function use(id = selected) {
+    const c = candidates.find((x) => x.id === id);
+    const item = current();
+    if (!c || !item || busy) return;
+    busy = true; syncUse();
+    try {
+      const blob = await downscaleImage(await downloadCover(c));
+      await store.setArtwork(item.id, blob);
+      refreshDetailCover(item.id);
+      refreshItem(item.id);
+      applied++;
+      busy = false;
+      haptic();
+      if (queue.length === 1) { closeSheet(); toast(`Added cover for “${displayTitle(item)}”`); return; }
+      advance();
+    } catch {
+      busy = false; syncUse();
+      toast('Couldn’t download that cover — try another.');
+    }
+  }
+
+  function move(key) {
+    const tiles = [...root.querySelectorAll('.cp-tile')];
+    if (!tiles.length) return;
+    let i = Math.max(0, tiles.findIndex((t) => t.getAttribute('aria-selected') === 'true'));
+    const cols = Math.max(1, tiles.filter((t) => t.offsetTop === tiles[0].offsetTop).length);
+    i += { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[key];
+    i = Math.min(Math.max(i, 0), tiles.length - 1);
+    selected = candidates[tiles[i].dataset.n].id;
+    syncUse();
+    tiles[i].scrollIntoView({ block: 'nearest' });
+  }
+
+  openSheet({
+    tall: true,
+    wide: true,
+    origin,
+    html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Done</button><h2>Find Cover Art</h2><span class="spacer"></span></div><div class="cp" data-cp-root></div>`,
+    bind: (body) => {
+      root = body.querySelector('[data-cp-root]');
+      root.addEventListener('submit', (e) => {
+        e.preventDefault();
+        query = e.target.elements.q.value;
+        e.target.elements.q.blur();
+        load(query);
+      });
+      root.addEventListener('click', (e) => {
+        const tile = e.target.closest('.cp-tile');
+        if (tile) {
+          const id = candidates[tile.dataset.n].id;
+          if (selected === id && e.detail >= 2) { use(id); return; } // double-click / double-tap
+          selected = id; syncUse(); return;
+        }
+        const a = e.target.closest('[data-cp]')?.dataset.cp;
+        if (a === 'skip') advance();
+        if (a === 'use') use();
+      });
+      // A thumbnail that doesn't exist (e.g. an album with no front cover) is dropped from the choices.
+      root.addEventListener('error', (e) => {
+        const tile = e.target.closest?.('.cp-tile');
+        if (!tile) return;
+        const c = candidates[tile.dataset.n];
+        tile.remove();
+        if (c && c.id === selected) {
+          const first = root.querySelector('.cp-tile');
+          selected = first ? candidates[first.dataset.n].id : null;
+          syncUse();
+        }
+        if (!root.querySelector('.cp-tile') && !loading) { candidates = []; renderTiles(); }
+      }, true);
+      root.addEventListener('load', (e) => e.target.closest?.('.cp-img')?.classList.add('loaded'), true);
+      root.addEventListener('keydown', (e) => {
+        if (e.target.closest('input')) return;
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); move(e.key); }
+        else if (e.key === 'Enter') { e.preventDefault(); use(); }
+      });
+      load();
+    },
+    onClose: () => { token++; if (applied) { renderCollection(); renderInspector(); } },
+  });
+}
+
+const sortKey = (s) => String(s ?? '').toLowerCase().replace(/^(the|a|an)\s+/, '');
+
 function summaryHTML() {
   const owned = store.items.filter((i) => !i.isWishlist);
   const total = Math.max(owned.length, 1);
@@ -460,6 +630,7 @@ function batchHTML(ids) {
     </div>
     ${datalist('dl-location-b', 'location')}
     <div class="quick" style="margin-top:14px">
+      <button class="btn" data-batch-action="covers">${icon('search')}Find Cover Art</button>
       <button class="btn" data-batch-action="fav">${icon('heart')}${allFav ? 'Unfavorite' : 'Favorite'} All</button>
       <button class="btn" data-batch-action="wish">${icon('sparkle')}${allWish ? 'Mark Owned' : 'To Wishlist'}</button>
     </div>
@@ -490,6 +661,7 @@ function bindBatch(root, ids) {
     if (a === 'fav') { const on = !items.every((i) => i.isFavorite); store.updateMany(ids, (i) => { i.isFavorite = on; }); }
     if (a === 'wish') { const on = !items.every((i) => i.isWishlist); store.updateMany(ids, (i) => { i.isWishlist = on; }); }
     if (a === 'delete') { closeSheet(); deleteItems(ids); }
+    if (a === 'covers') openCoverPicker(ids, e.target.closest('button'));
   });
 }
 
@@ -644,7 +816,7 @@ function applySheet(v) {
   }
 }
 
-function openSheet({ html, bind, tall = false, origin, onClose, focus }) {
+function openSheet({ html, bind, tall = false, wide = false, origin, onClose, focus }) {
   if (sheet.open) closeSheet({ immediate: true });
   closeMenu();
   sheet.mode = isNarrow() ? 'sheet' : 'dialog';
@@ -652,6 +824,7 @@ function openSheet({ html, bind, tall = false, origin, onClose, focus }) {
   sheet.returnFocus = document.activeElement;
   const el = $('sheet');
   el.classList.toggle('tall', tall);
+  el.classList.toggle('wide', wide);
   $('sheet-body').innerHTML = html;
   $('sheet-body').scrollTop = 0;
   $('layer').hidden = false;
@@ -908,6 +1081,11 @@ function sortMenu() {
 function moreMenu() {
   return [
     ...(!isWide() ? [{ key: 'select', text: 'Select Items', icon: 'select', run: () => { state.selecting = true; state.selection.clear(); renderCollection(); renderSelection(); } }, '-'] : []),
+    { key: 'find-covers', text: 'Find Missing Cover Art…', icon: 'search', run: () => {
+      const missing = new Set(store.items.filter((i) => !i.hasArtwork).map((i) => i.id));
+      if (missing.size) openCoverPicker(missing, $('more-btn')); else toast('Every item already has cover art');
+    } },
+    '-',
     { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
     { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
     '-',

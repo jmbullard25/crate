@@ -60,13 +60,18 @@ struct ContentView: View {
         } message: {
             Text(store.loadError ?? "")
         }
+        .sheet(isPresented: Binding(get: { !ui.coverQueue.isEmpty }, set: { if !$0 { ui.coverQueue = [] } })) {
+            CoverPickerSheet(queue: ui.coverQueue)
+        }
         .onChange(of: sidebar) { selection.removeAll() }
+        .onChange(of: selection, initial: true) { ui.selection = selection }
         .onAppear {
             // Debug aid for snapshots: CRATE_DEBUG_SELECT=1 selects the first item; CRATE_DEBUG_LIST=1 opens list view.
             let env = ProcessInfo.processInfo.environment
             if env["CRATE_DEBUG_SELECT"] != nil, let first = visibleItems.first { selection = [first.id] }
             if env["CRATE_DEBUG_LIST"] != nil { ui.viewMode = .list }
             if env["CRATE_DEBUG_ADD"] != nil { ui.isAddingItem = true }
+            if env["CRATE_DEBUG_COVERS"] != nil, let first = visibleItems.first { ui.findCoverArt(for: [first.id]) }
         }
         .background {
             // ⌘L toggles favorite on the current selection, mirroring Music's "Love".
@@ -235,6 +240,9 @@ struct ItemContextMenu: View {
             }
             Button(allWishlist ? "Mark as Owned" : "Move to Wishlist") {
                 store.modify(ids) { $0.isWishlist = !allWishlist }
+            }
+            Button(ids.count == 1 ? "Find Cover Art…" : "Find Cover Art for \(ids.count) Items…") {
+                UIState.shared.findCoverArt(for: ids)
             }
             if ids.count == 1, let id = ids.first {
                 Button("Duplicate") {
