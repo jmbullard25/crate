@@ -7,10 +7,10 @@ struct ArtworkView: View {
     var cornerRadius: CGFloat = 8
 
     var body: some View {
-        // A square frame decides the size; the image fills it from an overlay so a non-square
-        // photo is cropped instead of pushing the layout wider than the square.
+        // The format's cover shape decides the size (square for records and CDs, tall for tapes,
+        // VHS and DVDs); the image fills it from an overlay so an odd-shaped photo is cropped to it.
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(item.format.coverAspect, contentMode: .fit)
             .overlay {
                 if let image = store.artwork(for: item) {
                     Image(nsImage: image)

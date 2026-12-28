@@ -101,7 +101,6 @@ private struct ItemDetailForm: View {
 
     private var artwork: some View {
         ArtworkView(item: item, cornerRadius: 10)
-            .frame(maxWidth: .infinity)
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
@@ -142,6 +141,7 @@ private struct ItemDetailForm: View {
                 }
             }
             .animation(.spring(duration: 0.25, bounce: 0), value: isDropTargeted)
+            .frame(maxWidth: .infinity, maxHeight: 360) // tall covers (VHS, DVD) stay a sensible height
     }
 
     private var quickActions: some View {
@@ -334,7 +334,7 @@ private struct MultiSelectionPanel: View {
                     ZStack {
                         ForEach(Array(items.prefix(3).enumerated()), id: \.element.id) { i, item in
                             ArtworkView(item: item)
-                                .frame(width: 120)
+                                .frame(width: 120, height: 120)
                                 .rotationEffect(.degrees(Double(i - 1) * 6))
                                 .offset(x: CGFloat(i - 1) * 18)
                                 .shadow(color: .black.opacity(0.15), radius: 4, y: 2)

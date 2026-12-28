@@ -96,16 +96,22 @@ private struct CoverCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ArtworkView(item: item)
-                .shadow(color: .black.opacity(hovering ? 0.22 : 0.12), radius: hovering ? 10 : 4, y: hovering ? 5 : 2)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                        .padding(-4)
-                        .opacity(isSelected ? 1 : 0)
+            // Every card gets a square slot so rows and titles line up; tall covers stand in it
+            // bottom-left, like cases on a shelf.
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
+                    ArtworkView(item: item)
+                        .shadow(color: .black.opacity(hovering ? 0.22 : 0.12), radius: hovering ? 10 : 4, y: hovering ? 5 : 2)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.accentColor, lineWidth: 3)
+                                .padding(-4)
+                                .opacity(isSelected ? 1 : 0)
+                        }
+                        .overlay(alignment: .topTrailing) { badges }
+                        .scaleEffect(hovering ? 1.015 : 1, anchor: .bottom)
                 }
-                .overlay(alignment: .topTrailing) { badges }
-                .scaleEffect(hovering ? 1.015 : 1)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.displayTitle)

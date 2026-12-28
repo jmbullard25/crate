@@ -43,13 +43,15 @@ let visible = []; // items currently shown, in display order
 
 // ============ Rendering ============
 
-function artHTML(item, { small = false } = {}) {
+// The cover sits in a square slot; tall formats (tapes, VHS, DVD) keep their real shape inside it,
+// bottom-aligned like cases on a shelf, so rows and titles still line up.
+function artHTML(item, { small = false, extra = '' } = {}) {
   const f = FORMATS[item.format];
   const cached = item.hasArtwork ? store.cachedArtworkURL(item.id) : null;
   const img = item.hasArtwork
     ? (cached ? `<img src="${cached}" class="loaded" alt="">` : `<img data-art="${item.id}" alt="">`)
     : '';
-  return `<div class="art${small ? ' small' : ''}" style="--tint:${f.tint}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}</div>`;
+  return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
 }
 
 function subtitleFor(item) {
@@ -127,9 +129,7 @@ function renderCollection() {
 
 function cardHTML(item) {
   return `<div class="card" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}" tabindex="-1">
-    ${artHTML(item)}
-    ${item.isFavorite ? `<span class="fav" aria-label="Favorite">${icon('heartFill')}</span>` : ''}
-    <span class="check">${icon('check')}</span>
+    ${artHTML(item, { extra: `${item.isFavorite ? `<span class="fav" aria-label="Favorite">${icon('heartFill')}</span>` : ''}<span class="check">${icon('check')}</span>` })}
     <div class="meta"><div class="t">${esc(displayTitle(item))}</div><div class="s">${esc(subtitleFor(item))}</div></div>
   </div>`;
 }
@@ -347,7 +347,7 @@ function bindDetail(root, id) {
     store.update(id, { [field]: value });
     if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
       const item = store.get(id);
-      detail.querySelector('[data-cover] .art').outerHTML = artHTML(item);
+      detail.querySelector('[data-cover] .slot').outerHTML = artHTML(item);
       detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
       observeArtwork(detail);
     }
@@ -615,7 +615,7 @@ function summaryHTML() {
 function batchHTML(ids) {
   const items = ids.map((id) => store.get(id)).filter(Boolean);
   const fanned = items.slice(0, 3).map((it, i) =>
-    `<div style="position:absolute;transform:translateX(${(i - 1) * 22}px) rotate(${(i - 1) * 6}deg)">${artHTML(it).replace('class="art"', 'class="art" style="width:120px;--tint:' + FORMATS[it.format].tint + '"')}</div>`).join('');
+    `<div style="position:absolute;transform:translateX(${(i - 1) * 22}px) rotate(${(i - 1) * 6}deg)"><div style="width:120px">${artHTML(it)}</div></div>`).join('');
   const allFav = items.every((i) => i.isFavorite);
   const allWish = items.every((i) => i.isWishlist);
   const formats = new Set(items.map((i) => i.format));

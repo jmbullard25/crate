@@ -260,11 +260,12 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 }
 .selecting .card .check { display: grid; }
 .selecting .card[aria-selected="true"] .check { background: var(--accent); border-color: var(--accent); }
-.check .icon { width: 14px; height: 14px; stroke-width: 2.4; }
+.card .check .icon { width: 14px; height: 14px; stroke-width: 2.4; }
 
 /* Artwork & placeholder */
+.slot { aspect-ratio: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; }
 .art {
-  position: relative; aspect-ratio: 1; border-radius: 8px; overflow: hidden;
+  position: relative; aspect-ratio: var(--ar, 1); height: 100%; max-width: 100%; border-radius: 8px; overflow: hidden;
   background: linear-gradient(135deg, color-mix(in srgb, var(--tint) 92%, white), color-mix(in srgb, var(--tint) 62%, white));
   color: rgba(255,255,255,.92);
   display: grid; place-items: center;
@@ -283,6 +284,9 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .art.small { border-radius: 4px; }
 .art.small .icon { width: 55%; height: 55%; stroke-width: 1.6; }
 .art.small .fmt { display: none; }
+.art.tall .fmt { font-size: 9px; letter-spacing: .06em; }
+.slot.small { align-items: center; }
+.card .slot { justify-content: flex-start; } /* tall covers share the title's left edge */
 
 /* List view */
 .table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
@@ -304,7 +308,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .table tbody tr:hover { background: var(--bg-hover); }
 .table tbody tr[aria-selected="true"] { background: var(--accent); color: var(--accent-contrast); }
 .table tbody tr[aria-selected="true"] .muted { color: inherit; opacity: .8; }
-.table .art { width: 28px; }
+.table .slot { width: 28px; }
 @media (max-width: 1399px) { .table .c-added { display: none; } }
 @media (max-width: 1099px) { .table .c-label, .table .c-shelf { display: none; } }
 @media (max-width: 899px) { .table .c-condition { display: none; } }
@@ -325,7 +329,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .row::after { content: ""; position: absolute; left: 72px; right: 0; bottom: 0; height: 1px; background: var(--separator); }
 .row:active { background: var(--bg-hover); }
 .row[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.row .art { width: 44px; flex: none; }
+.row .slot { width: 44px; flex: none; }
 .row .txt { flex: 1; min-width: 0; }
 .row .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .s { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -364,6 +368,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .detail { padding: 18px 18px 40px; }
 .detail .cover { position: relative; max-width: 320px; margin: 0 auto; }
 .detail .cover .art { border-radius: 12px; box-shadow: var(--shadow-lift); }
+.detail .cover .slot { align-items: center; }
 .detail .cover.drop .art { outline: 3px dashed var(--accent); outline-offset: 4px; }
 .cover-hint {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
@@ -417,7 +422,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .bar { height: 5px; border-radius: 3px; background: var(--bg-field); margin-top: 6px; overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 3px; background: var(--tint); transform-origin: left; }
 .fan { position: relative; height: 170px; display: flex; justify-content: center; align-items: center; margin-top: 10px; }
-.fan .art { position: absolute; width: 120px; box-shadow: var(--shadow-lift); }
+.fan .art { box-shadow: var(--shadow-lift); }
 .hint { text-align: center; color: var(--text-3); font-size: 13px; padding: 18px 12px; }
 
 /* ============ Sheet / dialog ============ */
@@ -455,7 +460,8 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .cp { display: flex; flex-direction: column; min-height: 100%; }
 .cp-head { padding: 4px 18px 12px; display: grid; gap: 12px; }
 .cp-item { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.cp-item .art { width: 52px; flex: none; border-radius: 6px; }
+.cp-item .slot { width: 52px; flex: none; }
+.cp-item .art { border-radius: 6px; }
 .cp-item > div { min-width: 0; flex: 1; display: grid; }
 .cp-item strong { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cp-item span { color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

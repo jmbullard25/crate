@@ -57,6 +57,17 @@ enum MediaFormat: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// The cover's width ÷ height: tape J-cards, VHS sleeves and DVD/Blu-ray cases are tall; the rest are square.
+    var coverAspect: CGFloat {
+        switch self {
+        case .cassette: 0.64
+        case .vhs: 0.56
+        case .dvd: 0.71
+        case .bluRay: 0.79
+        default: 1
+        }
+    }
+
     /// Music vs. video — used to pick friendlier field labels ("Artist" vs "Director").
     var isVideo: Bool { [.vhs, .dvd, .bluRay, .laserDisc].contains(self) }
     var isGame: Bool { self == .videoGame || self == .gameHardware }

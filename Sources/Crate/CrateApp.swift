@@ -46,7 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Launched as a bare SwiftPM binary we still want a proper Dock icon and focus.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        // Snapshot runs stay in the background so they never take the keyboard from another app.
+        if ProcessInfo.processInfo.environment["CRATE_SNAPSHOT"] == nil { NSApp.activate() }
 
         // Debug aid: CRATE_SNAPSHOT=/path/to/file.png renders the window to a PNG after launch.
         if let path = ProcessInfo.processInfo.environment["CRATE_SNAPSHOT"] {

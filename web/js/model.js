@@ -3,20 +3,21 @@
 
 export const FORMATS = {
   vinyl:      { name: 'Vinyl',        icon: 'vinyl',    tint: '#db5545', video: false },
-  cassette:   { name: 'Cassette',     icon: 'cassette', tint: '#ed9933', video: false },
+  cassette:   { name: 'Cassette',     icon: 'cassette', tint: '#ed9933', video: false, ar: 0.64 },
   cd:         { name: 'CD',           icon: 'disc',     tint: '#4d8fdb', video: false },
   eightTrack: { name: '8-Track',      icon: 'cassette', tint: '#b37a4d', video: false },
   reelToReel: { name: 'Reel-to-Reel', icon: 'reel',     tint: '#8c7361', video: false },
   miniDisc:   { name: 'MiniDisc',     icon: 'disc',     tint: '#5cb3bf', video: false },
-  vhs:        { name: 'VHS',          icon: 'tape',     tint: '#6b66cc', video: true },
-  dvd:        { name: 'DVD',          icon: 'play',     tint: '#9461c7', video: true },
-  bluRay:     { name: 'Blu-ray',      icon: 'play',     tint: '#3373d9', video: true },
+  vhs:        { name: 'VHS',          icon: 'tape',     tint: '#6b66cc', video: true, ar: 0.56 },
+  dvd:        { name: 'DVD',          icon: 'play',     tint: '#9461c7', video: true, ar: 0.71 },
+  bluRay:     { name: 'Blu-ray',      icon: 'play',     tint: '#3373d9', video: true, ar: 0.79 },
   laserDisc:  { name: 'LaserDisc',    icon: 'play',     tint: '#bf9e40', video: true },
   videoGame:  { name: 'Video Game',   icon: 'gamepad',  tint: '#3da873', video: false, game: true },
   gameHardware: { name: 'Hardware',   icon: 'console',  tint: '#66788c', video: false, game: true },
   other:      { name: 'Other',        icon: 'box',      tint: '#8e8e93', video: false },
 };
 export const FORMAT_KEYS = Object.keys(FORMATS);
+// `ar` is the cover's width ÷ height: tape J-cards, VHS sleeves and DVD/Blu-ray cases are tall; the rest are square.
 
 export const CONDITIONS = {
   unknown:      { name: 'Not Graded',           short: '' },
