@@ -291,15 +291,15 @@ export function hardwareScore({ platform, kind, details }, name) {
   const have = new Set(hardwareWords(name.replace(/\.\w+$/, '')));
   const hits = details.filter((w) => have.has(w) || (w === 'pokemon' && have.has('pikachu'))).length;
   const samePlatform = platform && consoleIn([...have].join(' '))?.[0] === platform;
-  const sameKind = kind && (have.has(kind) || (kind === 'controller' && have.has('gamepad')));
+  // What came with it isn't what the photo is of: "Wii console (black, with Wii Remote and Nunchuk)".
+  const subject = hardwareWords(name.replace(/\.\w+$/, '').replace(/\bwith\b.*$/i, ''));
+  const sameKind = kind && (subject.includes(kind) || (kind === 'controller' && subject.includes('gamepad')));
   if (platform ? !samePlatform && hits < 2 : hits < Math.min(2, details.length)) return null;
   if (kind && !sameKind && !hits) return null;
   let score = hits * 3 + (samePlatform ? 2 : 0) + (sameKind ? 4 : 0);
   if (!kind && (have.has('console') || have.has('set'))) score += 2;
   if (have.has('fl') || have.has('front')) score += 1;
   const asked = new Set([...details, kind, ...hardwareWords(platform ?? '')]);
-  // What came with it isn't what the photo is of: "Wii console (black, with Wii Remote and Nunchuk)".
-  const subject = hardwareWords(name.replace(/\.\w+$/, '').replace(/\bwith\b.*$/i, ''));
   let others = 0;
   for (const w of new Set(subject)) {
     if (asked.has(w)) continue;
