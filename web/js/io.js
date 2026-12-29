@@ -243,6 +243,9 @@ export function parseCrate(text, existing) {
       dateAdded: f('Date Added'),
       discogsID: f('Discogs Release'), // missing from older Mac app exports
       notes: f('Notes'),
+      playMinutes: Math.round(parseFloat(f('Hours Played')) * 60),
+      dlc: f('DLC'),
+      steamID: f('Steam App'),
     });
     const another = parseInt(f('Copy'), 10) > 1;
     if (!another) last = null;
@@ -327,12 +330,13 @@ export function parseDiscogs(text, existing) {
 /** A row for each copy; those of one item are numbered in the last column. */
 export function exportCSV(items) {
   const header = ['Title', 'Artist', 'Format', 'Year', 'Label', 'Catalog #', 'Barcode', 'Genre', 'Condition', 'Sleeve',
-                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes', 'Copy'];
+                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes', 'Copy', 'Hours Played', 'DLC', 'Steam App'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = items.flatMap((i) => copiesOf(i).map((c, n, all) => [
     i.title, i.artist, FORMATS[i.format].name, i.year ?? '', i.label, i.catalogNumber, i.barcode, i.genre,
     C[c.condition].short, C[c.sleeveCondition].short, c.location, i.rating || '', i.isFavorite ? 'Yes' : '',
     i.isWishlist ? 'Yes' : '', c.dateAdded, i.discogsID ?? '', c.notes, all.length > 1 ? n + 1 : '',
+    ...(n ? ['', '', ''] : [i.playMinutes ? Math.round(i.playMinutes / 0.6) / 100 : '', i.dlc, i.steamID ?? '']),
   ].map(esc).join(',')));
   return [header.map(esc).join(','), ...rows].join('\n');
 }

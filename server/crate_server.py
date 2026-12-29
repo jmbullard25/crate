@@ -19,6 +19,10 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/discogs/release/ID/image/N  the full-size image
   GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
   GET    /api/products/DIGITS             {"products": [{"title", "category"}]}  what shops call it, for films and games
+  GET / PUT / DELETE  /api/steam       {"connected"}; PUT {"key", "profile"} checks and keeps a Steam Web API key (never sent back)
+  GET    /api/steam/games              {"games": [{"id", "name", "minutes"}]}  what that account owns; Steam leaves out DLC
+  GET    /api/steam/apps?ids=1,2,3     {"apps": [{"id", "name", "type", "parent", "year"}]}  up to 100 at once
+  GET    /api/steam/cover/ID           the game's box art
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
 Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
@@ -47,9 +51,9 @@ MAX_ARTWORK = 10 * 1024 * 1024
 KEEP_BACKUPS = 14
 UUID_RE = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
 
-TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies")
+TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies", "dlc")
 DEFAULTS = {**dict.fromkeys(TEXT, ""), "format": "other", "year": None, "condition": "unknown",
-            "sleeveCondition": "unknown", "discogsID": None, "rating": 0, "isFavorite": False, "isWishlist": False}
+            "sleeveCondition": "unknown", "discogsID": None, "steamID": None, "playMinutes": 0, "rating": 0, "isFavorite": False, "isWishlist": False}
 
 
 class BadRequest(Exception):
@@ -76,8 +80,10 @@ def clean(fields):
     for key, v in fields.items():
         if key in TEXT or key in ("format", "condition", "sleeveCondition"):
             ok = isinstance(v, str)
-        elif key in ("year", "discogsID"):
+        elif key in ("year", "discogsID", "steamID"):
             ok = v is None or (type(v) is int and 0 < v < 2**53)
+        elif key == "playMinutes":
+            ok = type(v) is int and 0 <= v < 2**53
         elif key == "rating":
             ok = type(v) is int and 0 <= v <= 5
         elif key in ("isFavorite", "isWishlist"):
@@ -253,11 +259,7 @@ class Discogs:
         if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9]{20,100}", token):
             raise BadRequest("That doesn't look like a Discogs token.")
         self._api("/oauth/identity", token)
-        partial = self.file.with_suffix(".partial")
-        partial.unlink(missing_ok=True)
-        with open(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(token)
-        partial.replace(self.file)
+        keep_secret(self.file, token)
 
     def forget(self):
         self.file.unlink(missing_ok=True)
@@ -335,6 +337,125 @@ class Discogs:
         if n >= len(images):
             raise LookupFailed(404, "No such image.")
         return self._get(images[n]["uri"], {}, MAX_ARTWORK)
+
+
+def keep_secret(file, text):
+    partial = file.with_suffix(".partial")
+    partial.unlink(missing_ok=True)
+    with open(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(text)
+    partial.replace(file)
+
+
+class Steam:
+    """The owner's Steam games. Their key lives in its own file, like the Discogs token."""
+    API = "https://api.steampowered.com"
+    IMAGES = "https://shared.akamai.steamstatic.com/store_item_assets/"
+    TYPES = {0: "game", 4: "dlc"}  # the ones Crate cares about
+    ID = re.compile(r"7656119[0-9]{10}")
+
+    def __init__(self, folder):
+        self.file = Path(folder) / "steam-key"
+        self.apps = {}  # id -> (what the app gets, where its cover is)
+
+    def account(self):
+        try:
+            return json.loads(self.file.read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def connect(self, key, profile):
+        key, profile = (v.strip() if isinstance(v, str) else "" for v in (key, profile))
+        if not re.fullmatch(r"[0-9A-Fa-f]{32}", key):
+            raise BadRequest("That doesn't look like a Steam key. It has 32 letters and digits.")
+        # A profile's address, its custom name, or the 17-digit number.
+        name = re.sub(r"^(https?://)?(www\.)?steamcommunity\.com/(id|profiles)/", "", profile).split("/")[0].split("?")[0]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{2,64}", name):
+            raise BadRequest("That doesn't look like a Steam profile.")
+        if not self.ID.fullmatch(name):
+            found = self._api("ISteamUser/ResolveVanityURL/v1", {"key": key, "vanityurl": name})
+            name = str(found.get("steamid") or "")
+            if not self.ID.fullmatch(name):
+                raise LookupFailed(404, "Steam has no profile with that name.")
+        else:
+            found = self._api("ISteamUser/GetPlayerSummaries/v2", {"key": key, "steamids": name})
+            if not found.get("players"):
+                raise LookupFailed(404, "Steam has no profile with that number.")
+        keep_secret(self.file, json.dumps({"key": key, "steamid": name}))
+
+    def forget(self):
+        self.file.unlink(missing_ok=True)
+
+    def _get(self, url, limit):
+        # Errors never mention the address, because the key is in it.
+        request = urllib.request.Request(url, headers={"User-Agent": "CrateApp/1.0"})
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(request, timeout=30) as res:
+                data = res.read(limit + 1)
+        except urllib.error.HTTPError as e:
+            e.close()
+            if e.code in (401, 403):
+                raise LookupFailed(403, "Steam didn't accept the key.")
+            if e.code == 404:
+                raise LookupFailed(404, "Not on Steam.")
+            raise LookupFailed(503 if e.code == 429 else 502, "Steam is busy. Try again in a few minutes." if e.code == 429 else "Steam had a problem.")
+        except OSError:
+            raise LookupFailed(502, "Couldn't reach Steam.")
+        if len(data) > limit:
+            raise LookupFailed(502, "Steam sent too much.")
+        return data
+
+    def _api(self, path, query):
+        try:
+            found = json.loads(self._get(f"{self.API}/{path}/?{urlencode(query)}", 32 * 1024 * 1024))["response"]
+            if isinstance(found, dict):
+                return found
+        except (ValueError, KeyError, TypeError):
+            pass
+        raise LookupFailed(502, "Steam had a problem.")
+
+    def games(self):
+        account = self.account()
+        if not account:
+            raise LookupFailed(403, "Steam isn't connected yet.")
+        # Free games only count once played. Steam hides some games it knows little about unless asked not to.
+        found = self._api("IPlayerService/GetOwnedGames/v1", {"key": account["key"], "steamid": account["steamid"], "include_appinfo": "true",
+                                                              "include_played_free_games": "true", "skip_unvetted_apps": "false"})
+        if "games" not in found and not found.get("game_count") == 0:
+            raise LookupFailed(409, "Steam keeps this library private. In Steam, under Privacy Settings, set Game details to Public.")
+        return {"games": [{"id": g["appid"], "name": str(g.get("name") or ""), "minutes": max(0, int(g.get("playtime_forever") or 0))}
+                          for g in found.get("games") or [] if type(g.get("appid")) is int]}
+
+    def describe(self, ids):
+        """What each of these is. Needs no key. Steam answers for things no longer sold too, but not always."""
+        wanted = [i for i in ids if i not in self.apps]
+        if wanted:
+            ask = {"ids": [{"appid": i} for i in wanted], "context": {"language": "english", "country_code": "US"},
+                   "data_request": {"include_assets": True, "include_release": True}}
+            found = self._api("IStoreBrowseService/GetItems/v1", {"input_json": json.dumps(ask, separators=(",", ":"))})
+            if len(self.apps) > 20_000:
+                self.apps.clear()
+            for item in found.get("store_items") or []:
+                if type(item.get("appid")) is not int or item.get("success") != 1:
+                    continue
+                release, assets = item.get("release") or {}, item.get("assets") or {}
+                when = release.get("original_release_date") or release.get("steam_release_date")
+                art = assets.get("library_capsule") or assets.get("header")
+                self.apps[item["appid"]] = ({
+                    "id": item["appid"], "name": str(item.get("name") or ""), "type": self.TYPES.get(item.get("type", 0), "other"),
+                    "parent": (item.get("related_items") or {}).get("parent_appid"),
+                    "year": datetime.fromtimestamp(when, timezone.utc).year if type(when) is int and 0 < when < 2**32 else None,
+                }, str(assets.get("asset_url_format") or "").replace("${FILENAME}", art) if art else "")
+        return {"apps": [self.apps[i][0] for i in ids if i in self.apps]}
+
+    def cover(self, id_):
+        self.describe([id_])
+        path = self.apps.get(id_, (None, ""))[1]
+        # Games Steam no longer describes usually still have their art in the old place.
+        image = self._get(self.IMAGES + (path or f"steam/apps/{id_}/library_600x900.jpg"), MAX_ARTWORK)
+        if not image_type(image):
+            raise LookupFailed(502, "Steam sent something that isn't an image.")
+        return image
 
 
 APPLE_MUSIC = "https://itunes.apple.com"
@@ -550,6 +671,29 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(200, image, image_type(image))
             elif method == "GET" and (m := re.fullmatch(r"/api/(discogs/barcode|products)/([0-9]{8}|[0-9]{12,13})", url.path)):
                 return self.reply(200, self.products.find(m[2]) if m[1] == "products" else self.discogs.barcode(m[2]))
+            elif url.path == "/api/steam":
+                if method == "PUT":
+                    try:
+                        payload = json.loads(self.body(10_000))
+                    except (ValueError, RecursionError):
+                        raise BadRequest("not JSON")
+                    if not isinstance(payload, dict):
+                        raise BadRequest("not JSON")
+                    self.steam.connect(payload.get("key"), payload.get("profile"))
+                elif method == "DELETE":
+                    self.steam.forget()
+                if method != "POST":
+                    return self.reply(200, {"connected": bool(self.steam.account())})
+            elif url.path == "/api/steam/games" and method == "GET":
+                return self.reply(200, self.steam.games())
+            elif url.path == "/api/steam/apps" and method == "GET":
+                ids = parse_qs(url.query).get("ids", [""])[0]
+                if not re.fullmatch(r"[1-9][0-9]{0,9}(,[1-9][0-9]{0,9}){0,99}", ids):
+                    raise BadRequest("ids must be up to 100 numbers")
+                return self.reply(200, self.steam.describe(list(dict.fromkeys(map(int, ids.split(","))))))
+            elif method == "GET" and (m := re.fullmatch(r"/api/steam/cover/([1-9][0-9]{0,9})", url.path)):
+                image = self.steam.cover(int(m[1]))
+                return self.reply(200, image, image_type(image))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
             return self.reply(400, {"error": str(e)})
@@ -559,7 +703,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def make_server(library, password, web, port, host=""):
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
-    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "credentials": credentials, "web": str(web)})
+    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)
 
 

@@ -187,6 +187,26 @@ export const store = {
     return moving.length;
   },
 
+  /** Adds games and updates others, as one step to undo. `changes` is id -> new field values. */
+  async importGames(items, changes) {
+    const before = new Map();
+    for (const i of this.items) {
+      const next = changes.get(i.id);
+      if (next) before.set(i.id, Object.fromEntries(Object.keys(next).map((k) => [k, i[k]])));
+    }
+    if (!items.length && !before.size) return;
+    await this.updateMany(before, (i) => Object.assign(i, changes.get(i.id)));
+    if (items.length) await this.add(items);
+    const label = [items.length && `Added ${items.length}`, before.size && `${items.length ? 'updated' : 'Updated'} ${before.size}`].filter(Boolean).join(' and ');
+    pushUndo(`${label} from Steam`, async () => {
+      await this.updateMany(before, (i) => {
+        // Leave alone anything edited since.
+        for (const [k, v] of Object.entries(before.get(i.id))) if (i[k] === changes.get(i.id)[k]) i[k] = v;
+      });
+      if (items.length) await this.remove(items.map((i) => i.id), { silent: true });
+    });
+  },
+
   /** Removing is undoable; artwork is kept until the undo window passes. */
   async remove(ids, { silent = false } = {}) {
     ids = new Set(ids);

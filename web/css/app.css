@@ -360,7 +360,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 
 /* List view */
 .table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
-.table .c-format { width: 118px; } .table .c-year { width: 62px; } .table .c-condition { width: 64px; }
+.table .c-format { width: 132px; } .table .c-year { width: 62px; } .table .c-condition { width: 64px; }
 .table .c-label { width: 17%; } .table .c-shelf { width: 12%; } .table .c-added { width: 112px; }
 /* The whole header sticks as one: a blur per cell means nine to redraw on every scrolled frame. */
 .table thead {
@@ -773,3 +773,9 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 }
 .group + .sync-text { margin-top: 12px; }
 .add-actions .sync-error { color: var(--danger); white-space: normal; }
+
+/* ============ Steam library ============ */
+.steam .danger-zone { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--separator); }
+.steam .steam-status { font-variant-numeric: tabular-nums; }
+.steam .add-actions .steam-status { white-space: normal; }
+.steam [data-steam-dlc] { margin-top: 28px; }

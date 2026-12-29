@@ -1,6 +1,6 @@
 # Crate
 
-Catalogue your physical media — vinyl, cassettes, CDs, 8-tracks, reel-to-reel, MiniDisc, VHS, DVD, Blu-ray, LaserDisc, video games and game hardware.
+Catalogue your physical media — vinyl, cassettes, CDs, 8-tracks, reel-to-reel, MiniDisc, VHS, DVD, Blu-ray, LaserDisc, video games and game hardware, and digital games.
 
 Two versions live in this repo:
 
@@ -49,6 +49,8 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Genres | Set one on an item, or select several and set it for all of them. Every music format shares the same genres. To turn a shelf of music into a genre, right-click it in the sidebar (press and hold on a phone); that can be undone |
 | Refresh | On phones and tablets, pull the collection down from the top: it syncs with your server, if you have one, and picks up a new version of Crate |
 | More than one copy | Open the item and press **+** beside **Quantity** (web app only). Each copy has its own condition, shelf, date and notes; **Remove** or **−** takes one away, and **Undo** brings it back. Covers and lists show how many you have, such as ×2. The spreadsheet export has a row for each copy |
+| Digital games | Add one like anything else, with **Digital Game** as its format and the console it's for (web app only). They have no condition, shelf or barcode. Any game, digital or not, can have its hours played and the DLC you own; sort by **Hours Played** to see the most played first |
+| Steam library | **⋯ → Steam Library…** brings in your games with hours played and box art, and later updates them ([needs your own server](#cover-art)) |
 | Move from wishlist to collection | Open the item and choose **Move to Collection**. For several, select them and use **To Collection** in the bar (or **Move to Collection** in the summary panel). They count as added that day, and **Undo** puts them back |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
@@ -101,6 +103,8 @@ Only sources that need no account or key — you choose every cover:
 **A picture from anywhere (web app).** When none of these have it, open **Google Images** from the cover search, copy a picture and choose **paste it** (or press ⌘V). Nothing is sent to Google unless you open that link.
 
 **Discogs (optional).** Discogs shows images only to signed-in apps. If you [host Crate on your NAS](#host-it-on-your-nas), create a personal access token in Discogs under Settings → Developers and enter it in **⋯ → Discogs Covers…**. Records imported from Discogs then get the cover of your exact pressing, and **Find Missing Cover Art…** can add them all at once. The server keeps the token in `data/discogs-token`, outside the database and its backups. [Discogs' API terms](https://support.discogs.com/hc/en-us/articles/360009334593) restrict how long its images may be kept and rule out commercial use, so check that they fit your use.
+
+**Steam (web app).** Needs [your own server](#host-it-on-your-nas) and a free [Steam Web API key](https://steamcommunity.com/dev/apikey), entered in **⋯ → Steam Library…** with your profile. The server keeps both in `data/steam-key`, outside the database and its backups. Updating adds new games and refreshes hours; a game you deleted from Crate comes back, since Steam still lists it. Steam gives apps no list of the DLC you own, only you: copy it from the page Crate links to, where you're signed in to Steam, and paste it. Nintendo, PlayStation and Xbox offer no such access, so those games are added by hand.
 
 **Track lists (web app).** Your exact pressing comes from Discogs (with your own server and token) or MusicBrainz; otherwise the same album from Apple Music or MusicBrainz, marked as possibly different from your copy. Missing times are filled in from Apple Music. Opening an album that has no track list yet looks it up.
 

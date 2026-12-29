@@ -2,10 +2,10 @@
 //   music    → MusicBrainz + Cover Art Archive (exact pressing via the Discogs ID when known), and Apple Music
 //              or Discogs itself, through your own Crate server, once it has your Discogs token
 //   film     → Wikipedia
-//   games    → libretro-thumbnails box art, then Wikipedia
+//   games    → Steam for games imported from there (through your own server), libretro-thumbnails box art, then Wikipedia
 //   hardware → Wikimedia Commons photos and Wikipedia, searched several ways at once and ranked together
 import { consoleIn } from './barcode.js';
-import { FORMATS } from './model.js';
+import { FORMATS, isPlayed } from './model.js';
 import { sync } from './sync.js';
 
 const isVideo = (f) => !!FORMATS[f]?.video;
@@ -47,7 +47,7 @@ export function words(s) {
 export const lucene = (s) => String(s).replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
 const filmTitle = (t) => t.replace(/^\d{3}\s+/, '').replace(/\s*\((VHS|DVD|Blu-ray|Widescreen|Full Screen)\)/gi, '');
 export function defaultQuery(item) {
-  if (item.format === 'videoGame') return item.title.replace(/\s*\[.*?\]/g, '');
+  if (isPlayed(item.format)) return item.title.replace(/\s*\[.*?\]/g, '');
   if (item.format === 'gameHardware') return hardwarePlan(item).text;
   if (isVideo(item.format) || !item.artist) return item.title;
   return `${item.artist} ${item.title}`;
@@ -370,6 +370,9 @@ async function libretroNames(system) {
   return listings.get(system);
 }
 
+// Where Steam keeps most covers. Only shown as a preview: the server knows the exact place.
+const steamArt = (id) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_600x900.jpg`;
+
 async function libretro(platform, title) {
   const system = libretroSystem(platform);
   if (!system) return [];
@@ -412,7 +415,8 @@ export async function findCovers(item, query, onUpdate) {
   };
   const busy = new Set(); // sites that didn't answer, so "nothing found" can be told apart from "couldn't look"
   const safe = async (p, site) => { try { return await p; } catch (e) { if (e.status !== 404) busy.add(site); return []; } };
-  if (item.format === 'videoGame') {
+  if (isPlayed(item.format)) {
+    if (item.steamID && !edited && sync.connected) out.push({ id: `st-${item.steamID}`, thumb: steamArt(item.steamID), path: `steam/cover/${item.steamID}`, source: 'Steam', detail: item.title });
     out.push(...await safe(libretro(item.artist, edited ? custom : item.title), 'libretro'));
     out.push(...await safe(wikipedia(edited ? custom : `${defaultQuery(item)} ${item.artist} video game`), 'Wikipedia'));
   } else if (item.format === 'gameHardware') {
