@@ -152,6 +152,56 @@ export function parsePriceCharting(text, existing) {
   return { items, skipped };
 }
 
+// ---------- GAMEYE (video games & hardware) ----------
+
+export function parseGameye(text, existing) {
+  const rows = parseCSV(text);
+  const header = (rows[0] || []).map((h) => h.trim());
+  const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  // Title + platform + format identifies a game; counting keeps real duplicates, while re-importing adds nothing.
+  const key = (i, wanted) => JSON.stringify([i.title.toLowerCase(), i.artist.toLowerCase(), i.format, wanted]);
+  const already = new Map();
+  for (const i of existing) if (FORMATS[i.format].game) already.set(key(i, i.isWishlist), (already.get(key(i, i.isWishlist)) ?? 0) + 1);
+
+  const items = [];
+  let skipped = 0;
+  for (const row of rows.slice(1)) {
+    const f = (name) => {
+      const v = col[name] != null ? (row[col[name]] ?? '').trim() : '';
+      return v === 'null' ? '' : v;
+    };
+    if (!f('Title')) continue;
+    const isWishlist = f('UserRecordType').toLowerCase().startsWith('wish');
+    // "2026-04-08 00:25:26 +0000 UTC", which not every browser can read as it is.
+    const added = f('CreatedAt').match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/);
+    // GAMEYE grades from 0 to 1, and 0 means not graded. That isn't Crate's scale, so grades go in the notes.
+    const grade = (name, label) => parseFloat(f(name)) > 0 && `${label}: ${Math.round(parseFloat(f(name)) * 100)}%`;
+    const item = newItem({
+      title: f('Title'),
+      artist: f('Platform'),
+      format: f('Category').toLowerCase() === 'games' ? 'videoGame' : 'gameHardware',
+      isWishlist,
+      dateAdded: added ? `${added[1]}T${added[2]}Z` : undefined,
+      notes: [
+        f('Notes'),
+        !isWishlist && f('Ownership') && `Ownership: ${f('Ownership')}`,
+        grade('ItemCondition', 'Item condition'),
+        grade('BoxCondition', 'Box condition'),
+        grade('ManualCondition', 'Manual condition'),
+        grade('OtherCondition', 'Other condition'),
+        parseFloat(f('PricePaid')) > 0 && `Price paid: ${f('PricePaid')}`,
+        f('Country') !== 'United States of America' && f('Country') && `Country: ${f('Country')}`,
+        f('Tags') && `Tags: ${f('Tags')}`,
+      ].filter(Boolean).join('\n'),
+    });
+    // A wanted game that's since been bought in Crate shouldn't come back as wanted.
+    const match = [key(item, isWishlist), ...(isWishlist ? [key(item, false)] : [])].find((k) => already.get(k) > 0);
+    if (match) { already.set(match, already.get(match) - 1); skipped++; continue; }
+    items.push(item);
+  }
+  return { items, skipped };
+}
+
 // ---------- Crate's own CSV export (web or Mac) ----------
 
 const FORMAT_BY_NAME = Object.fromEntries(Object.entries(FORMATS).map(([k, f]) => [f.name, k]));
@@ -198,12 +248,13 @@ export function parseCrate(text, existing) {
   return { items, skipped };
 }
 
-/** Reads a Crate, Discogs, iCollect Everything or PriceCharting CSV export, picked by its columns. */
+/** Reads a Crate, Discogs, iCollect Everything, PriceCharting or GAMEYE CSV export, picked by its columns. */
 export function parseCollectionCSV(text, existing) {
   const header = (parseCSV(text.slice(0, 4000))[0] || []).map((h) => h.trim());
   // Before Discogs: Crate's export also has Artist, Title and Format columns.
   if (['Title', 'Format', 'Catalog #', 'Favorite', 'Wishlist'].every((h) => header.includes(h))) return parseCrate(text, existing);
   if (header.includes('product-name') && header.includes('console-name')) return parsePriceCharting(text, existing);
+  if (header.includes('UserRecordType') && header.includes('Platform')) return parseGameye(text, existing);
   if (header.includes('Item ID') || header.includes('Movie Release Year')) return parseICollect(text, existing);
   return parseDiscogs(text, existing);
 }
@@ -212,7 +263,7 @@ export function parseDiscogs(text, existing) {
   const rows = parseCSV(text);
   const header = (rows[0] || []).map((h) => h.trim());
   if (!['Artist', 'Title', 'Format'].every((h) => header.includes(h))) {
-    throw new Error("This doesn't look like a Discogs or iCollect export (expected Title and Format columns).");
+    throw new Error("This doesn't look like a Discogs, iCollect, PriceCharting, GAMEYE or Crate export.");
   }
   const col = Object.fromEntries(header.map((h, i) => [h, i]));
   const customFields = header.filter((h) => h.startsWith('Collection ') && !DISCOGS_OWN_FIELDS.includes(h));
