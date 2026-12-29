@@ -1068,6 +1068,7 @@ const flip = {
   id: null, // item whose cover is off the shelf
   from: null, // where that cover sits on screen; null = fade instead of flying
   to: null,
+  ar: 1, // the cover's real width ÷ height
   drag: new Spring(0, { damping: 1, response: 0.35 }), // phones: pulled down by the header
 };
 flip.drag.onUpdate = () => { if (sheet.mode === 'flip') applySheet(sheet.spring.value); };
@@ -1087,7 +1088,16 @@ function measureFlip() {
   const view = $('collection').getBoundingClientRect();
   const onScreen = r && r.width && r.bottom > view.top && r.top < view.bottom;
   flip.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+  if (r?.width) flip.ar = r.width / r.height; // until the full cover has loaded
 }
+
+// The shelf crops covers to fit their slot. An opened item shows the whole cover in its own shape.
+document.addEventListener('load', (e) => {
+  const art = e.target.closest?.('[data-cover] .art, .flip-front .art');
+  if (!art || !e.target.naturalWidth) return;
+  const ar = e.target.naturalWidth / e.target.naturalHeight;
+  if (art.closest('.flip-front')) flip.ar = ar; else art.style.setProperty('--ar', ar);
+}, true);
 
 function paintFlipFront() {
   const item = store.get(flip.id);
@@ -1120,6 +1130,10 @@ function applyFlip(v) {
   const { from, to } = flip;
   const mix = (a, b) => a + (b - a) * p;
   const w = Math.max(1, mix(from.w, to.w)), h = Math.max(1, mix(from.h, to.h));
+  // The front opens out from the shelf's crop to the whole cover. Only its height has to match the
+  // back: they swap edge-on, where width can't be seen.
+  const uncrop = Math.min(1, shown * 4);
+  const frontW = Math.max(1, from.w * (h / from.h) * (1 - uncrop) + h * flip.ar * uncrop);
   const cx = mix(from.x + from.w / 2, to.x + to.w / 2), cy = mix(from.y + from.h / 2, to.y + to.h / 2) + pull - 28 * Math.sin(Math.PI * shown); // a slight arc
   const angle = 180 * p;
   const back = angle > 90;
@@ -1128,9 +1142,9 @@ function applyFlip(v) {
   if (back) {
     el.style.transform = `translate(${cx - to.x - to.w / 2}px, ${cy - to.y - to.h / 2}px) perspective(1600px) rotateY(${angle - 180}deg) scale(${w / to.w}, ${h / to.h})`;
   } else {
-    front.style.width = `${w}px`;
+    front.style.width = `${frontW}px`;
     front.style.height = `${h}px`;
-    front.style.transform = `translate(${cx - w / 2}px, ${cy - h / 2}px) perspective(1600px) rotateY(${angle}deg)`;
+    front.style.transform = `translate(${cx - frontW / 2}px, ${cy - h / 2}px) perspective(1600px) rotateY(${angle}deg)`;
   }
 }
 
