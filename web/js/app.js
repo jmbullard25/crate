@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, hasTracks, newItem, SECTIONS, sectionName, SORTS, trackList } from './model.js';
+import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, hasTracks, inSection, newItem, SECTIONS, sectionName, SORTS, trackList } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -104,7 +104,7 @@ function renderToolbar() {
 }
 
 function renderCollection() {
-  visible = store.query(state.section, state.query, state.sort);
+  visible = store.query(state.section, state.query, currentSort());
   const el = $('collection');
   el.classList.toggle('selecting', state.selecting);
 
@@ -139,6 +139,19 @@ function rowHTML(item) {
   </div>`;
 }
 
+/** Sorting by console only means something where there are games, and by artist where there's anything else. */
+function sortsHere() {
+  const here = store.items.filter((i) => inSection(i, state.section));
+  const games = here.filter((i) => FORMATS[i.format].game).length;
+  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'artist' ? !games || games < here.length : true));
+}
+
+/** The chosen sort, or its counterpart where that one doesn't apply. The choice itself is kept for other sections. */
+function currentSort(sorts = sortsHere()) {
+  if (sorts.includes(state.sort)) return state.sort;
+  return state.sort === 'artist' ? 'console' : 'artist';
+}
+
 const COLUMNS = [
   { key: 'title', label: 'Title', sort: 'title' },
   { key: 'artist', label: 'Artist', sort: 'artist' },
@@ -151,7 +164,9 @@ const COLUMNS = [
 ];
 
 function tableHTML() {
-  const head = COLUMNS.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${state.sort === c.sort ? `aria-sort="${c.sort === 'dateAdded' ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
+  const sorts = sortsHere(), sort = currentSort(sorts);
+  const columns = sorts.includes('artist') ? COLUMNS : COLUMNS.map((c) => (c.key === 'artist' ? { ...c, label: 'Console', sort: 'console' } : c));
+  const head = columns.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${sort === c.sort ? `aria-sort="${c.sort === 'dateAdded' ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
   const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const rows = visible.map((i) => {
     const f = FORMATS[i.format];
@@ -1389,8 +1404,9 @@ $('menu').addEventListener('keydown', (e) => {
 });
 
 function sortMenu() {
-  const sortItems = Object.entries(SORTS).map(([key, s]) => ({
-    key, text: s.name, checked: state.sort === key,
+  const sorts = sortsHere(), sort = currentSort(sorts);
+  const sortItems = sorts.map((key) => ({
+    key, text: SORTS[key].name, checked: sort === key,
     run: () => { state.sort = key; savePrefs(); renderCollection(); },
   }));
   return [{ label: 'Sort By' }, ...sortItems];
