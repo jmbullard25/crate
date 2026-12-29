@@ -167,7 +167,13 @@ export function musicMatch(item, title, artist) {
 async function appleAlbums(term) {
   await paceApple(); // about 20 a minute
   const q = new URLSearchParams({ term, media: 'music', entity: 'album', limit: '25' });
-  return ((await getJSON(`https://itunes.apple.com/search?${q}`)).results ?? []).filter((a) => a.artworkUrl100);
+  let json;
+  // On iPhones Apple sends this search to its Music app instead of answering, so your server asks when there is one.
+  if (sync.connected) {
+    try { json = await (await sync.request(`apple-music?${new URLSearchParams({ term })}`)).json(); } catch { /* ask directly */ }
+  }
+  json ??= await getJSON(`https://itunes.apple.com/search?${q}`);
+  return (json.results ?? []).filter((a) => a.artworkUrl100);
 }
 
 async function appleMusic(item, custom) {

@@ -12,6 +12,7 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/changes?since=REV    {"library", "rev", "more", "items": [...]}
   POST   /api/changes              {"items": [{"id", "set": {changed fields}} or {"id", "deleted": true}]}
   GET / PUT / DELETE  /api/artwork/ID
+  GET    /api/apple-music?term=TEXT    Apple's album search (iPhones can't ask it directly)
   GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
   GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}]}
   GET    /api/discogs/release/ID/image/N  the full-size image
@@ -35,7 +36,7 @@ import uuid
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 PAGE = 1000
 MAX_JSON = 32 * 1024 * 1024
@@ -202,7 +203,7 @@ class Library:
             old.unlink()
 
 
-class DiscogsError(Exception):
+class LookupFailed(Exception):
     """status is what the device gets; never 401, which would mean its own password is wrong."""
     def __init__(self, status, message):
         super().__init__(message)
@@ -255,14 +256,14 @@ class Discogs:
         except urllib.error.HTTPError as e:
             e.close()
             if e.code == 401:
-                raise DiscogsError(403, "Discogs didn't accept the token.")
+                raise LookupFailed(403, "Discogs didn't accept the token.")
             if e.code == 404:
-                raise DiscogsError(404, "Not on Discogs.")
-            raise DiscogsError(503 if e.code == 429 else 502, "Discogs is busy." if e.code == 429 else "Discogs had a problem.")
+                raise LookupFailed(404, "Not on Discogs.")
+            raise LookupFailed(503 if e.code == 429 else 502, "Discogs is busy." if e.code == 429 else "Discogs had a problem.")
         except OSError:
-            raise DiscogsError(502, "Couldn't reach Discogs.")
+            raise LookupFailed(502, "Couldn't reach Discogs.")
         if len(data) > limit:
-            raise DiscogsError(502, "Discogs sent too much.")
+            raise LookupFailed(502, "Discogs sent too much.")
         return data
 
     def _api(self, path, token):
@@ -274,12 +275,12 @@ class Discogs:
         try:
             return json.loads(self._get(self.API + path, {"Authorization": f"Discogs token={token}"}, 4 * 1024 * 1024))
         except ValueError:
-            raise DiscogsError(502, "Discogs had a problem.")
+            raise LookupFailed(502, "Discogs had a problem.")
 
     def _images(self, id_):
         token = self.token()
         if not token:
-            raise DiscogsError(403, "No Discogs token yet.")
+            raise LookupFailed(403, "No Discogs token yet.")
         at, release = self.releases.get(id_, (0, None))
         if release is None or time.monotonic() - at > 600:
             release = self._api(f"/releases/{id_}", token)
@@ -296,8 +297,26 @@ class Discogs:
     def image(self, id_, n):
         images = self._images(id_)
         if n >= len(images):
-            raise DiscogsError(404, "No such image.")
+            raise LookupFailed(404, "No such image.")
         return self._get(images[n]["uri"], {}, MAX_ARTWORK)
+
+
+APPLE_MUSIC = "https://itunes.apple.com/search"
+
+
+def apple_music(term):
+    """Asked with an iPhone's browser, Apple redirects this search to its Music app, so the server asks instead."""
+    query = urlencode({"term": term, "media": "music", "entity": "album", "limit": "25"})
+    request = urllib.request.Request(f"{APPLE_MUSIC}?{query}", headers={"User-Agent": "CrateApp/1.0"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=20) as res:
+            found = json.loads(res.read(4 * 1024 * 1024))
+        return {"results": [r for r in found["results"] if isinstance(r, dict)]}
+    except urllib.error.HTTPError as e:
+        e.close()
+        raise LookupFailed(503 if e.code in (403, 429) else 502, "Apple Music is busy.")
+    except (OSError, ValueError, KeyError, TypeError):
+        raise LookupFailed(502, "Couldn't reach Apple Music.")
 
 
 class _Transaction:
@@ -433,6 +452,11 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.reply(415, {"error": "artwork must be a JPEG, PNG or WebP image"})
                     version = self.library.set_artwork(id_, image)
                     return self.reply(404, {"error": "no such item"}) if version is False else self.reply(200, {"artwork": version})
+            elif url.path == "/api/apple-music" and method == "GET":
+                term = parse_qs(url.query).get("term", [""])[0].strip()
+                if not 0 < len(term) <= 300:
+                    raise BadRequest("term is missing or too long")
+                return self.reply(200, apple_music(term))
             elif url.path == "/api/discogs":
                 if method == "PUT":
                     try:
@@ -449,12 +473,12 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.reply(200, self.discogs.release(int(m[1])))
                 image = self.discogs.image(int(m[1]), int(m[2]))
                 if not image_type(image):
-                    raise DiscogsError(502, "Discogs sent something that isn't an image.")
+                    raise LookupFailed(502, "Discogs sent something that isn't an image.")
                 return self.reply(200, image, image_type(image))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
             return self.reply(400, {"error": str(e)})
-        except DiscogsError as e:
+        except LookupFailed as e:
             return self.reply(e.status, {"error": str(e)})
 
 
