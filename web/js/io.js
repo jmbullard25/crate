@@ -184,7 +184,7 @@ export function parseCrate(text, existing) {
       isFavorite: f('Favorite') === 'Yes',
       isWishlist: f('Wishlist') === 'Yes',
       dateAdded: f('Date Added'),
-      discogsID: f('Discogs Release'), // not in the Mac app's export
+      discogsID: f('Discogs Release'), // missing from older Mac app exports
       notes: f('Notes'),
     });
     const n = already.get(key(item)) ?? 0;

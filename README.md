@@ -91,7 +91,7 @@ Only the Command Line Tools are needed (no Xcode). Drag `build/Crate.app` into `
 | Show/hide inspector | ⌥⌘I, or Space in the cover grid |
 | Delete | ⌫ — undo with ⌘Z |
 | Edit many at once | ⌘-click or ⇧-click several items, then set format/shelf in the inspector |
-| Import | File → Import Collection… (⇧⌘I) for Discogs, iCollect Everything or PriceCharting CSVs, or drop the CSV on the Dock icon |
+| Import | File → Import Collection… (⇧⌘I) for Discogs, iCollect Everything or PriceCharting CSVs, or Crate's own CSV export from either app, or drop the CSV on the Dock icon |
 | Export | File → Export Collection as CSV (⇧⌘E) |
 
 ### Your data
