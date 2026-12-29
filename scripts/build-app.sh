@@ -80,7 +80,12 @@ if (( SHARE )); then
   ditto -c -k --keepParent $APP build/Crate.zip
   if [[ -n ${CRATE_NOTARY_PROFILE:-} ]]; then
     xcrun notarytool submit build/Crate.zip --keychain-profile $CRATE_NOTARY_PROFILE --wait
-    xcrun stapler staple $APP # fails if Apple didn't accept it
+    # Fails if Apple didn't accept the app. Fetching the approval can also just time out, so try a few times.
+    for attempt in 1 2 3 4; do
+      xcrun stapler staple $APP && break
+      (( attempt < 4 )) || exit 1
+      sleep 10
+    done
     rm build/Crate.zip
     ditto -c -k --keepParent $APP build/Crate.zip
   fi
