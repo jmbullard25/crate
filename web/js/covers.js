@@ -1,5 +1,5 @@
-// Cover art from open, keyless sources (same rules as the Mac app):
-//   music    → MusicBrainz + Cover Art Archive (exact pressing via the Discogs ID when known)
+// Cover art from keyless sources (the Mac app uses the same ones, except Apple Music):
+//   music    → MusicBrainz + Cover Art Archive (exact pressing via the Discogs ID when known), and Apple Music
 //   film     → Wikipedia
 //   games    → libretro-thumbnails box art, then Wikipedia
 //   hardware → Wikipedia, then Wikimedia Commons photos
@@ -104,6 +104,49 @@ async function musicSearch(item) {
     item.year ? Math.abs(item.year - c._year) : c._year];
   return found.map((c, i) => ({ c, i, r: rank(c) }))
     .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.r[2] - b.r[2] || a.i - b.i).map((x) => x.c);
+}
+
+// "Traveller (Deluxe Edition)" and "Traveller" are the same album for finding a cover.
+const plainTitle = (t) => String(t).replace(/\s*[([].*?[)\]]/g, '').trim() || String(t);
+const baseTitle = (t) => words(plainTitle(t)).join('');
+
+/** How well a search result fits the item: 0 same title, 1 same album in another edition, null for something else. */
+export function musicMatch(item, title, artist) {
+  const various = !item.artist || /^various\b/i.test(item.artist);
+  if (!various) {
+    // Credits differ between sites: "Bing Crosby, Danny Kaye And Peggy Lee" can be just "Bing Crosby", and
+    // "An Evening With Silk Sonic" is filed under Bruno Mars, so the artist's name in the title counts too.
+    const names = (s) => words(s).filter((w) => w !== 'and');
+    const want = new Set(names(item.artist)), credit = names(artist), have = new Set([...credit, ...names(title)]);
+    const shared = [...want].filter((w) => have.has(w)).length;
+    if (shared < want.size / 2 && !(credit.length > 1 && credit.every((w) => want.has(w)))) return null;
+  }
+  if (words(title).join('') === words(item.title).join('')) return 0;
+  return baseTitle(title) === baseTitle(item.title) ? 1 : null;
+}
+
+async function appleAlbums(term) {
+  await pace('itunes', 3100); // Apple allows about 20 searches a minute
+  const q = new URLSearchParams({ term, media: 'music', entity: 'album', limit: '25' });
+  return ((await getJSON(`https://itunes.apple.com/search?${q}`)).results ?? []).filter((a) => a.artworkUrl100);
+}
+
+async function appleMusic(item, custom) {
+  let found;
+  if (custom != null) found = await appleAlbums(custom);
+  else {
+    const matching = (albums) => albums.map((a, i) => ({ a, i, m: musicMatch(item, a.collectionName, a.artistName) }))
+      .filter((x) => x.m != null).sort((x, y) => x.m - y.m || x.i - y.i).map((x) => x.a);
+    found = matching(await appleAlbums(defaultQuery(item)));
+    // "(25th Anniversary Edition)" can hide the album from the search, so try once without it.
+    const plain = defaultQuery({ ...item, title: plainTitle(item.title) });
+    if (!found.length && plain !== defaultQuery(item)) found = matching(await appleAlbums(plain));
+  }
+  return found.slice(0, 6).map((a) => {
+    const size = (n) => a.artworkUrl100.replace(/\/100x100bb\.(\w+)$/, `/${n}x${n}bb.$1`);
+    return { id: `am-${a.collectionId}`, thumb: size(400), full: size(1200), source: 'Apple Music',
+      detail: [a.collectionName, a.artistName, (a.releaseDate ?? '').slice(0, 4)].filter(Boolean).join(' · ') };
+  });
 }
 
 // ---------- Wikipedia / Commons ----------
@@ -214,8 +257,12 @@ export async function findCovers(item, query) {
   } else if (isVideo(item.format)) {
     out.push(...await safe(wikipedia(edited ? custom : `${filmTitle(item.title)}${item.year ? ` ${item.year}` : ''} film`, { preferFilm: true })));
   } else {
-    if (!edited && item.discogsID) out.push(...await safe(musicExact(item.discogsID)));
-    out.push(...await safe(edited ? releaseGroups(lucene(custom)) : musicSearch(item)));
+    const [exact, apple, groups] = await Promise.all([
+      !edited && item.discogsID ? safe(musicExact(item.discogsID)) : [],
+      safe(appleMusic(item, edited ? custom : null)),
+      safe(edited ? releaseGroups(lucene(custom)) : musicSearch(item)),
+    ]);
+    out.push(...exact, ...apple, ...groups);
   }
   const seen = new Set();
   return out.filter((c) => !seen.has(c.thumb) && seen.add(c.thumb));
