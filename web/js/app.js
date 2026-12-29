@@ -6,6 +6,8 @@ import { store } from './store.js';
 import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
+import { barcodeKey, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { readPhoto, startCamera } from './scanner.js';
 
 // ============ State ============
 
@@ -1343,7 +1345,8 @@ function applySheet(v) {
   }
 }
 
-function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null, origin, onClose, focus }) {
+function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null, origin, onClose, focus, still = false }) {
+  still &&= sheet.open; // takes over from the sheet that's showing, without moving
   if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
   closeMenu();
   sheet.mode = flipOf ? 'flip' : isNarrow() ? 'sheet' : 'dialog';
@@ -1377,7 +1380,7 @@ function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null
     sheet.height = el.getBoundingClientRect().height;
     sheet.spring.set(sheet.height);
     sheet.spring.onRest = null;
-    sheet.spring.to(0, { damping: 1, response: 0.38 });
+    if (still) sheet.spring.set(0); else sheet.spring.to(0, { damping: 1, response: 0.38 });
   } else {
     // Grow out of the element that opened it.
     if (origin) {
@@ -1387,7 +1390,7 @@ function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null
     } else el.style.transformOrigin = 'center';
     sheet.spring.set(0);
     sheet.spring.onRest = null;
-    sheet.spring.to(100, { damping: 1, response: 0.3 });
+    if (still) sheet.spring.set(100); else sheet.spring.to(100, { damping: 1, response: 0.3 });
   }
   const target = focus ? $('sheet-body').querySelector(focus) : null;
   (target ?? el).focus?.({ preventScroll: true });
@@ -1480,11 +1483,14 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
 
 // ============ Add item ============
 
-function openAdd(origin) {
+/** `scan` is what a scanned barcode turned up: {code, match, trouble}, see openScan. */
+function openAdd(origin, scan) {
+  const found = scan?.match;
   const here = parseDivision(state.section); // adding from a genre or console starts with it filled in
   const defaultFormat = formatOf(state.section) ?? 'vinyl';
   const toWishlist = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist';
-  let format = defaultFormat;
+  let format = found?.fields.format ?? defaultFormat;
+  const start = found?.fields ?? { artist: here?.field === 'artist' ? here.name : '', genre: here?.field === 'genre' ? here.name : '' };
   const tiles = FORMAT_KEYS.map((k) => {
     const f = FORMATS[k];
     return `<button type="button" class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
@@ -1492,23 +1498,27 @@ function openAdd(origin) {
 
   openSheet({
     origin,
-    focus: '[name="title"]',
+    still: !!scan,
+    focus: found ? undefined : '[name="title"]',
     html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
       <form class="add" autocomplete="off">
+        ${scan ? scannedHTML(scan) : `<button type="button" class="btn large scan-open" data-scan>${icon('barcode')}Scan Barcode</button>`}
+        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${FORMATS[format].name}</span>${icon('chevronDown')}</summary>` : ''}
         <div class="formats" role="radiogroup" aria-label="Format">${tiles}</div>
+        ${found?.fields.format ? '</details>' : ''}
         <div class="group-title">Details</div>
         <div class="group">
-          <label class="field"><span>Title</span><input name="title" placeholder="Required" required enterkeyhint="done"></label>
-          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" value="${esc(here?.field === 'artist' ? here.name : '')}" placeholder="Optional"></label>
-          <label class="field" data-add-genre ${kindOf(format) === 'game' ? 'hidden' : ''}><span>Genre</span><input name="genre" list="dl-add-genre" value="${esc(here?.field === 'genre' ? here.name : '')}" placeholder="Optional"></label>
-          <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" placeholder="Optional"></label>
+          <label class="field"><span>Title</span><input name="title" value="${esc(start.title)}" placeholder="Required" required enterkeyhint="done"></label>
+          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" value="${esc(start.artist)}" placeholder="Optional"></label>
+          <label class="field" data-add-genre ${kindOf(format) === 'game' ? 'hidden' : ''}><span>Genre</span><input name="genre" list="dl-add-genre" value="${esc(start.genre)}" placeholder="Optional"></label>
+          <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" value="${start.year ?? ''}" placeholder="Optional"></label>
         </div>
         ${datalist('dl-add-artist', 'artist')}<div data-add-genres>${datalist('dl-add-genre', 'genre', genresFor(format))}</div>
         <label class="check-row"><input type="checkbox" name="wishlist" ${toWishlist ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
         <div class="add-actions">
           <span class="added" aria-live="polite"></span>
-          <button type="button" class="btn" data-another disabled>Add Another</button>
-          <button type="submit" class="btn primary" disabled>Add</button>
+          <button type="button" class="btn" data-another ${start.title ? '' : 'disabled'}>${scan ? 'Add & Scan Next' : 'Add Another'}</button>
+          <button type="submit" class="btn primary" ${start.title ? '' : 'disabled'}>Add</button>
         </div>
       </form>`,
     bind: (body) => {
@@ -1520,11 +1530,18 @@ function openAdd(origin) {
         if (e.target.name === 'year') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
         sync();
       });
+      sync();
+      body.querySelector('[data-scan]')?.addEventListener('click', () => openScan(origin));
+      body.querySelector('[data-open-item]')?.addEventListener('click', (e) => openDetail(e.currentTarget.dataset.openItem, { fly: false }));
+      const thumb = body.querySelector('.scan-found img');
+      if (thumb) { thumb.onload = () => thumb.classList.add('loaded'); thumb.onerror = () => thumb.remove(); }
       body.querySelector('.formats').addEventListener('click', (e) => {
         const t = e.target.closest('[data-format]');
         if (!t) return;
         format = t.dataset.format;
         for (const b of body.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b === t);
+        const picked = body.querySelector('[data-format-name]');
+        if (picked) { picked.textContent = FORMATS[format].name; picked.closest('details').open = false; }
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
         body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
         body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
@@ -1533,6 +1550,7 @@ function openAdd(origin) {
       const add = async (keepOpen) => {
         if (!title.value.trim()) return;
         const item = newItem({
+          ...(scan && { barcode: scan.code, label: found?.fields.label, catalogNumber: found?.fields.catalogNumber, discogsID: found?.fields.discogsID }),
           title: title.value.trim(),
           artist: form.elements.artist.value.trim(),
           genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
@@ -1540,9 +1558,13 @@ function openAdd(origin) {
           format,
           isWishlist: form.elements.wishlist.checked,
         });
+        buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice
         await store.add([item]);
         haptic();
-        if (keepOpen) {
+        if (found) addScannedCover(item.id, found);
+        if (scan && keepOpen) {
+          openScan(origin, `Added “${item.title}”`);
+        } else if (keepOpen) {
           body.querySelector('.added').textContent = `✓ Added “${item.title}”`;
           title.value = '';
           form.elements.year.value = '';
@@ -1566,6 +1588,145 @@ function openAdd(origin) {
       form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.altKey) { e.preventDefault(); add(true); } });
     },
   });
+}
+
+// ============ Scan a barcode ============
+
+function scannedHTML({ code, match, trouble }) {
+  const same = store.items.filter((i) => barcodeKey(i.barcode) === barcodeKey(code) || (match?.fields.discogsID && i.discogsID === match.fields.discogsID));
+  const have = same.find((i) => !i.isWishlist) ?? same[0];
+  const f = FORMATS[match?.fields.format] ?? FORMATS.other;
+  return `<div class="scan-found">
+      ${match ? `<span class="scan-thumb" style="--tint:${f.tint}">${icon(f.icon)}${match.thumb ? `<img src="${esc(match.thumb)}" alt="" referrerpolicy="no-referrer">` : ''}</span>` : ''}
+      <div><strong>${match ? `Found on ${esc(match.source)}` : trouble.length ? 'Couldn’t look it up' : 'No match found'}</strong>
+        <span>${match ? esc(match.detail) : `${trouble.length ? `${esc(trouble.join(' '))} ` : ''}Fill in the details and Crate keeps the barcode with them.`}</span>
+        <span class="scan-code">${esc(code)}</span></div>
+    </div>
+    ${have ? `<div class="scan-have" role="status"><span>${have.isWishlist ? 'This is on your wishlist.' : 'You already have this.'}</span><button type="button" class="btn" data-open-item="${esc(have.id)}">Open It</button></div>` : ''}`;
+}
+
+/** The cover of exactly this release. Films and games have several to choose from, so those wait for Find Cover Art. */
+async function addScannedCover(id, { cover, fields }) {
+  try {
+    const url = `https://coverartarchive.org/release/${cover}/front`;
+    const [c] = fields.discogsID ? await discogs.covers(fields.discogsID) : cover ? [{ full: `${url}-1200`, thumb: `${url}-500` }] : [];
+    if (!c) return;
+    const blob = await downscaleImage(await downloadCover(c));
+    if (!store.get(id) || store.get(id).hasArtwork) return; // removed or given a cover meanwhile
+    await store.setArtwork(id, blob);
+    refreshDetailCover(id);
+    refreshItem(id);
+  } catch { /* Find Missing Cover Art… can still get it */ }
+}
+
+const CAMERA_TROUBLE = {
+  NotAllowedError: 'Crate isn’t allowed to use the camera. Allow it in your browser’s settings for this site, or use one of these.',
+  InsecureError: 'The camera only works when Crate is opened with an https address. You can still use one of these.',
+  NotFoundError: 'No camera found. You can still use one of these.',
+};
+
+function openScan(origin, done = '') {
+  let camera = null, open = true, turn = 0, view, status, results, controls;
+  const stop = () => { turn++; camera?.stop(); camera = null; };
+
+  async function start() {
+    stop();
+    const mine = turn;
+    results.innerHTML = '';
+    view.hidden = controls.hidden = false;
+    view.dataset.state = 'starting';
+    status.textContent = done || 'Point the camera at the barcode.';
+    try {
+      const started = await startCamera(view.querySelector('video'), (code) => { haptic(); look(code); });
+      if (mine !== turn || !open) { started.stop(); return; }
+      camera = started;
+      view.dataset.state = 'on';
+    } catch (e) {
+      if (mine !== turn || !open) return;
+      view.hidden = true;
+      status.textContent = [done, CAMERA_TROUBLE[e.name] ?? 'The camera didn’t start. You can still use one of these.'].filter(Boolean).join('. ');
+    }
+  }
+
+  async function look(code) {
+    const mine = ++turn;
+    done = '';
+    view.dataset.state = 'found';
+    view.querySelector('video').pause();
+    status.innerHTML = `<span class="spinner" aria-hidden="true"></span>Looking up ${esc(code)}…`;
+    controls.hidden = true;
+    const { matches, trouble } = await lookUpBarcode(code);
+    if (mine !== turn || !open) return;
+    const add = (match) => openAdd(origin, { code, trouble, match: match && withOwnNames(match) });
+    if (matches.length < 2) { add(matches[0]); return; }
+    camera?.stop();
+    camera = null;
+    view.hidden = true;
+    status.textContent = `${plural(matches.length, 'release')} with this barcode. Which one is yours?`;
+    results.innerHTML = `<div class="group scan-list">${matches.map((m, n) => {
+      const f = FORMATS[m.fields.format] ?? FORMATS.other;
+      return `<button type="button" class="scan-row" data-n="${n}"><span class="scan-thumb" style="--tint:${f.tint}">${icon(f.icon)}${m.thumb ? `<img src="${esc(m.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
+        <span class="txt"><strong>${esc(m.fields.artist ? `${m.fields.artist} – ${m.fields.title}` : m.fields.title)}</strong><span>${esc(m.detail)}</span></span></button>`;
+    }).join('')}</div><button type="button" class="btn scan-again">Scan Again</button>`;
+    for (const img of results.querySelectorAll('img')) { img.onload = () => img.classList.add('loaded'); img.onerror = () => img.remove(); }
+    results.onclick = (e) => {
+      const row = e.target.closest('[data-n]');
+      if (row) add(matches[row.dataset.n]);
+      else if (e.target.closest('.scan-again')) start();
+    };
+  }
+
+  // Leaving the app turns the camera off; coming back turns it on again.
+  const onVisibility = () => {
+    if (view.hidden || view.dataset.state === 'found') return;
+    if (document.hidden) stop(); else start();
+  };
+
+  openSheet({
+    origin,
+    still: true,
+    onClose: () => { open = false; stop(); document.removeEventListener('visibilitychange', onVisibility); },
+    html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">${done ? 'Done' : 'Cancel'}</button><h2>Scan Barcode</h2><span class="spacer"></span></div>
+      <div class="scan">
+        <div class="scan-view" data-state="starting"><video playsinline muted aria-label="Camera"></video><span class="scan-frame" aria-hidden="true">${icon('check')}</span></div>
+        <p class="scan-status" role="status"></p>
+        <div data-results></div>
+        <div data-controls>
+          <form class="group"><label class="field"><span>Number</span><input name="code" inputmode="numeric" autocomplete="off" enterkeyhint="search" placeholder="Type it instead"></label></form>
+          <label class="btn large scan-photo">${icon('photo')}Use a Photo<input type="file" accept="image/*" class="visually-hidden"></label>
+        </div>
+      </div>`,
+    bind: (body) => {
+      [view, status, results, controls] = ['.scan-view', '.scan-status', '[data-results]', '[data-controls]'].map((s) => body.querySelector(s));
+      body.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = tidyBarcode(e.target.elements.code.value.replace(/\D/g, ''));
+        if (!validBarcode(code)) { status.textContent = 'That number doesn’t add up. Check it against the package: it has 8, 12 or 13 digits.'; return; }
+        e.target.elements.code.blur();
+        look(code);
+      });
+      body.querySelector('input[type="file"]').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        status.textContent = 'Reading the photo…';
+        const code = await readPhoto(file).catch(() => null);
+        e.target.value = '';
+        if (!open) return;
+        if (code) look(code); else status.textContent = 'No barcode found in that photo. Try one with the barcode closer and sharp.';
+      });
+      document.addEventListener('visibilitychange', onVisibility);
+      start();
+    },
+  });
+}
+
+/** Fits a match to how this collection names things: its consoles, and its genres when Discogs' match one. */
+function withOwnNames(match) {
+  const fields = { ...match.fields };
+  if (FORMATS[fields.format]?.game && fields.artist) fields.artist = ownConsole(fields.artist, store.items);
+  const mine = store.suggestions('genre', (i) => kindOf(i.format) === 'music');
+  fields.genre = mine.find((g) => match.genres.some((m) => sameName(m, g))) ?? (mine.length ? '' : match.genres[0] ?? '');
+  return { ...match, fields };
 }
 
 // ============ Menus ============

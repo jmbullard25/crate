@@ -17,6 +17,8 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
   GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}], "tracks": [{"position", "title", "duration", "artist"}]}
   GET    /api/discogs/release/ID/image/N  the full-size image
+  GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
+  GET    /api/products/DIGITS             {"products": [{"title", "category"}]}  what shops call it, for films and games
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
 Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
@@ -312,6 +314,22 @@ class Discogs:
                 "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", "")} for i in self._images(id_)[:8]],
                 "tracks": tracklist(self._release(id_).get("tracklist"))}
 
+    def barcode(self, code):
+        """The releases with this barcode. A UPC may be filed with or without the leading zero that makes it an EAN."""
+        token = self.token()
+        if not token:
+            raise LookupFailed(403, "No Discogs token yet.")
+        for number in [code, "0" + code] if len(code) == 12 else [code]:
+            query = urlencode({"type": "release", "barcode": number, "per_page": 15})
+            found = self._api(f"/database/search?{query}", token)
+            results = [r for r in found.get("results") or [] if isinstance(r, dict) and type(r.get("id")) is int]
+            if results:
+                break
+        listed = lambda v: [str(x) for x in v] if isinstance(v, list) else []
+        return {"results": [{"id": r["id"], **{k: str(r.get(k) or "") for k in ("title", "year", "country", "catno", "thumb")},
+                             **{k: listed(r.get(k)) for k in ("format", "genre", "style")},
+                             "label": next(iter(listed(r.get("label"))), "")} for r in results]}
+
     def image(self, id_, n):
         images = self._images(id_)
         if n >= len(images):
@@ -334,6 +352,39 @@ def apple_music(path, query):
         raise LookupFailed(503 if e.code in (403, 429) else 502, "Apple Music is busy.")
     except (OSError, ValueError, KeyError, TypeError):
         raise LookupFailed(502, "Couldn't reach Apple Music.")
+
+
+class Products:
+    """What shops call the thing with a barcode, from UPCitemdb: free without an account, up to 100 lookups a day."""
+    URL = "https://api.upcitemdb.com/prod/trial/lookup"
+
+    def __init__(self):
+        self.known = {}  # barcode -> products, so scanning something again doesn't use up a lookup
+
+    def find(self, code):
+        if code not in self.known:
+            products = self._ask(code)
+            if len(self.known) >= 1000:
+                self.known.clear()
+            self.known[code] = products
+        return {"products": self.known[code]}
+
+    def _ask(self, code):
+        request = urllib.request.Request(f"{self.URL}?{urlencode({'upc': code})}", headers={"User-Agent": "CrateApp/1.0", "Accept": "application/json"})
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(request, timeout=20) as res:
+                items = json.loads(res.read(4 * 1024 * 1024)).get("items") or []
+            return [{"title": str(i["title"]), "category": str(i.get("category") or "")} for i in items[:5] if i.get("title")]
+        except urllib.error.HTTPError as e:
+            with e:
+                if e.code == 404:
+                    return []
+                if e.code == 429:
+                    today = b"EXCEED_LIMIT" in e.read(10_000)
+                    raise LookupFailed(503, "UPCitemdb’s free lookups are used up for today." if today else "UPCitemdb is busy. Try again in a minute.")
+            raise LookupFailed(502, "UPCitemdb had a problem.")
+        except (OSError, ValueError, AttributeError, TypeError):
+            raise LookupFailed(502, "Couldn't reach UPCitemdb.")
 
 
 class _Transaction:
@@ -497,6 +548,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if not image_type(image):
                     raise LookupFailed(502, "Discogs sent something that isn't an image.")
                 return self.reply(200, image, image_type(image))
+            elif method == "GET" and (m := re.fullmatch(r"/api/(discogs/barcode|products)/([0-9]{8}|[0-9]{12,13})", url.path)):
+                return self.reply(200, self.products.find(m[2]) if m[1] == "products" else self.discogs.barcode(m[2]))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
             return self.reply(400, {"error": str(e)})
@@ -506,7 +559,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def make_server(library, password, web, port, host=""):
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
-    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "credentials": credentials, "web": str(web)})
+    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)
 
 

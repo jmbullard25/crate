@@ -41,6 +41,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Do this | How |
 | --- | --- |
 | Add an item | **+** button (or press N). "Add Another" keeps the sheet open with the same artist and format |
+| Scan a barcode | **+**, then **Scan Barcode**. Crate looks it up and fills in the details for you to check; "Add & Scan Next" goes straight to the next one. It tells you when you already have the item. You can also type the number or use a photo |
 | Edit details | Tap/click an item: its cover grows and flips over to show the details, with the whole cover in its real shape. **Done**, Esc or a click outside turns it back; on phones you can also drag it down by its title |
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
@@ -82,7 +83,7 @@ To bring in a collection you already have in another copy of the web app, use **
 
 **Use HTTPS if you can.** Over plain `http://`, browsers don't let Crate install or open without a connection, and the password crosses your network unencrypted. Your NAS's reverse proxy with a certificate, or [Tailscale](https://tailscale.com/kb/1312/serve), fixes both. The address counts as a new site to the browser, so pick it before connecting your devices. Don't forward the port to the internet without HTTPS.
 
-Without Docker, any computer with Python 3.11+ works: `CRATE_PASSWORD=… python3 server/crate_server.py`. Tests: `python3 -m unittest discover server`.
+Without Docker, any computer with Python 3.11+ works: `CRATE_PASSWORD=… python3 server/crate_server.py`. Tests: `python3 -m unittest discover server`, and `node --test test/*.test.js` for reading barcodes and shop names.
 
 ---
 
@@ -101,7 +102,9 @@ Only sources that need no account or key — you choose every cover:
 
 **Track lists (web app).** Your exact pressing comes from Discogs (with your own server and token) or MusicBrainz; otherwise the same album from Apple Music or MusicBrainz, marked as possibly different from your copy. Missing times are filled in from Apple Music. Opening an album that has no track list yet looks it up.
 
-Looking things up sends the item's title and artist/platform, or its Discogs number, to these sites; nothing else leaves your device, apart from syncing with your own server if you set one up.
+**Barcodes (web app).** Read on your device, with no account and no AI. Music is looked up on Discogs (with your own server and token), then MusicBrainz, and gets the cover of that release. Films and games come from [UPCitemdb](https://www.upcitemdb.com/), which needs [your own server](#host-it-on-your-nas) and allows 100 free lookups a day; Crate only asks it when the music sites don't know the barcode. Those have no exact cover, so use **Find Cover Art**. The camera needs an `https` address. Loose cartridges have no barcode.
+
+Looking things up sends the item's title and artist/platform, its Discogs number or its barcode to these sites; nothing else leaves your device, apart from syncing with your own server if you set one up.
 
 ## Mac app
 
