@@ -53,6 +53,9 @@ const CONSOLES = [
   ['Atari 2600', /atari( 2600)?/],
 ];
 
+/** Usual names, newest first. */
+export const consoleNames = CONSOLES.map(([name]) => name);
+
 /** The console a text names, as [usual name, pattern], or null. */
 export const consoleIn = (text) => CONSOLES.find(([, re]) => new RegExp(`(?<![a-z0-9])(?:${re.source})(?![a-z0-9])`).test(text.toLowerCase())) ?? null;
 

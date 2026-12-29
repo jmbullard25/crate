@@ -7,6 +7,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import crate_server
 from crate_server import KEEP_BACKUPS, Library, make_server
@@ -264,6 +265,107 @@ class DiscogsTest(Base):
         self.assertEqual(self.call("GET", "/api/discogs/release/9")[0], 503)
         self.assertEqual(self.call("GET", "/api/discogs/release/8")[0], 502)
         self.assertNotIn("/img/stolen", [p for p, _ in FakeDiscogs.seen])  # redirects aren't followed
+
+
+KEY = "0123456789ABCDEF" * 2
+ME = "76561190000000001"
+
+
+class FakeSteam(BaseHTTPRequestHandler):
+    seen, private = [], False
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        self.seen.append((url.path, query))
+        status, body = 200, None
+        if url.path.startswith("/IStoreBrowseService/GetItems/v1"):
+            ids = [i["appid"] for i in json.loads(query["input_json"])["ids"]]
+            known = {
+                10: {"name": "Game", "type": 0, "release": {"steam_release_date": 1420070400}, "assets": {"asset_url_format": "steam/apps/10/${FILENAME}?t=1", "library_capsule": "abc/lib.jpg"}},
+                11: {"name": "Add-on", "type": 4, "related_items": {"parent_appid": 10}},
+                12: {"name": "Soundtrack", "type": 11},
+            }
+            body = {"store_items": [{"appid": i, "success": 1, **known[i]} if i in known else {"appid": i, "success": 15} for i in ids]}
+        elif url.path.startswith("/img/"):
+            status = 200 if url.path in ("/img/steam/apps/10/abc/lib.jpg", "/img/steam/apps/99/library_600x900.jpg") else 404
+        elif query.get("key") != KEY:
+            status = 401
+        elif url.path.startswith("/ISteamUser/ResolveVanityURL/v1"):
+            body = {"success": 1, "steamid": ME} if query["vanityurl"] == "david" else {"success": 42}
+        elif url.path.startswith("/ISteamUser/GetPlayerSummaries/v2"):
+            body = {"players": [{"steamid": ME}] if query["steamids"] == ME else []}
+        elif url.path.startswith("/IPlayerService/GetOwnedGames/v1"):
+            body = {} if self.private else {"game_count": 1, "games": [{"appid": 10, "name": "Game", "playtime_forever": 90}]}
+        data = JPEG if url.path.startswith("/img/") else json.dumps({"response": body}).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        pass
+
+
+class SteamTest(Base):
+    def setUp(self):
+        super().setUp()
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeSteam)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.server_close)
+        self.addCleanup(fake.shutdown)
+        self.addCleanup(setattr, FakeSteam, "private", False)
+        FakeSteam.seen.clear()
+        self.steam = self.server.RequestHandlerClass.steam
+        self.steam.API = f"http://127.0.0.1:{fake.server_port}"
+        self.steam.IMAGES = self.steam.API + "/img/"
+
+    def test_connecting(self):
+        for method, path in [("GET", ""), ("PUT", ""), ("DELETE", ""), ("GET", "/games"), ("GET", "/apps?ids=1"), ("GET", "/cover/1")]:
+            self.assertEqual(self.call(method, "/api/steam" + path, password=None)[0], 401)
+        self.assertEqual(self.call("GET", "/api/steam"), (200, {"connected": False}))
+        self.assertEqual(self.call("GET", "/api/steam/games")[0], 403)
+        for key, profile, status in [("x", "david", 400), (KEY, "", 400), (KEY, "a b", 400), (None, None, 400),
+                                     ("F" * 32, "david", 403), (KEY, "nobody", 404), (KEY, ME[:-1] + "2", 404)]:
+            self.assertEqual(self.call("PUT", "/api/steam", {"key": key, "profile": profile})[0], status, (key, profile))
+        self.assertFalse(self.steam.file.exists())
+        for profile in ("david", ME, "https://steamcommunity.com/id/david/", f"steamcommunity.com/profiles/{ME}/games?tab=all"):
+            status, body = self.call("PUT", "/api/steam", {"key": f" {KEY} ", "profile": profile})
+            self.assertEqual((status, body), (200, {"connected": True}))
+            self.assertEqual(self.steam.account(), {"key": KEY, "steamid": ME})
+        self.assertEqual(self.steam.file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.call("DELETE", "/api/steam"), (200, {"connected": False}))
+        self.assertFalse(self.steam.file.exists())
+
+    def test_games(self):
+        self.call("PUT", "/api/steam", {"key": KEY, "profile": "david"})
+        self.assertEqual(self.call("GET", "/api/steam/games"), (200, {"games": [{"id": 10, "name": "Game", "minutes": 90}]}))
+        FakeSteam.private = True
+        status, body = self.call("GET", "/api/steam/games")
+        self.assertEqual(status, 409)
+        self.assertIn("Public", body["error"])
+
+    def test_apps_and_covers(self):
+        FakeSteam.seen.clear()
+        for _ in range(2):
+            self.assertEqual(self.call("GET", "/api/steam/apps?ids=10,11,12")[1], {"apps": [
+                {"id": 10, "name": "Game", "type": "game", "parent": None, "year": 2015},
+                {"id": 11, "name": "Add-on", "type": "dlc", "parent": 10, "year": None},
+                {"id": 12, "name": "Soundtrack", "type": "other", "parent": None, "year": None}]})
+        self.assertEqual(len(FakeSteam.seen), 1)  # the second answer was kept
+        self.assertNotIn("key", FakeSteam.seen[0][1])
+        self.assertEqual(self.call("GET", "/api/steam/apps?ids=99"), (200, {"apps": []}))
+        for bad in ("", "0", "1,,2", "x", ",".join(["1"] * 101)):
+            self.assertEqual(self.call("GET", f"/api/steam/apps?ids={bad}")[0], 400)
+        self.assertEqual(self.call("GET", "/api/steam/cover/10"), (200, JPEG))
+        self.assertEqual(self.call("GET", "/api/steam/cover/99"), (200, JPEG))  # not described, but still in the old place
+        self.assertEqual(self.call("GET", "/api/steam/cover/98")[0], 404)
+
+    def test_fields(self):
+        item, = self.push({"id": A, "set": {"title": "Game", "steamID": 10, "playMinutes": 90, "dlc": "One\nTwo"}})
+        self.assertEqual([item["data"][k] for k in ("steamID", "playMinutes", "dlc")], [10, 90, "One\nTwo"])
+        for bad in ({"playMinutes": -1}, {"playMinutes": None}, {"steamID": "10"}, {"dlc": []}):
+            self.assertEqual(self.call("POST", "/api/changes", {"items": [{"id": A, "set": bad}]})[0], 400)
 
 
 if __name__ == "__main__":

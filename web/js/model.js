@@ -13,6 +13,7 @@ export const FORMATS = {
   bluRay:     { name: 'Blu-ray',      icon: 'play',     tint: '#3373d9', video: true, ar: 0.79 },
   laserDisc:  { name: 'LaserDisc',    icon: 'play',     tint: '#bf9e40', video: true },
   videoGame:  { name: 'Video Game',   icon: 'gamepad',  tint: '#3da873', video: false, game: true },
+  digitalGame: { name: 'Digital Game', icon: 'cloud',   tint: '#3a86a8', video: false, game: true, digital: true, ar: 0.667 },
   gameHardware: { name: 'Hardware',   icon: 'console',  tint: '#66788c', video: false, game: true },
   other:      { name: 'Other',        icon: 'box',      tint: '#8e8e93', video: false },
 };
@@ -50,6 +51,8 @@ export function normalize(raw) {
   const year = parseInt(raw.year, 10);
   const rating = parseInt(raw.rating, 10);
   const discogsID = parseInt(raw.discogsID, 10);
+  const steamID = parseInt(raw.steamID, 10);
+  const playMinutes = parseInt(raw.playMinutes, 10);
   const date = new Date(raw.dateAdded);
   return {
     id: s(raw.id) || newID(),
@@ -68,6 +71,9 @@ export function normalize(raw) {
     notes: s(raw.notes),
     tracks: s(raw.tracks),
     copies: s(raw.copies),
+    steamID: steamID > 0 ? steamID : null,
+    playMinutes: playMinutes > 0 ? playMinutes : 0,
+    dlc: s(raw.dlc), // one name per line
     rating: rating >= 0 && rating <= 5 ? rating : 0,
     isFavorite: !!raw.isFavorite,
     isWishlist: !!raw.isWishlist,
@@ -162,6 +168,7 @@ export const SORTS = {
                group: (i) => (i.year ? `${Math.floor(i.year / 10) * 10}s` : 'No Year') },
   format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b),
                group: (i) => FORMATS[i.format].name },
+  played:    { name: 'Hours Played', cmp: (a, b) => b.playMinutes - a.playMinutes || SORTS.title.cmp(a, b) },
   dateAdded: { name: 'Date Added', cmp: (a, b) => { const x = lastAdded(a), y = lastAdded(b); return y > x ? 1 : y < x ? -1 : 0; },
                group: (i) => monthFmt.format(new Date(lastAdded(i))) },
 };
@@ -171,7 +178,7 @@ function cmpStr(a, b) { return collator.compare(a, b); }
 export function matches(item, query) {
   if (!query) return true;
   const q = query.toLowerCase();
-  return [item.title, item.artist, item.label, item.catalogNumber, item.barcode, item.genre, ...copiesOf(item).flatMap((c) => [c.location, c.notes]),
+  return [item.title, item.artist, item.label, item.catalogNumber, item.barcode, item.genre, item.dlc, ...copiesOf(item).flatMap((c) => [c.location, c.notes]),
           FORMATS[item.format].name, item.year ? String(item.year) : '']
     .some((f) => f.toLowerCase().includes(q));
 }
@@ -261,6 +268,28 @@ export function arrangement(section, sort) {
   if (['genre', 'console', 'format'].includes(sort)) return { cmp, group, always: true };
   return { cmp: (a, b) => FORMAT_KEYS.indexOf(a.format) - FORMAT_KEYS.indexOf(b.format) || cmp(a, b), group: SORTS.format.group, always: true };
 }
+
+/** Whether hours played and DLC make sense for this kind of item. */
+export const isPlayed = (format) => kindOf(format) === 'game' && format !== 'gameHardware';
+export const isDigital = (format) => !!FORMATS[format].digital;
+
+const hoursFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+/** '12.5 hr', or '' when it hasn't been played. */
+export function playTime({ format, playMinutes: m }) {
+  if (!m || !isPlayed(format)) return '';
+  return m < 60 ? `${m} min` : `${hoursFmt.format(m >= 6000 ? Math.round(m / 60) : m / 60)} hr`;
+}
+
+/** What someone types as hours ('12', '12.5', '12,5' or '12:30') in minutes, or null when it isn't a time. */
+export function hoursToMinutes(text) {
+  const t = String(text).trim();
+  if (!t) return 0;
+  const [, h, min] = t.match(/^(\d{1,6}):([0-5]\d)$/) ?? [];
+  if (h) return Number(h) * 60 + Number(min);
+  return /^(\d{1,6}([.,]\d*)?|[.,]\d+)$/.test(t) ? Math.round(parseFloat(t.replace(',', '.')) * 60) : null;
+}
+
+export const dlcList = (item) => item.dlc.split('\n').map((n) => n.trim()).filter(Boolean);
 
 export function displayTitle(item) { return item.title || 'Untitled'; }
 

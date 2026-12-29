@@ -1,12 +1,13 @@
 import { icon } from './icons.js';
-import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, lastAdded, newItem, parseDivision, parseLibrary, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, withCopyChanged } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
 import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
-import { barcodeKey, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 
 // ============ State ============
@@ -203,7 +204,7 @@ function rowHTML(item) {
   return `<div class="row" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}">
     ${artHTML(item, { small: true })}
     <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(item, 'qty-inline')}</div>
-    <div class="s">${esc([item.artist, FORMATS[item.format].name, item.year].filter(Boolean).join(' · '))}</div></div>
+    <div class="s">${esc([item.artist, FORMATS[item.format].name, item.year, playTime(item)].filter(Boolean).join(' · '))}</div></div>
     ${cond ? `<span class="badge">${cond}</span>` : ''}
   </div>`;
 }
@@ -212,8 +213,9 @@ function rowHTML(item) {
 function sortsHere() {
   const here = store.items.filter((i) => inSection(i, state.section));
   const games = here.filter((i) => FORMATS[i.format].game).length;
+  const played = here.some((i) => i.playMinutes && isPlayed(i.format));
   const music = parseDivision(state.section) ? 0 : here.filter((i) => kindOf(i.format) === 'music').length;
-  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'genre' ? music > 0 : key === 'artist' ? !games || games < here.length : true));
+  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'played' ? played : key === 'genre' ? music > 0 : key === 'artist' ? !games || games < here.length : true));
 }
 
 /** The chosen sort, or its counterpart where that one doesn't apply. The choice itself is kept for other sections. */
@@ -395,12 +397,14 @@ function datalist(id, field, among) {
   return `<datalist id="${id}">${store.suggestions(field, among).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
 }
 
+const addedHTML = (copy) => `<div class="field"><span>Added</span><span class="value" data-added>${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(copy.dateAdded))}</span></div>`;
+
 /** What can differ between copies. */
 function copyFieldsHTML(copy, n) {
   return `<label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, copy.condition)}</select></label>
       <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, copy.sleeveCondition)}</select></label>
       <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(copy.location)}" placeholder="e.g. Living room"></label>
-      <div class="field"><span>Added</span><span class="value" data-added>${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(copy.dateAdded))}</span></div>
+      ${addedHTML(copy)}
       ${n ? notesHTML(copy, `Notes on copy ${n}`, 'What you paid, where you found it…') : ''}`;
 }
 
@@ -409,17 +413,18 @@ const notesHTML = (copy, label, placeholder) => `<label class="field notes"><tex
 /** One copy is shown as part of the item; several each get a block of their own. */
 function copiesHTML(item) {
   const copies = copiesOf(item), n = copies.length, many = n > 1;
-  const shared = `${item.isWishlist ? '' : `<div class="field"><span>Quantity</span><div class="stepper" role="group" aria-label="Quantity">
+  const digital = isDigital(item.format) && !many; // nothing to grade, shelve or count
+  const shared = `${item.isWishlist || digital ? '' : `<div class="field"><span>Quantity</span><div class="stepper" role="group" aria-label="Quantity">
         <button data-action="fewer" aria-label="Remove the last copy" ${many ? '' : 'disabled'}>${icon('minus')}</button>
         <output aria-live="polite">${n}</output>
         <button data-action="more-copies" aria-label="Add a copy">${icon('plus')}</button></div></div>`}
       <div class="field"><span>Rating</span><div class="stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((s) =>
         `<button data-star="${s}" class="${s <= item.rating ? 'on' : ''}" role="radio" aria-checked="${s === item.rating}" aria-label="${s} star${s > 1 ? 's' : ''}">${icon(s <= item.rating ? 'starFill' : 'star')}</button>`).join('')}</div></div>`;
   if (!many) {
-    return `<div class="group-title">Your Copy</div>
-    <div class="group" data-copy="">${shared}${copyFieldsHTML(copies[0])}</div>
+    return `<div class="group-title">Your ${digital ? 'Game' : 'Copy'}</div>
+    <div class="group" data-copy="">${shared}${digital ? addedHTML(copies[0]) : copyFieldsHTML(copies[0])}</div>
     <div class="group-title">Notes</div>
-    <div class="group" data-copy="">${notesHTML(copies[0], 'Notes', 'Pressing details, where you found it, memories…')}</div>`;
+    <div class="group" data-copy="">${notesHTML(copies[0], 'Notes', isDigital(item.format) ? 'Which store it’s from, what you paid, memories…' : 'Pressing details, where you found it, memories…')}</div>`;
   }
   return `<div class="group-title">Your Copies</div>
     <div class="group">${shared}</div>
@@ -439,7 +444,34 @@ function refreshCopies(force = false) {
   section.innerHTML = copiesHTML(item);
   if (focused) (section.querySelector(`[data-action="${focused}"]:not(:disabled)`) ?? section.querySelector('[data-action="more-copies"]'))?.focus({ preventScroll: true });
 }
-const copiesKey = (item) => `${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
+const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
+
+/** Hours played and DLC. Steam's own hours are only shown: the next update from Steam would replace an edit. */
+function playHTML(item) {
+  if (!isPlayed(item.format)) return '';
+  const n = dlcList(item).length;
+  return `<div class="group-title">Playing</div>
+    <div class="group">
+      ${item.steamID ? `<div class="field"><span>Played</span><span class="value" data-played>${esc(playTime(item) || 'Not yet')}</span></div>`
+        : `<label class="field"><span>Hours Played</span><input data-hours inputmode="decimal" autocomplete="off" value="${hoursValue(item)}" placeholder="—"></label>`}
+      ${item.steamID ? `<div class="field"><span>Steam</span><span class="value"><a class="link-btn" href="https://store.steampowered.com/app/${item.steamID}" target="_blank" rel="noopener">View in Store</a></span></div>` : ''}
+    </div>
+    <div class="group-title tracks-title"><span>DLC You Own</span><span class="tracks-total" data-dlc-count>${n || ''}</span></div>
+    <div class="group"><label class="field notes"><textarea data-field="dlc" aria-label="DLC you own" placeholder="One per line" rows="${Math.max(3, Math.min(n + 1, 12))}">${esc(item.dlc)}</textarea></label></div>`;
+}
+const hoursValue = (item) => (item.playMinutes ? String(Math.round(item.playMinutes / 0.6) / 100) : '');
+
+/** `whole` redraws it, for another format; otherwise only what isn't being typed in follows the item. */
+function refreshPlay(id, whole = false) {
+  const section = document.querySelector(`[data-detail="${CSS.escape(id)}"] [data-play]`);
+  const item = store.get(id);
+  if (!section || !item) return;
+  if (whole || !section.innerHTML !== !isPlayed(item.format) || !!section.querySelector('[data-played]') !== !!(item.steamID && isPlayed(item.format))) section.innerHTML = playHTML(item);
+  const hours = section.querySelector('[data-hours]'), played = section.querySelector('[data-played]'), count = section.querySelector('[data-dlc-count]');
+  if (hours && hours !== document.activeElement) hours.value = hoursValue(item);
+  if (played) played.textContent = playTime(item) || 'Not yet';
+  if (count) count.textContent = dlcList(item).length || '';
+}
 
 function detailHTML(item) {
   const f = FORMATS[item.format];
@@ -471,11 +503,13 @@ function detailHTML(item) {
 
     <section data-tracks aria-label="Tracks">${tracksHTML(item)}</section>
 
+    <section data-play aria-label="Playing">${playHTML(item)}</section>
+
     <div class="group-title">Release</div>
     <div class="group">
       <label class="field"><span>Label</span><input data-field="label" list="dl-label" value="${esc(item.label)}" placeholder="—"></label>
-      <label class="field"><span>Catalog #</span><input data-field="catalogNumber" value="${esc(item.catalogNumber)}" placeholder="—"></label>
-      <label class="field"><span>Barcode</span><input data-field="barcode" inputmode="numeric" value="${esc(item.barcode)}" placeholder="—"></label>
+      <label class="field" data-physical ${isDigital(item.format) ? 'hidden' : ''}><span>Catalog #</span><input data-field="catalogNumber" value="${esc(item.catalogNumber)}" placeholder="—"></label>
+      <label class="field" data-physical ${isDigital(item.format) ? 'hidden' : ''}><span>Barcode</span><input data-field="barcode" inputmode="numeric" value="${esc(item.barcode)}" placeholder="—"></label>
       <label class="field"><span>Genre</span><input data-field="genre" list="dl-genre" value="${esc(item.genre)}" placeholder="—"></label>
       ${item.discogsID ? `<div class="field"><span>Discogs</span><span class="value"><a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">View Release</a></span></div>` : ''}
     </div>
@@ -562,11 +596,18 @@ async function lookUpTracks(id) {
   refreshTracks(id);
 }
 
+const showPhysical = (detail, item) => { for (const el of detail.querySelectorAll('[data-physical]')) el.hidden = isDigital(item.format); };
+
 function bindDetail(root, id) {
   const detail = root.querySelector('[data-detail]');
   if (!trackList(store.get(id)) && trackLookups.get(id) !== 'none') lookUpTracks(id);
 
   detail.addEventListener('input', (e) => {
+    if ('hours' in e.target.dataset) {
+      const playMinutes = hoursToMinutes(e.target.value);
+      if (playMinutes != null) store.update(id, { playMinutes });
+      return;
+    }
     const field = e.target.dataset.field;
     if (!field) return;
     let value = e.target.value;
@@ -583,7 +624,13 @@ function bindDetail(root, id) {
       detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
       observeArtwork(detail);
       refreshTracks(id);
+      refreshPlay(id, true);
+      showPhysical(detail, item);
     }
+    if (field === 'dlc') refreshPlay(id);
+  });
+  detail.addEventListener('change', (e) => { // back to the last time that made sense, written the usual way
+    if ('hours' in e.target.dataset) e.target.value = hoursValue(store.get(id));
   });
 
   detail.addEventListener('click', async (e) => {
@@ -779,7 +826,7 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
   function creditHTML() {
     const link = candidates.find((c) => c.link)?.link;
     return link ? `<a class="link-btn" href="${esc(link)}" target="_blank" rel="noopener">Data provided by Discogs.</a>`
-      : 'Covers from MusicBrainz, Apple Music, Wikipedia, Wikimedia Commons and libretro';
+      : 'Covers from Steam, MusicBrainz, Apple Music, Wikipedia, Wikimedia Commons and libretro';
   }
 
   function renderTiles() {
@@ -1617,6 +1664,8 @@ function openAdd(origin, scan) {
   const toWishlist = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist';
   let format = found?.fields.format ?? defaultFormat;
   const start = found?.fields ?? { artist: here?.field === 'artist' ? here.name : '', genre: here?.field === 'genre' ? here.name : '' };
+  const listFor = (f) => (kindOf(f) === 'game' ? 'dl-add-console' : 'dl-add-artist');
+  const consolesHere = [...new Set([...store.suggestions('artist', (i) => kindOf(i.format) === 'game'), ...consoleNames.map((c) => ownConsole(c, store.items)), 'PC'])];
   const tiles = FORMAT_KEYS.map((k) => {
     const f = FORMATS[k];
     return `<button type="button" class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
@@ -1635,11 +1684,11 @@ function openAdd(origin, scan) {
         <div class="group-title">Details</div>
         <div class="group">
           <label class="field"><span>Title</span><input name="title" value="${esc(start.title)}" placeholder="Required" required enterkeyhint="done"></label>
-          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" value="${esc(start.artist)}" placeholder="Optional"></label>
+          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="${listFor(format)}" value="${esc(start.artist)}" placeholder="Optional"></label>
           <label class="field" data-add-genre ${kindOf(format) === 'game' ? 'hidden' : ''}><span>Genre</span><input name="genre" list="dl-add-genre" value="${esc(start.genre)}" placeholder="Optional"></label>
           <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" value="${start.year ?? ''}" placeholder="Optional"></label>
         </div>
-        ${datalist('dl-add-artist', 'artist')}<div data-add-genres>${datalist('dl-add-genre', 'genre', genresFor(format))}</div>
+        ${datalist('dl-add-artist', 'artist', (i) => kindOf(i.format) !== 'game')}<datalist id="dl-add-console">${consolesHere.map((v) => `<option value="${esc(v)}">`).join('')}</datalist><div data-add-genres>${datalist('dl-add-genre', 'genre', genresFor(format))}</div>
         <label class="check-row"><input type="checkbox" name="wishlist" ${toWishlist ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
         <div class="add-actions">
           <span class="added" aria-live="polite"></span>
@@ -1677,6 +1726,7 @@ function openAdd(origin, scan) {
         const picked = body.querySelector('[data-format-name]');
         if (picked) { picked.textContent = FORMATS[format].name; picked.closest('details').open = false; }
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
+        form.elements.artist.setAttribute('list', listFor(format));
         body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
         body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
         haptic();
@@ -1939,6 +1989,7 @@ function moreMenu() {
     } },
     '-',
     { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
+    { key: 'steam', text: 'Steam Library…', icon: 'gamepad', run: () => openSteam($('more-btn')) },
     { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
     '-',
     { key: 'backup', text: 'Back Up Collection', icon: 'export', run: backup },
@@ -2117,6 +2168,142 @@ async function openDiscogs(origin) {
   });
 }
 
+// ============ Steam library ============
+
+const steamHead = (title) => `<div class="sheet-head"><span class="spacer"></span><h2>${title}</h2><button class="btn link-btn" data-close>Done</button></div>`;
+const steamGames = () => store.items.filter((i) => i.steamID);
+
+async function openSteam(origin) {
+  let on, problem = '';
+  if (!sync.connected) problem = 'Steam only answers through your own Crate server. Sign in to it first, under ⋯.';
+  else {
+    try { on = await steam.connected(); } catch { problem = 'Can’t reach your server. Try again when you’re connected to it.'; }
+    if (on === null) problem = 'Your server needs the newest version of Crate for this.';
+  }
+  if (problem) { openSheet({ origin, html: `${steamHead('Steam Library')}<div class="add"><p class="sync-text">${problem}</p></div>` }); return; }
+  if (on) openSteamImport(origin); else openSteamConnect(origin);
+}
+
+/** The key goes straight to your own server, which keeps it and never sends it back. */
+function openSteamConnect(origin) {
+  openSheet({
+    origin,
+    html: `${steamHead('Steam Library')}<form class="add">
+      <p class="sync-text">Bring in your Steam games with the hours you’ve played. Steam asks for a free key: <a class="link-btn" href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener">get one here</a> (any domain name will do). Only your server keeps it.</p>
+      <div class="group">
+        <label class="field"><span>Key</span><input type="password" name="key" autocomplete="off" required placeholder="32 letters and digits"></label>
+        <label class="field"><span>Profile</span><input name="profile" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Your profile’s address or name"></label>
+      </div>
+      <p class="sync-text">Your profile’s address is in Steam under your name → View my profile. It looks like steamcommunity.com/id/…</p>
+      <div class="add-actions"><span class="added sync-error" role="alert"></span><button type="submit" class="btn primary">Connect</button></div></form>`,
+    bind: (body) => body.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { key, profile } = e.target.elements;
+      const button = body.querySelector('[type="submit"]'), error = body.querySelector('.sync-error');
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await steam.connect(key.value, profile.value);
+        if (body.contains(e.target)) openSteamImport(origin);
+      } catch (err) {
+        error.textContent = err.reason ?? 'Can’t reach the server.';
+        button.disabled = false;
+      }
+    }),
+  });
+}
+
+let steamCovers = null; // set while covers are coming in, which goes on after the sheet is closed
+
+function openSteamImport(origin) {
+  const have = steamGames().length;
+  openSheet({
+    origin,
+    still: true,
+    html: `${steamHead('Steam Library')}<div class="add steam">
+      <p class="sync-text">${have ? `${plural(have, 'Steam game')} in Crate. Updating adds new ones and brings the hours up to date; everything else you’ve edited stays.` : 'Your server is connected to Steam.'}</p>
+      <label class="check-row"><input type="checkbox" name="unplayed" checked> Include games I’ve never played</label>
+      <div class="add-actions"><span class="added steam-status" role="status"></span><button class="btn primary" data-steam="games">${have ? 'Update from Steam' : 'Import Games'}</button></div>
+      <div data-steam-dlc ${have ? '' : 'hidden'}>
+        <div class="group-title">DLC</div>
+        <p class="sync-text">Steam only shows which DLC you own to you, not to apps. Open <a class="link-btn" href="https://store.steampowered.com/dynamicstore/userdata/" target="_blank" rel="noopener">your Steam list</a> in a browser where you’re signed in to Steam. Select all of that page, copy it, and paste it here. It’s read on this device; only the game and DLC numbers go to your server.</p>
+        <div class="group"><label class="field notes"><textarea name="owned" aria-label="Your Steam list" placeholder="Paste it here" rows="3" spellcheck="false" autocomplete="off"></textarea></label></div>
+        <div class="add-actions"><span class="added steam-status" role="status"></span><button class="btn" data-steam="dlc">Add DLC</button></div>
+      </div>
+      <div class="danger-zone"><button class="btn" data-steam="disconnect">Disconnect Steam</button></div></div>`,
+    bind: (body) => {
+      const root = body.querySelector('.steam');
+      const say = (button, text, bad = false) => {
+        const status = button.closest('.add-actions').querySelector('.steam-status');
+        status.classList.toggle('sync-error', bad);
+        status.textContent = text;
+      };
+      const showing = () => root.isConnected;
+      const run = async (button, work) => {
+        button.disabled = true;
+        try { await work((text) => say(button, text)); } catch (e) { say(button, e.reason ?? (e.status || e instanceof TypeError ? 'Can’t reach the server.' : e.message), true); }
+        button.disabled = false;
+      };
+      root.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-steam]');
+        const a = button?.dataset.steam;
+        if (a === 'games') run(button, async (tell) => {
+          tell('Asking Steam…');
+          const games = await steam.games();
+          const about = await steam.describe(games.map((g) => g.id), (n, all) => tell(`Looking up ${n.toLocaleString()} of ${all.toLocaleString()}…`));
+          const { items, changes } = planGames(games, about, store.items, { unplayed: root.querySelector('[name="unplayed"]').checked });
+          await store.importGames(items, changes);
+          tell(items.length || changes.size ? [items.length && `Added ${plural(items.length, 'game')}`, changes.size && `updated ${changes.size}`].filter(Boolean).join(', ').replace(/^u/, 'U') : 'Everything is up to date');
+          if (items.length || changes.size) toast('Brought in your Steam games', 'Undo', undo);
+          if (showing()) { root.querySelector('[data-steam-dlc]').hidden = !steamGames().length; button.textContent = 'Update from Steam'; }
+          getSteamCovers();
+        });
+        if (a === 'dlc') run(button, async (tell) => {
+          const field = root.querySelector('[name="owned"]');
+          const known = new Set(steamGames().map((i) => i.steamID));
+          const ids = readOwned(field.value);
+          const about = await steam.describe(ids.filter((id) => !known.has(id)), (n, all) => tell(`Looking up ${n.toLocaleString()} of ${all.toLocaleString()}…`));
+          const { changes, count } = planDLC(about, store.items);
+          await store.importGames([], changes);
+          field.value = '';
+          tell(count ? `Found ${count.toLocaleString()} DLC for ${plural(new Set(store.items.filter((i) => i.steamID && i.dlc).map((i) => i.id)).size, 'game')}` : 'No DLC found for the games in Crate');
+          if (changes.size) toast('Added your DLC', 'Undo', undo);
+        });
+        if (a === 'disconnect') run(button, async () => {
+          await steam.disconnect();
+          closeSheet();
+          toast('Disconnected Steam. Your games stay in Crate.');
+        });
+      });
+    },
+  });
+}
+
+/** Box art for Steam games without a cover, one by one, also when an earlier import was cut short. */
+async function getSteamCovers() {
+  if (steamCovers) { steamCovers.again = true; return; }
+  const missing = steamGames().filter((i) => !i.hasArtwork);
+  if (!missing.length) return;
+  const mine = steamCovers = { again: false };
+  let added = 0, misses = 0;
+  for (const { id, steamID } of missing) {
+    if (!sync.connected) break;
+    try {
+      const blob = await downscaleImage(await steam.cover(steamID));
+      misses = 0;
+      if (!store.get(id) || store.get(id).hasArtwork) continue; // removed or given a cover meanwhile
+      await store.setArtwork(id, blob);
+      refreshDetailCover(id);
+      added++;
+    } catch (e) {
+      if (e.status !== 404 && ++misses >= 5) break; // the rest would fail too; the next update tries again
+    }
+  }
+  steamCovers = null;
+  if (added) toast(`Added ${plural(added, 'cover')} from Steam`);
+  if (mine.again) getSteamCovers();
+}
+
 /** Shows another device's changes in an open form, leaving alone the field being typed in. */
 function refreshForms() {
   for (const d of document.querySelectorAll('[data-detail]')) {
@@ -2140,6 +2327,8 @@ function refreshForms() {
     }
     if (item.hasArtwork !== !!d.querySelector('[data-cover] img')) refreshDetailCover(item.id);
     refreshTracks(item.id);
+    refreshPlay(item.id);
+    showPhysical(d, item);
   }
 }
 
