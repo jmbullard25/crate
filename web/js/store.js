@@ -64,12 +64,14 @@ export const store = {
     return [...found.values()].sort((a, b) => !a.name - !b.name || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
 
-  /** Music filed on a shelf but without a genre: what shelvesToGenres would change. */
-  shelvedMusic() { return this.items.filter((i) => kindOf(i.format) === 'music' && i.location.trim() && !i.genre.trim()); },
+  /** Music filed on a shelf (any, or the one named) but without a genre: what shelvesToGenres would change. */
+  shelvedMusic(shelf) {
+    return this.items.filter((i) => kindOf(i.format) === 'music' && !i.genre.trim() && (shelf == null ? i.location.trim() : i.location === shelf));
+  },
 
-  /** Makes each of those shelves the genre instead. Undoable. */
-  async shelvesToGenres() {
-    const before = new Map(this.shelvedMusic().map((i) => [i.id, i.location]));
+  /** Makes the shelf the genre instead, for all of those. Undoable. */
+  async shelvesToGenres(shelf) {
+    const before = new Map(this.shelvedMusic(shelf).map((i) => [i.id, i.location]));
     await this.updateMany(before, (i) => { i.genre = i.location.trim(); i.location = ''; });
     pushUndo('Turned shelves into genres', () => this.updateMany(before, (i) => {
       // Leave alone anything edited since.
