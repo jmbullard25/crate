@@ -9,7 +9,7 @@ Two versions live in this repo:
 | **Web app** | Any browser — iPhone, Android, iPad, Mac, Windows. Installable to the home screen, works offline. | [`web/`](web) |
 | **Mac app** | macOS 15+, native SwiftUI | [`Sources/Crate`](Sources/Crate) |
 
-They don't share data. Move a collection between them with a collection import or a backup file (the web app can restore the Mac app's `library.json`).
+On their own they don't share data; the web app can also [sync through your NAS](#host-it-on-your-nas). Move a collection between them with a collection import or a backup file (the web app can restore the Mac app's `library.json`).
 
 ---
 
@@ -50,7 +50,33 @@ After the first visit it works offline. When you change app files, bump `VERSION
 
 ### Your data
 
-Stored in the browser on each device (IndexedDB) — your collection isn't uploaded anywhere (cover searches are the only thing that goes out; see below). Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
+Stored in the browser on each device (IndexedDB) — unless you [host Crate on your NAS](#host-it-on-your-nas), your collection isn't uploaded anywhere (cover searches are the only thing that goes out; see below). Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
+
+---
+
+## Host it on your NAS
+
+Optional. A small server (Python and SQLite, no other dependencies) keeps one collection on your NAS and serves the web app, so every phone, tablet and computer that opens it sees the same items and covers. Each device still keeps a full copy and syncs when it can reach the NAS.
+
+You need a NAS that runs Docker containers (on Synology, **Container Manager**; on QNAP, **Container Station**).
+
+1. Copy this repo to a folder on the NAS.
+2. In that folder, copy `.env.example` to `.env` and choose a password. On Synology, also create an empty `data` folder.
+3. Start it: `docker compose up -d --build`, or create a project from the folder in Container Manager.
+4. On each device open `http://<your NAS>:8765` and enter the password.
+
+To bring in a collection you already have in another copy of the web app, use **⋯ → Back Up Collection** there and **⋯ → Restore from Backup…** in the new one.
+
+| | |
+| --- | --- |
+| Your data | `data/crate.db`, with a copy for each of the last 14 days it changed in `data/backups/` |
+| Go back to a backup | Stop the container, replace `data/crate.db` with a backup, start it. Items a connected device still has are added back, so use **Stop Syncing Here** on each device first, and connect a fresh browser |
+| Update | Copy the new version over the old (keep `.env` and `data`), then `docker compose up -d --build` |
+| Edits on two devices | Different fields of one item are both kept; for the same field, the last to sync wins. An item deleted on one device but edited on another is kept |
+
+**Use HTTPS if you can.** Over plain `http://`, browsers don't let Crate install or open without a connection, and the password crosses your network unencrypted. Your NAS's reverse proxy with a certificate, or [Tailscale](https://tailscale.com/kb/1312/serve), fixes both. The address counts as a new site to the browser, so pick it before connecting your devices. Don't forward the port to the internet without HTTPS.
+
+Without Docker, any computer with Python 3.11+ works: `CRATE_PASSWORD=… python3 server/crate_server.py`. Tests: `python3 -m unittest discover server`.
 
 ---
 
@@ -65,7 +91,7 @@ Only open, keyless sources — you choose every cover:
 | Video games | [libretro-thumbnails](https://github.com/libretro-thumbnails) box art, then Wikipedia |
 | Consoles & accessories | Wikipedia, then [Wikimedia Commons](https://commons.wikimedia.org) photos |
 
-Searching sends the item's title and artist/platform to these sites; nothing else leaves your device.
+Searching sends the item's title and artist/platform to these sites; nothing else leaves your device, apart from syncing with your own server if you set one up.
 
 ## Mac app
 

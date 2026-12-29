@@ -1,0 +1,130 @@
+"""Run with: python3 -m unittest discover server"""
+import base64
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import crate_server
+from crate_server import KEEP_BACKUPS, Library, make_server
+
+A = "AAAAAAAA-0000-4000-8000-000000000001"
+B = "AAAAAAAA-0000-4000-8000-000000000002"
+JPEG = b"\xff\xd8\xff" + b"x" * 100
+WEB = Path(__file__).resolve().parent.parent / "web"
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.library = Library(tmp.name)
+        self.addCleanup(self.library.db.close)
+        self.server = make_server(self.library, "pässword", WEB, 0, "127.0.0.1")
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, method, path, body=None, password="pässword"):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        headers = {"Authorization": "Basic " + base64.b64encode(f"crate:{password}".encode()).decode()} if password else {}
+        c.request(method, path, json.dumps(body) if isinstance(body, dict) else body, headers)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, json.loads(data) if r.getheader("Content-Type") == "application/json" else data
+
+    def push(self, *items):
+        status, body = self.call("POST", "/api/changes", {"items": list(items)})
+        self.assertEqual(status, 200, body)
+        return body["items"]
+
+    def pull(self, since=0):
+        return self.call("GET", f"/api/changes?since={since}")[1]
+
+    def test_password(self):
+        self.assertEqual(self.call("GET", "/api/info", password=None)[0], 200)
+        for method, path in [("GET", "/api/changes"), ("POST", "/api/changes"), ("GET", f"/api/artwork/{A}"), ("PUT", f"/api/artwork/{A}")]:
+            self.assertEqual(self.call(method, path, password=None)[0], 401)
+        self.assertEqual(self.call("GET", "/api/changes", password="wrong")[0], 401)
+
+    def test_edits_to_different_fields_both_survive(self):
+        self.push({"id": A, "set": {"title": "Rumours", "dateAdded": "2026-01-02T03:04:05.678Z"}})
+        rev = self.pull()["rev"]
+        self.push({"id": A, "set": {"rating": 5}})
+        self.push({"id": A, "set": {"location": "Den"}})
+        changes = self.pull(rev)
+        self.assertEqual(len(changes["items"]), 1)
+        data = changes["items"][0]["data"]
+        self.assertEqual((data["title"], data["rating"], data["location"]), ("Rumours", 5, "Den"))
+        self.assertEqual(data["dateAdded"], "2026-01-02T03:04:05.000Z")
+        self.assertEqual(self.pull(changes["rev"])["items"], [])
+
+    def test_repeating_a_change_is_harmless(self):
+        self.push({"id": A, "set": {"title": "One"}})
+        rev = self.pull()["rev"]
+        self.push({"id": A, "set": {"title": "One"}})
+        self.assertEqual(self.pull()["rev"], rev)
+
+    def test_delete_and_bring_back(self):
+        self.push({"id": A, "set": {"title": "One"}})
+        self.call("PUT", f"/api/artwork/{A}", JPEG)
+        self.push({"id": A, "deleted": True}, {"id": B, "deleted": True})
+        self.assertEqual([(i["id"], i["deleted"]) for i in self.pull()["items"]], [(A, True)])
+        self.assertEqual(self.call("GET", f"/api/artwork/{A}")[0], 404)
+        self.assertEqual(self.call("PUT", f"/api/artwork/{A}", JPEG)[0], 404)
+        item = self.push({"id": A, "set": {"rating": 2}})[0]
+        self.assertEqual((item["data"]["title"], item["data"]["rating"], item["artwork"]), ("One", 2, None))
+
+    def test_bad_input_changes_nothing(self):
+        for bad in [{"id": "../x", "set": {}}, {"id": B, "set": {"year": "1977"}}, {"id": B, "set": {"rating": True}},
+                    {"id": B, "set": {"dateAdded": "soon"}}, {"id": B}, "x"]:
+            status, _ = self.call("POST", "/api/changes", {"items": [{"id": A, "set": {"title": "One"}}, bad]})
+            self.assertEqual(status, 400, bad)
+        for body in [b"{", b"[]", b"null", b"[" * 200000]:
+            self.assertEqual(self.call("POST", "/api/changes", body)[0], 400)
+        self.assertEqual(self.call("GET", "/api/changes?since=x")[0], 400)
+        self.assertEqual(self.pull()["items"], [])
+
+    def test_artwork(self):
+        self.push({"id": A, "set": {}})
+        self.assertEqual(self.call("PUT", f"/api/artwork/{A}", b"<html>")[0], 415)
+        version = self.call("PUT", f"/api/artwork/{A}", JPEG)[1]["artwork"]
+        self.assertEqual(self.pull()["items"][0]["artwork"], version)
+        self.assertEqual(self.call("GET", f"/api/artwork/{A}"), (200, JPEG))
+        self.call("DELETE", f"/api/artwork/{A}")
+        self.assertIsNone(self.pull()["items"][0]["artwork"])
+
+    def test_large_libraries_come_in_pages(self):
+        ids = [f"AAAAAAAA-0000-4000-8000-{n:012X}" for n in range(crate_server.PAGE + 5)]
+        self.push(*({"id": i, "set": {"title": i}} for i in ids))
+        first = self.pull()
+        self.assertTrue(first["more"])
+        second = self.pull(first["items"][-1]["rev"])
+        self.assertFalse(second["more"])
+        self.assertEqual([i["id"] for i in first["items"] + second["items"]], ids)
+
+    def test_serves_only_the_web_app(self):
+        self.assertIn(b"<title>Crate</title>", self.call("GET", "/", password=None)[1])
+        for path in ["/../server/crate_server.py", "/%2e%2e/server/crate_server.py", "/js/", "/nope"]:
+            self.assertEqual(self.call("GET", path, password=None)[0], 404, path)
+
+    def test_backup(self):
+        folder = self.library.folder / "backups"
+        self.library.backup()
+        self.assertEqual(list(folder.iterdir()), [])  # nothing to back up yet
+        self.push({"id": A, "set": {"title": "One"}})
+        for n in range(KEEP_BACKUPS + 3):
+            (folder / f"crate-2020-01-{n + 1:02}.db").touch()
+        self.library.backup()
+        kept = sorted(folder.iterdir())
+        self.assertEqual(len(kept), KEEP_BACKUPS)
+        copy = crate_server.sqlite3.connect(kept[-1])
+        self.addCleanup(copy.close)
+        self.assertEqual(copy.execute("SELECT count(*) FROM items").fetchone(), (1,))
+
+
+if __name__ == "__main__":
+    unittest.main()

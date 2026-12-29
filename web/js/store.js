@@ -1,6 +1,6 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
-import { FORMAT_KEYS, inSection, matches, normalize, SORTS } from './model.js';
+import { FORMAT_KEYS, inSection, matches, newID, normalize, SORTS } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
@@ -9,6 +9,8 @@ const undoStack = [];
 export const store = {
   items: [],
   ready: false,
+  /** Told about additions, removals and cover changes when syncing (see sync.js). */
+  journal: null,
 
   async load() {
     this.items = (await db.allItems()).map(normalize);
@@ -45,6 +47,7 @@ export const store = {
   async add(items, { undoLabel } = {}) {
     items = [].concat(items);
     this.items.push(...items);
+    this.journal?.added(items.map((i) => i.id));
     emit();
     await db.putItems(items);
     if (undoLabel) pushUndo(undoLabel, () => this.remove(items.map((i) => i.id), { silent: true }));
@@ -71,6 +74,7 @@ export const store = {
     const removed = this.items.filter((i) => ids.has(i.id));
     if (!removed.length) return;
     this.items = this.items.filter((i) => !ids.has(i.id));
+    this.journal?.removed(removed.map((i) => i.id));
     emit();
     await db.deleteItems([...ids]);
     if (!silent) {
@@ -82,7 +86,7 @@ export const store = {
   async duplicate(id) {
     const src = this.get(id);
     if (!src) return null;
-    const copy = { ...src, id: crypto.randomUUID().toUpperCase(), dateAdded: new Date().toISOString() };
+    const copy = { ...src, id: newID(), dateAdded: new Date().toISOString() };
     if (src.hasArtwork) {
       const blob = await db.getArtwork(src.id);
       if (blob) await db.putArtwork(copy.id, blob); else copy.hasArtwork = false;
@@ -109,12 +113,54 @@ export const store = {
     const old = artworkURLs.get(id);
     if (old) { URL.revokeObjectURL(old); artworkURLs.delete(id); }
     if (blob) await db.putArtwork(id, blob); else await db.deleteArtwork(id);
+    this.journal?.coverChanged(id);
     await this.update(id, { hasArtwork: !!blob });
   },
 
   getArtworkBlob: (id) => db.getArtwork(id),
   /** Stores artwork for an item that's about to be added (no item update). */
   putArtworkBlob: (id, blob) => db.putArtwork(id, blob),
+
+  artworkKeys: () => db.allArtworkKeys(),
+
+  // ---------- Changes from other devices ----------
+
+  /** Adds, replaces and removes items as the server has them. Not undoable here. */
+  async applyRemote({ put, remove, staleCovers }) {
+    // Memory first and in one go, so an edit made while the database is busy can't be overwritten.
+    const gone = new Set(remove);
+    if (gone.size) this.items = this.items.filter((i) => !gone.has(i.id));
+    const known = new Map(this.items.map((i) => [i.id, i]));
+    // Existing items are changed in place, because open forms hold on to them.
+    const live = put.map((item) => (known.has(item.id) ? Object.assign(known.get(item.id), item) : item));
+    this.items.push(...live.filter((i) => !known.has(i.id)));
+    if (live.length) await db.putItems(live);
+    if (remove.length) await db.deleteItems(remove);
+    for (const id of staleCovers) await this.dropArtwork(id);
+    if (put.length || remove.length) emit({ remote: true });
+  },
+
+  async changeIDs(renames) {
+    for (const item of this.items.filter((i) => renames.has(i.id))) {
+      const old = item.id;
+      const id = renames.get(old);
+      const blob = item.hasArtwork && await db.getArtwork(old);
+      if (blob) await db.putArtwork(id, blob);
+      await this.dropArtwork(old);
+      item.id = id;
+      await db.putItems([item]);
+      await db.deleteItems([old]);
+    }
+    emit({ remote: true });
+  },
+
+  async dropArtwork(id) {
+    await db.deleteArtwork(id);
+    const url = artworkURLs.get(id);
+    if (url) { URL.revokeObjectURL(url); artworkURLs.delete(id); }
+  },
+
+  coversArrived(ids) { emit({ remote: true, covers: ids }); },
 
   // ---------- Undo ----------
 

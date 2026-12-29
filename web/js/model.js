@@ -31,8 +31,17 @@ export const CONDITIONS = {
   poor:         { name: 'Poor (P)',             short: 'P' },
 };
 
+/** crypto.randomUUID only exists on HTTPS pages; a server on the home network is often plain HTTP. */
+export function newID() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = [...b].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+
 export function newItem(fields = {}) {
-  return normalize({ id: crypto.randomUUID().toUpperCase(), dateAdded: new Date().toISOString(), ...fields });
+  return normalize({ id: newID(), dateAdded: new Date().toISOString(), ...fields });
 }
 
 /** Fills defaults and coerces types, so older or foreign files always load. */
@@ -43,7 +52,7 @@ export function normalize(raw) {
   const discogsID = parseInt(raw.discogsID, 10);
   const date = new Date(raw.dateAdded);
   return {
-    id: s(raw.id) || crypto.randomUUID().toUpperCase(),
+    id: s(raw.id) || newID(),
     title: s(raw.title),
     artist: s(raw.artist),
     format: FORMATS[raw.format] ? raw.format : 'other',

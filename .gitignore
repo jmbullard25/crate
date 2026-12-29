@@ -2,3 +2,6 @@
 build/
 *.app
 .DS_Store
+/data/
+.env
+__pycache__/

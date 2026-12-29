@@ -1,5 +1,5 @@
 // IndexedDB storage: one store for items, one for artwork blobs.
-// Everything stays on this device; nothing is sent anywhere.
+// Everything stays on this device, unless it's connected to a Crate server (see sync.js).
 
 const DB_NAME = 'crate';
 let dbPromise;
@@ -22,7 +22,7 @@ function tx(store, mode, fn) {
   return open().then((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     const result = fn(t.objectStore(store));
-    t.oncomplete = () => resolve(result?.result ?? result);
+    t.oncomplete = () => resolve(result instanceof IDBRequest ? result.result : result);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
   }));

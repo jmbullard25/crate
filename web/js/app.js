@@ -3,6 +3,7 @@ import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, newItem, 
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
+import { sync } from './sync.js';
 import { defaultQuery, downloadCover, findCovers } from './covers.js';
 
 // ============ State ============
@@ -78,8 +79,14 @@ function renderSidebar() {
   if (shelves.length) {
     html += `<div class="side-heading">Shelves</div>` + shelves.map((s) => row(`shelf:${s}`, s, 'shelf', 'var(--text-2)')).join('');
   }
-  html += `<p class="side-footer">Stored on this device. <button class="link-btn" data-action="backup">Back up</button></p>`;
+  html += `<p class="side-footer" id="side-footer">${footerHTML()}</p>`;
   $('sidebar').innerHTML = html;
+}
+
+function footerHTML() {
+  return ['off', 'available'].includes(sync.status)
+    ? `Stored on this device. ${sync.status === 'available' ? '<button class="link-btn" data-action="sync">Sync with server</button>' : '<button class="link-btn" data-action="backup">Back up</button>'}`
+    : `<button class="link-btn" data-action="sync">${esc(syncText())}</button>`;
 }
 
 function renderChips() {
@@ -1091,6 +1098,8 @@ function moreMenu() {
     '-',
     { key: 'backup', text: 'Back Up Collection', icon: 'export', run: backup },
     { key: 'restore', text: 'Restore from Backup…', icon: 'import', run: () => $('file-backup').click() },
+    ...(sync.status === 'off' ? [] : ['-',
+      { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) }]),
   ];
 }
 
@@ -1099,6 +1108,107 @@ function setView(view) {
   savePrefs();
   renderCollection();
   renderToolbar();
+}
+
+// ============ Sync with a Crate server ============
+
+function syncText() {
+  const n = sync.pending();
+  const waiting = n ? ` · ${plural(n, 'change')} waiting` : '';
+  return {
+    syncing: 'Syncing…',
+    ok: 'Synced with your server',
+    offline: `Can’t reach your server${waiting}`,
+    password: `Password needed to sync${waiting}`,
+    error: `Your server had a problem${waiting}`,
+  }[sync.status] ?? 'Not syncing';
+}
+
+function openSync(origin) {
+  const signIn = ['available', 'password'].includes(sync.status);
+  const head = (title) => `<div class="sheet-head"><span class="spacer"></span><h2>${title}</h2><button class="btn link-btn" data-close>${signIn ? 'Not Now' : 'Done'}</button></div>`;
+  if (signIn) {
+    openSheet({
+      origin,
+      focus: '[name="password"]',
+      html: `${head('Sync with Your Server')}<form class="add">
+        <p class="sync-text">Keep one collection on this server and see it on all your devices. ${store.items.length ? 'What’s on this device is added to it.' : ''}</p>
+        <div class="group"><label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label></div>
+        <div class="add-actions"><span class="added sync-error" role="alert"></span><button type="submit" class="btn primary">Connect</button></div></form>`,
+      bind: (body) => body.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const button = body.querySelector('[type="submit"]');
+        const error = body.querySelector('.sync-error');
+        button.disabled = true;
+        error.textContent = '';
+        try {
+          await sync.connect(e.target.elements.password.value);
+          if (sync.status !== 'ok') throw new Error(`${syncText()}.`);
+          closeSheet();
+          toast(`Synced ${plural(store.items.length, 'item')}`);
+        } catch (err) {
+          error.textContent = err instanceof TypeError ? 'Can’t reach the server.' : err.message;
+          button.disabled = false;
+        }
+      }),
+    });
+    return;
+  }
+  const when = sync.lastSync && new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(sync.lastSync);
+  openSheet({
+    origin,
+    html: `${head('Sync')}<div class="add">
+      <p class="sync-text">${esc(syncText())}.${when ? ` Last synced at ${esc(when)}.` : ''} Everything is also kept on this device, so you can keep working without the server.</p>
+      <div class="add-actions"><button class="btn" data-sync="stop">Stop Syncing Here</button><span class="added"></span><button class="btn primary" data-sync="now">Sync Now</button></div></div>`,
+    bind: (body) => body.addEventListener('click', async (e) => {
+      const a = e.target.closest('[data-sync]')?.dataset.sync;
+      if (!a) return;
+      closeSheet();
+      if (a === 'now') { await sync.now(); toast(syncText()); }
+      if (a === 'stop') { await sync.disconnect(); toast('Stopped syncing. Your collection is still on this device.'); }
+    }),
+  });
+}
+
+/** Shows another device's changes in an open form, leaving alone the field being typed in. */
+function refreshForms() {
+  for (const d of document.querySelectorAll('[data-detail]')) {
+    const item = store.get(d.dataset.detail);
+    if (!item) continue;
+    for (const el of d.querySelectorAll('[data-field]')) {
+      const value = String(item[el.dataset.field] ?? '');
+      if (el !== document.activeElement && el.value !== value) el.value = value;
+    }
+    d.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
+    for (const b of d.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', item[b.dataset.toggle]);
+    d.querySelector('[data-toggle="isFavorite"]').innerHTML = `${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite`;
+    for (const b of d.querySelectorAll('[data-star]')) {
+      const on = Number(b.dataset.star) <= item.rating;
+      b.classList.toggle('on', on);
+      b.innerHTML = icon(on ? 'starFill' : 'star');
+      b.setAttribute('aria-checked', Number(b.dataset.star) === item.rating);
+    }
+    if (item.hasArtwork !== !!d.querySelector('[data-cover] img')) refreshDetailCover(item.id);
+  }
+}
+
+function onRemoteChange({ covers }) {
+  if (covers) {
+    const showing = document.querySelector('[data-detail]')?.dataset.detail;
+    if (covers.includes(showing)) refreshDetailCover(showing);
+    if ($('collection').querySelector('.table')) renderCollection(); else covers.forEach(refreshItem);
+    return;
+  }
+  state.selection = new Set([...state.selection].filter((id) => store.get(id)));
+  const open = $('sheet-body').querySelector('[data-detail]');
+  if (sheet.open && open && !store.get(open.dataset.detail)) { closeSheet(); toast('Deleted on another device'); }
+  renderSidebar();
+  renderChips();
+  renderCollection();
+  renderToolbar();
+  renderSelectBar();
+  if (!document.activeElement?.closest('[data-batch]')) renderInspector();
+  refreshForms();
 }
 
 // ============ Import / export ============
@@ -1186,6 +1296,7 @@ function bindEvents() {
     const s = e.target.closest('[data-section]');
     if (s) setSection(s.dataset.section);
     if (e.target.closest('[data-action="backup"]')) backup();
+    if (e.target.closest('[data-action="sync"]')) openSync();
   });
   $('chips').addEventListener('click', (e) => {
     const s = e.target.closest('[data-section]');
@@ -1242,6 +1353,7 @@ function bindEvents() {
 
   store.subscribe((detail) => {
     if (detail.undo) return;
+    if (detail.remote) { onRemoteChange(detail); return; }
     if (detail.id) {
       refreshItem(detail.id);
       return;
@@ -1353,6 +1465,20 @@ async function boot() {
     state.section = 'all';
   }
   renderAll();
+  sync.subscribe((status) => {
+    const footer = $('side-footer');
+    if (footer) footer.innerHTML = footerHTML();
+    if (status === 'password') toast('Your server’s password changed', 'Sign In', () => openSync());
+  });
+  if (store.ready) {
+    sync.start().then(() => {
+      // A new device: offer to connect straight away. Afterwards it's in the ⋯ menu.
+      if (sync.status === 'available' && !localStorage.getItem('crate.syncOffered')) {
+        localStorage.setItem('crate.syncOffered', '1');
+        if (!sheet.open) openSync();
+      }
+    }).catch((e) => console.warn('Crate sync:', e));
+  }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

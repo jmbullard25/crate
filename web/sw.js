@@ -1,9 +1,9 @@
 // Offline support: app files are cached so Crate opens without a connection.
 // Bump VERSION whenever app files change so devices pick up the update.
-const VERSION = 'crate-v7';
+const VERSION = 'crate-v8';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/model.js', 'js/store.js', 'js/db.js', 'js/io.js', 'js/spring.js', 'js/icons.js', 'js/covers.js',
+  'js/app.js', 'js/model.js', 'js/store.js', 'js/db.js', 'js/sync.js', 'js/io.js', 'js/spring.js', 'js/icons.js', 'js/covers.js',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -19,7 +19,9 @@ self.addEventListener('activate', (e) => {
 
 // Network first (so updates show up), falling back to the cache when offline.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.startsWith(new URL('api/', registration.scope).pathname)) return; // the Crate server's data is never cached here
   e.respondWith(
     // no-cache: revalidate with the server so updates aren't hidden behind the HTTP cache.
     fetch(e.request, { cache: 'no-cache' })
