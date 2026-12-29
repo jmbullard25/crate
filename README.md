@@ -46,7 +46,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Several at once | ⌘/Ctrl- or Shift-click on desktop; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
 | Keyboard | `/` search · `N` new · arrows move · `Enter` open · `F` favorite · Esc close |
-| Import | **⋯ → Import Collection…** with a CSV exported from Discogs (music), iCollect Everything (movies) or PriceCharting (games), or with Crate's own spreadsheet export from either app (cover art isn't included). Discogs folders become shelves, and your own Discogs fields (price paid, seller…) go into the notes. Re-importing skips items already there |
+| Import | **⋯ → Import Collection…** with a CSV exported from Discogs (music), iCollect Everything (movies) or PriceCharting (games), or with Crate's own spreadsheet export from either app (cover art isn't included). Discogs folders become shelves, and your own Discogs fields (price paid, seller…) go into the notes. A Discogs wantlist export goes to your wishlist. Re-importing skips items already there |
 
 ### Your data
 

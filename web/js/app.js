@@ -1224,8 +1224,9 @@ $('file-discogs').addEventListener('change', async (e) => {
       return;
     }
     await store.add(items, { undoLabel: `Imported ${plural(items.length, 'item')}` });
-    setSection('all');
-    toast(`Imported ${plural(items.length, 'item')}${skipped ? ` (${skipped} already here)` : ''}`, 'Undo', undo);
+    const wanted = items.every((i) => i.isWishlist);
+    setSection(wanted ? 'wishlist' : 'all');
+    toast(`Imported ${plural(items.length, 'item')}${wanted ? ' to your wishlist' : ''}${skipped ? ` (${skipped} already here)` : ''}`, 'Undo', undo);
   } catch (err) {
     toast(err.message || 'That file couldn’t be imported.');
   }
