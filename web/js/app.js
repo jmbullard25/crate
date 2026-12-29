@@ -4,7 +4,7 @@ import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, re
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
 import { sync } from './sync.js';
-import { defaultQuery, downloadCover, findCovers } from './covers.js';
+import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 
 // ============ State ============
 
@@ -445,10 +445,16 @@ function openCoverPicker(ids, origin) {
   const queue = store.items.filter((i) => ids.has(i.id)).sort((a, b) => order(a).localeCompare(order(b))).map((i) => i.id);
   if (!queue.length) return;
   let index = 0, applied = 0, candidates = [], selected = null, loading = false, busy = false, token = 0, query = '';
+  let busySites = [], filling = null, fillable = 0, gone = new Set(), pickedByHand = () => {};
   const prefetched = new Map();
   const lookup = (item) => {
-    if (!prefetched.has(item.id)) prefetched.set(item.id, findCovers(item));
-    return prefetched.get(item.id);
+    let entry = prefetched.get(item.id);
+    if (!entry) {
+      entry = { latest: null, onUpdate: null };
+      entry.done = findCovers(item, undefined, (r) => { entry.latest = r; entry.onUpdate?.(r); });
+      prefetched.set(item.id, entry);
+    }
+    return entry;
   };
   let root;
 
@@ -458,7 +464,8 @@ function openCoverPicker(ids, origin) {
   };
 
   function tilesHTML() {
-    if (loading) return '<div class="cp-status"><span class="spinner"></span>Searching cover databases…</div>';
+    if (loading) return `<span class="visually-hidden" role="status">Searching for covers…</span>${'<div class="cp-skeleton" aria-hidden="true"><span></span><i></i><i></i></div>'.repeat(4)}`;
+    if (!candidates.length && busySites.length) return `<div class="cp-status"><strong>${esc(busySites.join(' and '))} didn’t answer</strong>There may still be a cover for this one.<button class="btn" data-cp="retry">Try Again</button></div>`;
     if (!candidates.length) return '<div class="cp-status"><strong>No covers found</strong>Try a shorter search, or a different spelling.</div>';
     return candidates.map((c, n) => `<button class="cp-tile" role="option" data-n="${n}" aria-selected="${c.id === selected}">
       <span class="cp-img"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>
@@ -466,6 +473,18 @@ function openCoverPicker(ids, origin) {
   }
 
   function render() {
+    if (filling) {
+      const count = root.querySelector('.cp-progress'); // updated in place, so Stop keeps its focus
+      if (count) {
+        count.textContent = `${filling.done} of ${filling.total}`;
+        root.querySelector('progress').value = filling.done;
+        return;
+      }
+      root.innerHTML = `<div class="cp-done"><h3 class="cp-progress">${filling.done} of ${filling.total}</h3>
+        <progress max="${filling.total}" value="${filling.done}" aria-label="Covers looked up"></progress>
+        <p class="sync-text">Adding covers of your own pressings from Discogs…</p><button class="btn large" data-cp="stop">Stop</button></div>`;
+      return;
+    }
     const item = current();
     if (!item) {
       root.innerHTML = `<div class="cp-done">${icon('check')}<h3>${applied === 1 ? 'Added 1 cover' : `Added ${applied.toLocaleString()} covers`}</h3>
@@ -478,20 +497,28 @@ function openCoverPicker(ids, origin) {
         <div class="cp-item">${artHTML(item, { small: true })}<div><strong>${esc(displayTitle(item))}</strong><span>${esc(sub)}</span></div>
           ${queue.length > 1 ? `<span class="cp-count">${index + 1} of ${queue.length.toLocaleString()}</span>` : ''}</div>
         <form class="cp-search"><input type="search" name="q" value="${esc(query)}" aria-label="Search for a cover" enterkeyhint="search"><button class="btn">Search</button></form>
+        <div class="cp-fill">${fillButton()}</div>
       </div>
       <div class="cp-grid" role="listbox" tabindex="0" aria-label="Covers">${tilesHTML()}</div>
       <div class="cp-foot">
-        <span class="cp-credit">Covers from MusicBrainz, Apple Music, Wikipedia, Wikimedia Commons and libretro</span>
+        <span class="cp-credit">${creditHTML()}</span>
         ${queue.length > 1 ? '<button class="btn" data-cp="skip">Skip</button>' : ''}
         <button class="btn primary" data-cp="use" ${selected && !busy ? '' : 'disabled'}>${busy ? 'Saving…' : 'Use Cover'}</button>
       </div>`;
     observeArtwork(root);
   }
 
+  function creditHTML() {
+    const link = candidates.find((c) => c.link)?.link;
+    return link ? `<a class="link-btn" href="${esc(link)}" target="_blank" rel="noopener">Data provided by Discogs.</a>`
+      : 'Covers from MusicBrainz, Apple Music, Wikipedia, Wikimedia Commons and libretro';
+  }
+
   function renderTiles() {
     const grid = root.querySelector('.cp-grid');
     if (!grid) return;
     grid.innerHTML = tilesHTML();
+    root.querySelector('.cp-credit').innerHTML = creditHTML();
     syncUse();
   }
   function syncUse() {
@@ -503,21 +530,91 @@ function openCoverPicker(ids, origin) {
   async function load(custom) {
     const item = current();
     const my = ++token;
-    candidates = []; selected = null; loading = true;
+    candidates = []; selected = null; loading = true; busySites = [];
     if (custom == null) query = item ? defaultQuery(item) : '';
+    fillable = item && queue.length > 1 && fillOn ? forDiscogs().length : 0;
     render();
     $('sheet-body').scrollTop = 0;
     if (!item) return;
-    const found = await (custom == null ? lookup(item) : findCovers(item, custom));
+    let chosen = false; // until you pick one yourself, the best cover so far is selected
+    pickedByHand = () => { chosen = true; };
+    const show = (found) => {
+      if (my !== token || !found.covers.length) return;
+      // New ones go at the end, so nothing moves under your finger.
+      const known = new Map(found.covers.map((c) => [c.id, c]));
+      const shown = candidates.filter((c) => known.has(c.id));
+      const ids = new Set(shown.map((c) => c.id));
+      candidates = [...shown, ...found.covers.filter((c) => !ids.has(c.id) && !gone.has(c.id))];
+      if (!chosen) selected = found.covers.find((c) => !gone.has(c.id))?.id ?? null;
+      loading = false;
+      renderTiles();
+    };
+    gone = new Set();
+    const entry = custom == null ? lookup(item) : null;
+    if (entry) { entry.onUpdate = show; if (entry.latest) show(entry.latest); }
+    for (const id of custom == null ? queue.slice(index + 1, index + 3) : []) { // get the next ones ready while you choose
+      const next = store.get(id);
+      if (next && !next.hasArtwork) lookup(next);
+    }
+    const found = await (entry ? entry.done : findCovers(item, custom, show));
+    if (found.busy.length) prefetched.delete(item.id); // ask again next time
     if (my !== token) return;
-    candidates = found; selected = found[0]?.id ?? null; loading = false;
+    busySites = found.busy;
+    show(found);
+    loading = false;
     renderTiles();
     root.querySelector('.cp-grid')?.focus({ preventScroll: true });
-    const next = store.get(queue[index + 1]);
-    if (next && custom == null) lookup(next); // get the next one ready while you choose
   }
 
-  function advance() { index++; load(); }
+  function advance() { index++; skipDone(); load(); }
+
+  // Records imported from Discogs name their exact pressing, so those covers need no choosing.
+  const forDiscogs = () => queue.slice(index).map((id) => store.get(id)).filter((i) => i && !i.hasArtwork && i.discogsID && !FORMATS[i.format]?.video);
+  let fillOn = false;
+  discogs.connected().then((on) => {
+    fillOn = on;
+    if (!on || !root?.isConnected || filling || busy || !current()) return;
+    fillable = queue.length > 1 ? forDiscogs().length : 0;
+    const slot = root.querySelector('.cp-fill');
+    if (slot) slot.innerHTML = fillButton();
+  });
+  const fillButton = () => (fillable > 1 ? `<button class="btn" data-cp="fill" >Add ${fillable} Covers from Discogs</button>` : '');
+
+  async function fill() {
+    const items = forDiscogs();
+    const mine = filling = { done: 0, total: items.length };
+    token++; loading = false;
+    render();
+    let failure = null, misses = 0;
+    for (const { id, discogsID } of items) {
+      if (filling !== mine) break;
+      try {
+        const [first] = await discogs.covers(discogsID);
+        if (first) {
+          const blob = await downscaleImage(await downloadCover(first));
+          // Left alone if it was deleted or given a cover meanwhile, or if you stopped.
+          if (filling === mine && store.get(id) && !store.get(id).hasArtwork) {
+            await store.setArtwork(id, blob);
+            refreshItem(id);
+            filled.add(id);
+            applied++;
+          }
+        }
+        misses = 0;
+      } catch (e) {
+        if (e.status === 403 || (e.status !== 404 && ++misses >= 3)) { failure = e; break; } // the rest would fail too
+      }
+      mine.done++;
+      if (filling === mine) render();
+    }
+    if (filling !== mine) return;
+    filling = null;
+    if (failure) toast(failure.reason ?? 'Couldn’t reach Discogs.');
+    skipDone();
+    load();
+  }
+  const filled = new Set();
+  function skipDone() { while (filled.has(queue[index])) index++; }
 
   async function use(id = selected) {
     const c = candidates.find((x) => x.id === id);
@@ -548,6 +645,7 @@ function openCoverPicker(ids, origin) {
     i += { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[key];
     i = Math.min(Math.max(i, 0), tiles.length - 1);
     selected = candidates[tiles[i].dataset.n].id;
+    pickedByHand();
     syncUse();
     tiles[i].scrollIntoView({ block: 'nearest' });
   }
@@ -570,10 +668,13 @@ function openCoverPicker(ids, origin) {
         if (tile) {
           const id = candidates[tile.dataset.n].id;
           if (selected === id && e.detail >= 2) { use(id); return; } // double-click / double-tap
-          selected = id; syncUse(); return;
+          selected = id; pickedByHand(); syncUse(); return;
         }
         const a = e.target.closest('[data-cp]')?.dataset.cp;
         if (a === 'skip') advance();
+        if (a === 'retry') load(query === defaultQuery(current()) ? undefined : query);
+        if (a === 'fill') fill();
+        if (a === 'stop') { filling = null; skipDone(); load(); }
         if (a === 'use') use();
       });
       // A thumbnail that doesn't exist (e.g. an album with no front cover) is dropped from the choices.
@@ -582,6 +683,7 @@ function openCoverPicker(ids, origin) {
         if (!tile) return;
         const c = candidates[tile.dataset.n];
         tile.remove();
+        if (c) gone.add(c.id);
         if (c && c.id === selected) {
           const first = root.querySelector('.cp-tile');
           selected = first ? candidates[first.dataset.n].id : null;
@@ -597,7 +699,7 @@ function openCoverPicker(ids, origin) {
       });
       load();
     },
-    onClose: () => { token++; if (applied) { renderCollection(); renderInspector(); } },
+    onClose: () => { token++; filling = null; if (applied) { renderCollection(); renderInspector(); } },
   });
 }
 
@@ -1099,7 +1201,8 @@ function moreMenu() {
     { key: 'backup', text: 'Back Up Collection', icon: 'export', run: backup },
     { key: 'restore', text: 'Restore from Backup…', icon: 'import', run: () => $('file-backup').click() },
     ...(sync.status === 'off' ? [] : ['-',
-      { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) }]),
+      { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) },
+      ...(sync.connected ? [{ key: 'discogs', text: 'Discogs Covers…', icon: 'search', run: () => openDiscogs($('more-btn')) }] : [])]),
   ];
 }
 
@@ -1166,6 +1269,38 @@ function openSync(origin) {
       closeSheet();
       if (a === 'now') { await sync.now(); toast(syncText()); }
       if (a === 'stop') { await sync.disconnect(); toast('Stopped syncing. Your collection is still on this device.'); }
+    }),
+  });
+}
+
+/** Where the Discogs token goes: straight to your own server, which keeps it and never sends it back. */
+async function openDiscogs(origin) {
+  const on = await discogs.connected();
+  openSheet({
+    origin,
+    focus: on ? undefined : '[name="token"]',
+    html: `<div class="sheet-head"><span class="spacer"></span><h2>Discogs Covers</h2><button class="btn link-btn" data-close>Done</button></div><form class="add">
+      <p class="sync-text">${on ? 'Your server has a Discogs token, so records imported from Discogs get the cover of your exact pressing.'
+        : 'Get the cover of your exact pressing for records imported from Discogs. <a class="link-btn" href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Create a personal access token</a> on Discogs and enter it here. Only your server keeps it.'}</p>
+      ${on ? '' : '<div class="group"><label class="field"><span>Token</span><input type="password" name="token" autocomplete="off" required></label></div>'}
+      <p class="sync-text">This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.</p>
+      <div class="add-actions"><span class="added sync-error" role="alert"></span><button type="submit" class="btn ${on ? '' : 'primary'}">${on ? 'Remove Token' : 'Save Token'}</button></div></form>`,
+    bind: (body) => body.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const button = body.querySelector('[type="submit"]');
+      const error = body.querySelector('.sync-error');
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await discogs.setToken(on ? null : e.target.elements.token.value.trim());
+        closeSheet();
+        if (on) { toast('Removed the Discogs token'); return; }
+        const missing = new Set(store.items.filter((i) => !i.hasArtwork).map((i) => i.id));
+        if (missing.size) openCoverPicker(missing, $('more-btn')); else toast('Discogs is ready');
+      } catch (err) {
+        error.textContent = err.reason ?? 'Can’t reach the server.';
+        button.disabled = false;
+      }
     }),
   });
 }
