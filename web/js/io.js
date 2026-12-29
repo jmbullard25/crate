@@ -1,5 +1,5 @@
 // Import/export: Discogs CSV, Crate CSV export, and full backups (JSON with artwork).
-import { CONDITIONS as C, FORMATS, newItem, normalize } from './model.js';
+import { CONDITIONS as C, copiesOf, FORMATS, newItem, normalize, quantity, withCopy } from './model.js';
 
 /** RFC 4180 CSV reader: quoted fields, escaped quotes, newlines inside quotes. */
 export function parseCSV(text) {
@@ -91,7 +91,7 @@ export function parseICollect(text, existing) {
   // while re-importing the same file adds nothing.
   const key = (i) => `${i.barcode}|${i.title.toLowerCase()}`;
   const already = new Map();
-  for (const i of existing) already.set(key(i), (already.get(key(i)) ?? 0) + 1);
+  for (const i of existing) already.set(key(i), (already.get(key(i)) ?? 0) + quantity(i));
 
   const items = [];
   let skipped = 0;
@@ -127,7 +127,7 @@ export function parsePriceCharting(text, existing) {
   // while re-importing the same file adds nothing.
   const key = (i) => `${i.title.toLowerCase()}|${i.artist.toLowerCase()}|${i.format}`;
   const already = new Map();
-  for (const i of existing) if (FORMATS[i.format].game) already.set(key(i), (already.get(key(i)) ?? 0) + 1);
+  for (const i of existing) if (FORMATS[i.format].game) already.set(key(i), (already.get(key(i)) ?? 0) + quantity(i));
 
   const items = [];
   let skipped = 0;
@@ -145,11 +145,11 @@ export function parsePriceCharting(text, existing) {
       isWishlist: f('folder').toLowerCase().includes('wish'),
     };
     const qty = Math.max(1, parseInt(f('quantity'), 10) || 1);
+    let item = null; // more than one of the same become copies of one item
     for (let n = 0; n < qty; n++) {
-      const item = newItem(base);
-      const have = already.get(key(item)) ?? 0;
-      if (have > 0) { already.set(key(item), have - 1); skipped++; continue; }
-      items.push(item);
+      const have = already.get(key(base)) ?? 0;
+      if (have > 0) { already.set(key(base), have - 1); skipped++; continue; }
+      if (item && !base.isWishlist) Object.assign(item, withCopy(item, base)); else items.push(item = newItem(base));
     }
   }
   return { items, skipped };
@@ -164,7 +164,7 @@ export function parseGameye(text, existing) {
   // Title + platform + format identifies a game; counting keeps real duplicates, while re-importing adds nothing.
   const key = (i, wanted) => JSON.stringify([i.title.toLowerCase(), i.artist.toLowerCase(), i.format, wanted]);
   const already = new Map();
-  for (const i of existing) if (FORMATS[i.format].game) already.set(key(i, i.isWishlist), (already.get(key(i, i.isWishlist)) ?? 0) + 1);
+  for (const i of existing) if (FORMATS[i.format].game) already.set(key(i, i.isWishlist), (already.get(key(i, i.isWishlist)) ?? 0) + quantity(i));
 
   const items = [];
   let skipped = 0;
@@ -218,10 +218,10 @@ export function parseCrate(text, existing) {
   // Counting keeps identical copies, while re-importing the same file adds nothing.
   const key = (i) => JSON.stringify([i.title, i.artist, i.format, Math.floor(Date.parse(i.dateAdded) / 1000)]);
   const already = new Map();
-  for (const i of existing) already.set(key(i), (already.get(key(i)) ?? 0) + 1);
+  for (const i of existing) for (const c of copiesOf(i)) { const k = key({ ...i, ...c }); already.set(k, (already.get(k) ?? 0) + 1); }
 
   const items = [];
-  let skipped = 0;
+  let skipped = 0, last = null; // the item that the rows of its other copies belong to
   for (const row of rows.slice(1)) {
     if (!row.some((f) => f.trim())) continue;
     const f = (name) => row[col[name]] ?? '';
@@ -244,9 +244,12 @@ export function parseCrate(text, existing) {
       discogsID: f('Discogs Release'), // missing from older Mac app exports
       notes: f('Notes'),
     });
+    const another = parseInt(f('Copy'), 10) > 1;
+    if (!another) last = null;
     const n = already.get(key(item)) ?? 0;
     if (n > 0) { already.set(key(item), n - 1); skipped++; continue; }
-    items.push(item);
+    if (another && last && ['title', 'artist', 'format'].every((k) => last[k] === item[k])) { Object.assign(last, withCopy(last, item)); continue; }
+    items.push(last = item);
   }
   return { items, skipped };
 }
@@ -321,15 +324,16 @@ export function parseDiscogs(text, existing) {
 
 // ---------- CSV export ----------
 
+/** A row for each copy; those of one item are numbered in the last column. */
 export function exportCSV(items) {
   const header = ['Title', 'Artist', 'Format', 'Year', 'Label', 'Catalog #', 'Barcode', 'Genre', 'Condition', 'Sleeve',
-                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes'];
+                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes', 'Copy'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = items.map((i) => [
+  const rows = items.flatMap((i) => copiesOf(i).map((c, n, all) => [
     i.title, i.artist, FORMATS[i.format].name, i.year ?? '', i.label, i.catalogNumber, i.barcode, i.genre,
-    C[i.condition].short, C[i.sleeveCondition].short, i.location, i.rating || '', i.isFavorite ? 'Yes' : '',
-    i.isWishlist ? 'Yes' : '', i.dateAdded, i.discogsID ?? '', i.notes,
-  ].map(esc).join(','));
+    C[c.condition].short, C[c.sleeveCondition].short, c.location, i.rating || '', i.isFavorite ? 'Yes' : '',
+    i.isWishlist ? 'Yes' : '', c.dateAdded, i.discogsID ?? '', c.notes, all.length > 1 ? n + 1 : '',
+  ].map(esc).join(',')));
   return [header.map(esc).join(','), ...rows].join('\n');
 }
 

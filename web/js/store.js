@@ -1,7 +1,7 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
 import { downscaleImage } from './io.js';
-import { arrangement, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize } from './model.js';
+import { arrangement, copiesOf, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
@@ -46,7 +46,7 @@ export const store = {
   },
 
   shelves() {
-    return [...new Set(this.items.map((i) => i.location).filter(Boolean))]
+    return [...new Set(this.items.flatMap((i) => copiesOf(i).map((c) => c.location)).filter(Boolean))]
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   },
 
@@ -92,7 +92,12 @@ export const store = {
   /** Distinct existing values of a field — used for autocomplete. */
   suggestions(field, among = () => true) {
     const names = new Map(); // one spelling of each
-    for (const i of this.items) if (i[field] && among(i) && !names.has(i[field].toLowerCase())) names.set(i[field].toLowerCase(), i[field]);
+    for (const i of this.items) {
+      if (!among(i)) continue;
+      for (const v of field === 'location' ? copiesOf(i).map((c) => c.location) : [i[field]]) {
+        if (v && !names.has(v.toLowerCase())) names.set(v.toLowerCase(), v);
+      }
+    }
     return [...names.values()].sort((a, b) => a.localeCompare(b));
   },
 
@@ -118,6 +123,43 @@ export const store = {
     changed.forEach(change);
     emit();
     await db.putItems(changed);
+  },
+
+  // ---------- Several copies of one item ----------
+  // `open` means the item is open for editing: only that one is redrawn, as with any other edit there.
+
+  async addCopy(id, { open = false } = {}) {
+    const item = this.get(id);
+    if (!item) return;
+    Object.assign(item, withCopy(item));
+    emit(open ? { id, copies: true } : { copies: true });
+    await db.putItems([item]);
+  },
+
+  async updateCopy(id, copyID, changes) {
+    const item = this.get(id);
+    if (item) await this.update(id, withCopyChanged(item, copyID, changes));
+  },
+
+  /** Undoable. The last copy can't be removed: that's deleting the item. */
+  async removeCopy(id, copyID) {
+    const item = this.get(id);
+    const gone = item && copiesOf(item).find((c) => c.id === copyID);
+    if (!gone || quantity(item) < 2) return false;
+    const changes = withoutCopy(item, copyID);
+    const before = Object.fromEntries(Object.keys(changes).map((k) => [k, item[k]]));
+    Object.assign(item, changes);
+    emit({ id, copies: true });
+    await db.putItems([item]);
+    pushUndo(`Removed a copy of “${item.title || 'Untitled'}”`, async () => {
+      const now = this.get(id);
+      if (!now) return;
+      // Back in its old place, or at the end if the others were edited since.
+      Object.assign(now, Object.keys(changes).every((k) => now[k] === changes[k]) ? before : withCopy(now, gone));
+      emit({ copies: true });
+      await db.putItems([now]);
+    });
+    return true;
   },
 
   /**
@@ -163,7 +205,7 @@ export const store = {
   async duplicate(id) {
     const src = this.get(id);
     if (!src) return null;
-    const copy = { ...src, id: newID(), dateAdded: new Date().toISOString() };
+    const copy = { ...src, id: newID(), copies: '', dateAdded: new Date().toISOString() };
     if (src.hasArtwork) {
       const blob = await db.getArtwork(src.id);
       if (blob) await saveArtwork(copy.id, blob); else copy.hasArtwork = false;
