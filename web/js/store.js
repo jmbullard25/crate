@@ -120,6 +120,31 @@ export const store = {
     await db.putItems(changed);
   },
 
+  /**
+   * Moves items off the wishlist into the collection, or the other way. Undoable.
+   * What you've just got counts as added now, so that it shows up in Recently Added.
+   * `id` is an item that's open for editing: only that one is redrawn, as with any other edit there.
+   */
+  async setWishlist(ids, on, { id } = {}) {
+    const moving = this.items.filter((i) => ids.has(i.id) && i.isWishlist !== on);
+    if (!moving.length) return 0;
+    const now = new Date().toISOString();
+    const before = new Map(moving.map((i) => [i.id, i.dateAdded]));
+    for (const i of moving) {
+      i.isWishlist = on;
+      if (!on) i.dateAdded = now;
+    }
+    emit(id ? { id } : {});
+    await db.putItems(moving);
+    const what = moving.length === 1 ? `“${moving[0].title || 'Untitled'}”` : `${moving.length} items`;
+    pushUndo(`Moved ${what} to your ${on ? 'wishlist' : 'collection'}`, () => this.updateMany(before, (i) => {
+      if (i.isWishlist !== on) return; // moved back since
+      i.isWishlist = !on;
+      if (!on) i.dateAdded = before.get(i.id);
+    }));
+    return moving.length;
+  },
+
   /** Removing is undoable; artwork is kept until the undo window passes. */
   async remove(ids, { silent = false } = {}) {
     ids = new Set(ids);

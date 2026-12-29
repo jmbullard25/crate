@@ -50,6 +50,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Sort | The button with two arrows. All Items, Recently Added, Favorites and Wishlist have a section for each format, sorted inside; sorting by genre or console makes those the sections instead. Within a single format, year and date added have headers too |
 | Genres | Set one on an item, or select several and set it for all of them. Every music format shares the same genres. To turn a shelf of music into a genre, right-click it in the sidebar (press and hold on a phone); that can be undone |
 | Refresh | On phones and tablets, pull the collection down from the top: it syncs with your server, if you have one, and picks up a new version of Crate |
+| Move from wishlist to collection | Open the item and choose **Move to Collection**. For several, select them and use **To Collection** in the bar (or **Move to Collection** in the summary panel). They count as added that day, and **Undo** puts them back |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
 | Keyboard | `/` search · `N` new · arrows move · `Enter` open · `F` favorite · Esc close |
