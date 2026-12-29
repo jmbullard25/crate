@@ -243,6 +243,8 @@ enum DiscogsImport {
         }
         let col = Dictionary(header.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
 
+        let customFields = header.filter { $0.hasPrefix("Collection ") && !ownFields.contains($0) }
+
         let alreadyImported = Set(existing.compactMap(importKey))
         var items: [MediaItem] = []
         var skipped = 0
@@ -253,10 +255,11 @@ enum DiscogsImport {
                 return row[i].trimmingCharacters(in: .whitespacesAndNewlines)
             }
 
+            let folder = field("CollectionFolder")
             var item = MediaItem(
                 title: field("Title"),
                 artist: cleanArtist(field("Artist")),
-                format: format(from: field("Format"), folder: field("CollectionFolder")),
+                format: format(from: field("Format"), folder: folder),
                 year: Int(field("Released")).flatMap { $0 > 0 ? $0 : nil }
             )
             item.label = dedupeList(field("Label"))
@@ -266,15 +269,17 @@ enum DiscogsImport {
             item.condition = condition(field("Collection Media Condition"))
             let sleeve = field("Collection Sleeve Condition")
             item.sleeveCondition = condition(sleeve)
+            item.location = folder == "Uncategorized" ? "" : folder // Discogs' folder for anything not filed
             item.rating = min(5, max(0, Int(field("Rating")) ?? 0))
             item.discogsID = Int(field("release_id"))
             if let date = dateFormatter.date(from: field("Date Added")) { item.dateAdded = date }
 
-            var notes = field("Collection Notes")
-            if ["No Cover", "Generic"].contains(sleeve) {
-                notes = [notes, "Sleeve: \(sleeve)"].filter { !$0.isEmpty }.joined(separator: "\n")
+            var notes = [field("Collection Notes")]
+            if ["No Cover", "Generic"].contains(sleeve) { notes.append("Sleeve: \(sleeve)") }
+            for name in customFields where !field(name).isEmpty {
+                notes.append("\(name.dropFirst("Collection ".count)): \(field(name))")
             }
-            item.notes = notes
+            item.notes = notes.filter { !$0.isEmpty }.joined(separator: "\n")
 
             if let key = importKey(item), alreadyImported.contains(key) {
                 skipped += 1
@@ -284,6 +289,12 @@ enum DiscogsImport {
         }
         return Result(items: items, skippedDuplicates: skipped)
     }
+
+    // Discogs names collection fields "Collection <field>". These have their own place in Crate;
+    // any others (price paid, seller…) are the collector's own, and go into the notes by name.
+    private static let ownFields: Set<String> = [
+        "Collection Media Condition", "Collection Sleeve Condition", "Collection Genre", "Collection Notes",
+    ]
 
     // Same Discogs release added at the same moment = same physical copy.
     private static func importKey(_ item: MediaItem) -> String? {

@@ -56,6 +56,10 @@ const DISCOGS_CONDITION = {
   'Very Good (VG)': 'veryGood', 'Good Plus (G+)': 'goodPlus', 'Good (G)': 'good', 'Fair (F)': 'fair', 'Poor (P)': 'poor',
 };
 
+// Discogs names collection fields "Collection <field>". These have their own place in Crate;
+// any others (price paid, seller…) are the collector's own, and go into the notes by name.
+const DISCOGS_OWN_FIELDS = ['Collection Media Condition', 'Collection Sleeve Condition', 'Collection Genre', 'Collection Notes'];
+
 // Same Discogs release added at the same second = same physical copy.
 const importKey = (i) => (i.discogsID ? `${i.discogsID}@${Math.floor(Date.parse(i.dateAdded) / 1000)}` : null);
 
@@ -211,6 +215,7 @@ export function parseDiscogs(text, existing) {
     throw new Error("This doesn't look like a Discogs or iCollect export (expected Title and Format columns).");
   }
   const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  const customFields = header.filter((h) => h.startsWith('Collection ') && !DISCOGS_OWN_FIELDS.includes(h));
   const seen = new Set(existing.map(importKey).filter(Boolean));
   const items = [];
   let skipped = 0;
@@ -222,19 +227,24 @@ export function parseDiscogs(text, existing) {
     const catalog = f('Catalog#');
     // Discogs dates are local time "YYYY-MM-DD HH:MM:SS".
     const added = new Date(f('Date Added').replace(' ', 'T'));
-    let notes = f('Collection Notes');
-    if (['No Cover', 'Generic'].includes(sleeve)) notes = [notes, `Sleeve: ${sleeve}`].filter(Boolean).join('\n');
+    const folder = f('CollectionFolder');
+    const notes = [
+      f('Collection Notes'),
+      ['No Cover', 'Generic'].includes(sleeve) && `Sleeve: ${sleeve}`,
+      ...customFields.map((h) => f(h) && `${h.slice('Collection '.length)}: ${f(h)}`),
+    ].filter(Boolean).join('\n');
 
     const item = newItem({
       title: f('Title'),
       artist: cleanArtist(f('Artist')),
-      format: discogsFormat(f('Format'), f('CollectionFolder')),
+      format: discogsFormat(f('Format'), folder),
       year: parseInt(f('Released'), 10) || null,
       label: dedupeList(f('Label')),
       catalogNumber: catalog.toLowerCase() === 'none' ? '' : catalog,
       genre: f('Collection Genre'),
       condition: DISCOGS_CONDITION[f('Collection Media Condition')] ?? 'unknown',
       sleeveCondition: DISCOGS_CONDITION[sleeve] ?? 'unknown',
+      location: folder === 'Uncategorized' ? '' : folder, // Discogs' folder for anything not filed
       rating: parseInt(f('Rating'), 10) || 0,
       discogsID: parseInt(f('release_id'), 10) || null,
       dateAdded: isNaN(added) ? new Date().toISOString() : added.toISOString(),
