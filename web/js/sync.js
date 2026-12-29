@@ -59,7 +59,11 @@ export const sync = {
   async start() {
     account = await tx('meta', 'readonly', (s) => s.get('account')) ?? null;
     if (account) {
-      bases = new Map((await tx('bases', 'readonly', (s) => s.getAll())).map((b) => [b.id, b]));
+      const saved = await tx('bases', 'readonly', (s) => s.getAll());
+      // A field added by an update: what the server has for it was ignored until now, so ask for everything again,
+      // and don't mistake its absence in the base for a change made here.
+      if (saved.some((b) => FIELDS.some((f) => !(f in b.data)))) account.since = 0;
+      bases = new Map(saved.map((b) => [b.id, { ...b, data: pick(normalize({ ...b.data, id: b.id })) }]));
       deletes = await tx('meta', 'readonly', (s) => s.get('deletes')) ?? deletes;
       covers = await tx('meta', 'readonly', (s) => s.get('covers')) ?? covers;
       setStatus('syncing');

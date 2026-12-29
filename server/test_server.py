@@ -131,6 +131,13 @@ class ServerTest(Base):
 
 
 TOKEN = "t" * 40
+TRACKLIST = [
+    {"position": "", "type_": "heading", "title": "First Side", "duration": ""},
+    {"position": "A1", "type_": "track", "title": "One", "duration": "3:45",
+     "artists": [{"name": "Prince (2)", "anv": "", "join": "&"}, {"name": "The Band", "anv": "Band*", "join": ""}]},
+    {"position": "", "type_": "index", "title": "Medley", "duration": "5:00",
+     "sub_tracks": [{"position": "A2.a", "type_": "track", "title": "Two", "duration": ""}]},
+]
 
 
 class FakeDiscogs(BaseHTTPRequestHandler):
@@ -142,6 +149,8 @@ class FakeDiscogs(BaseHTTPRequestHandler):
         status, body, headers = 404, b"{}", {}
         if self.path.startswith("/search?term=caf%C3%A9+%26+co&"):
             status, body = 200, b'{"results": [{"collectionName": "One"}]}'
+        elif self.path.startswith("/lookup?id=12&entity=song"):
+            status, body = 200, b'{"results": [{"trackName": "Song"}]}'
         elif self.path.startswith("/search?term=phone"):
             status, headers = 302, {"Location": "musics://x"}
         elif self.path.startswith("/img/"):
@@ -154,7 +163,7 @@ class FakeDiscogs(BaseHTTPRequestHandler):
             images = [{"type": "secondary", "uri": here + "/img/back", "uri150": here + "/img/back150"},
                       {"type": "primary", "uri": here + "/img/front", "uri150": here + "/img/front150"},
                       {"type": "secondary", "uri": "http://evil.example/x"}]
-            status, body = 200, json.dumps({"images": images}).encode()
+            status, body = 200, json.dumps({"images": images, "tracklist": TRACKLIST}).encode()
         elif self.path == "/releases/8":
             status, headers = 302, {"Location": here + "/img/stolen"}
         elif self.path == "/releases/9":
@@ -198,9 +207,11 @@ class DiscogsTest(Base):
 
     def test_apple_music(self):
         self.addCleanup(setattr, crate_server, "APPLE_MUSIC", crate_server.APPLE_MUSIC)
-        crate_server.APPLE_MUSIC = self.discogs.API + "/search"
+        crate_server.APPLE_MUSIC = self.discogs.API
         self.assertEqual(self.call("GET", "/api/apple-music?term=x", password=None)[0], 401)
         self.assertEqual(self.call("GET", "/api/apple-music?term=caf%C3%A9%20%26%20co"), (200, {"results": [{"collectionName": "One"}]}))
+        self.assertEqual(self.call("GET", "/api/apple-music?album=12"), (200, {"results": [{"trackName": "Song"}]}))
+        self.assertEqual(self.call("GET", "/api/apple-music?album=x")[0], 400)
         self.assertEqual(self.call("GET", "/api/apple-music?term=phone")[0], 502)
         self.assertEqual(self.call("GET", "/api/apple-music?term=")[0], 400)
 
@@ -208,6 +219,8 @@ class DiscogsTest(Base):
         self.call("PUT", "/api/discogs", {"token": TOKEN})
         status, release = self.call("GET", "/api/discogs/release/7")
         self.assertEqual([i["type"] for i in release["images"]], ["primary", "secondary"])
+        self.assertEqual([(t["position"], t["title"], t["duration"], t["artist"]) for t in release["tracks"]],
+                         [("", "First Side", "", ""), ("A1", "One", "3:45", "Prince & Band"), ("", "Medley", "5:00", ""), ("A2.a", "Two", "", "")])
         self.assertEqual(self.call("GET", "/api/discogs/release/7/image/0"), (200, JPEG))
         self.assertIn(("/img/front", None), FakeDiscogs.seen)  # images are fetched without the token
         self.assertEqual(self.call("GET", "/api/discogs/release/7/image/2")[0], 404)

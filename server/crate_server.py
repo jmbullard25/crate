@@ -13,8 +13,9 @@ API (JSON; HTTP Basic auth, user "crate"):
   POST   /api/changes              {"items": [{"id", "set": {changed fields}} or {"id", "deleted": true}]}
   GET / PUT / DELETE  /api/artwork/ID
   GET    /api/apple-music?term=TEXT    Apple's album search (iPhones can't ask it directly)
+  GET    /api/apple-music?album=ID     that album's songs
   GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
-  GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}]}
+  GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}], "tracks": [{"position", "title", "duration", "artist"}]}
   GET    /api/discogs/release/ID/image/N  the full-size image
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
@@ -44,7 +45,7 @@ MAX_ARTWORK = 10 * 1024 * 1024
 KEEP_BACKUPS = 14
 UUID_RE = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
 
-TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes")
+TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks")
 DEFAULTS = {**dict.fromkeys(TEXT, ""), "format": "other", "year": None, "condition": "unknown",
             "sleeveCondition": "unknown", "discogsID": None, "rating": 0, "isFavorite": False, "isWishlist": False}
 
@@ -215,6 +216,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect must not carry the token to another site
 
 
+def tracklist(entries):
+    """Discogs' track list as plain rows. Headings ("Bonus Tracks") and the names of medleys have no position."""
+    rows = []
+    for t in entries or []:
+        artists = "".join(f"{a.get('anv') or a.get('name') or ''} {a.get('join') or ''} " for a in t.get("artists") or [])
+        artists = re.sub(r"\s+,", ",", re.sub(r"\s+", " ", re.sub(r"\*| \(\d+\)(?= )", "", artists))).strip(" ,")
+        rows.append({"position": str(t.get("position") or ""), "title": str(t.get("title") or ""),
+                     "duration": str(t.get("duration") or ""), "artist": artists})
+        rows += tracklist(t.get("sub_tracks"))
+    return rows
+
+
 class Discogs:
     """Looks up covers of exact pressings. The token lives in its own file: not in the database, so not in backups."""
     API = "https://api.discogs.com"
@@ -277,7 +290,7 @@ class Discogs:
         except ValueError:
             raise LookupFailed(502, "Discogs had a problem.")
 
-    def _images(self, id_):
+    def _release(self, id_):
         token = self.token()
         if not token:
             raise LookupFailed(403, "No Discogs token yet.")
@@ -287,12 +300,17 @@ class Discogs:
             if len(self.releases) > 200:
                 self.releases.clear()
             self.releases[id_] = (time.monotonic(), release)
+        return release
+
+    def _images(self, id_):
+        release = self._release(id_)
         images = [i for i in release.get("images") or [] if str(i.get("uri", "")).startswith(self.IMAGES)]
         return sorted(images, key=lambda i: i.get("type") != "primary")
 
     def release(self, id_):
         return {"url": f"https://www.discogs.com/release/{id_}",
-                "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", "")} for i in self._images(id_)[:8]]}
+                "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", "")} for i in self._images(id_)[:8]],
+                "tracks": tracklist(self._release(id_).get("tracklist"))}
 
     def image(self, id_, n):
         images = self._images(id_)
@@ -301,13 +319,12 @@ class Discogs:
         return self._get(images[n]["uri"], {}, MAX_ARTWORK)
 
 
-APPLE_MUSIC = "https://itunes.apple.com/search"
+APPLE_MUSIC = "https://itunes.apple.com"
 
 
-def apple_music(term):
-    """Asked with an iPhone's browser, Apple redirects this search to its Music app, so the server asks instead."""
-    query = urlencode({"term": term, "media": "music", "entity": "album", "limit": "25"})
-    request = urllib.request.Request(f"{APPLE_MUSIC}?{query}", headers={"User-Agent": "CrateApp/1.0"})
+def apple_music(path, query):
+    """Asked with an iPhone's browser, Apple redirects these to its Music app, so the server asks instead."""
+    request = urllib.request.Request(f"{APPLE_MUSIC}/{path}?{urlencode(query)}", headers={"User-Agent": "CrateApp/1.0"})
     try:
         with urllib.request.build_opener(_NoRedirect).open(request, timeout=20) as res:
             found = json.loads(res.read(4 * 1024 * 1024))
@@ -453,10 +470,15 @@ class Handler(SimpleHTTPRequestHandler):
                     version = self.library.set_artwork(id_, image)
                     return self.reply(404, {"error": "no such item"}) if version is False else self.reply(200, {"artwork": version})
             elif url.path == "/api/apple-music" and method == "GET":
-                term = parse_qs(url.query).get("term", [""])[0].strip()
+                query = parse_qs(url.query)
+                if album := query.get("album", [""])[0]:
+                    if not re.fullmatch(r"[0-9]{1,15}", album):
+                        raise BadRequest("album must be a number")
+                    return self.reply(200, apple_music("lookup", {"id": album, "entity": "song", "limit": "200"}))
+                term = query.get("term", [""])[0].strip()
                 if not 0 < len(term) <= 300:
                     raise BadRequest("term is missing or too long")
-                return self.reply(200, apple_music(term))
+                return self.reply(200, apple_music("search", {"term": term, "media": "music", "entity": "album", "limit": "25"}))
             elif url.path == "/api/discogs":
                 if method == "PUT":
                     try:
