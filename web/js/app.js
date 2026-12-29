@@ -464,7 +464,7 @@ function openCoverPicker(ids, origin) {
   };
 
   function tilesHTML() {
-    if (loading) return '<div class="cp-status"><span class="spinner"></span>Searching cover databases…</div>';
+    if (loading) return `<span class="visually-hidden" role="status">Searching for covers…</span>${'<div class="cp-skeleton" aria-hidden="true"><span></span><i></i><i></i></div>'.repeat(4)}`;
     if (!candidates.length && busySites.length) return `<div class="cp-status"><strong>${esc(busySites.join(' and '))} didn’t answer</strong>There may still be a cover for this one.<button class="btn" data-cp="retry">Try Again</button></div>`;
     if (!candidates.length) return '<div class="cp-status"><strong>No covers found</strong>Try a shorter search, or a different spelling.</div>';
     return candidates.map((c, n) => `<button class="cp-tile" role="option" data-n="${n}" aria-selected="${c.id === selected}">
@@ -474,8 +474,15 @@ function openCoverPicker(ids, origin) {
 
   function render() {
     if (filling) {
-      root.innerHTML = `<div class="cp-done"><span class="spinner"></span><h3>${filling.done} of ${filling.total}</h3>
-        <p class="sync-text">Adding covers of your own pressings from Discogs…</p><button class="btn" data-cp="stop">Stop</button></div>`;
+      const count = root.querySelector('.cp-progress'); // updated in place, so Stop keeps its focus
+      if (count) {
+        count.textContent = `${filling.done} of ${filling.total}`;
+        root.querySelector('progress').value = filling.done;
+        return;
+      }
+      root.innerHTML = `<div class="cp-done"><h3 class="cp-progress">${filling.done} of ${filling.total}</h3>
+        <progress max="${filling.total}" value="${filling.done}" aria-label="Covers looked up"></progress>
+        <p class="sync-text">Adding covers of your own pressings from Discogs…</p><button class="btn large" data-cp="stop">Stop</button></div>`;
       return;
     }
     const item = current();
@@ -490,7 +497,7 @@ function openCoverPicker(ids, origin) {
         <div class="cp-item">${artHTML(item, { small: true })}<div><strong>${esc(displayTitle(item))}</strong><span>${esc(sub)}</span></div>
           ${queue.length > 1 ? `<span class="cp-count">${index + 1} of ${queue.length.toLocaleString()}</span>` : ''}</div>
         <form class="cp-search"><input type="search" name="q" value="${esc(query)}" aria-label="Search for a cover" enterkeyhint="search"><button class="btn">Search</button></form>
-        <div data-cp-fill>${fillButton()}</div>
+        <div class="cp-fill">${fillButton()}</div>
       </div>
       <div class="cp-grid" role="listbox" tabindex="0" aria-label="Covers">${tilesHTML()}</div>
       <div class="cp-foot">
@@ -568,10 +575,10 @@ function openCoverPicker(ids, origin) {
     fillOn = on;
     if (!on || !root?.isConnected || filling || busy || !current()) return;
     fillable = queue.length > 1 ? forDiscogs().length : 0;
-    const slot = root.querySelector('[data-cp-fill]');
+    const slot = root.querySelector('.cp-fill');
     if (slot) slot.innerHTML = fillButton();
   });
-  const fillButton = () => (fillable > 1 ? `<button class="btn" data-cp="fill" style="width:100%">Add ${fillable} Covers from Discogs</button>` : '');
+  const fillButton = () => (fillable > 1 ? `<button class="btn" data-cp="fill" >Add ${fillable} Covers from Discogs</button>` : '');
 
   async function fill() {
     const items = forDiscogs();
@@ -1274,7 +1281,7 @@ async function openDiscogs(origin) {
     focus: on ? undefined : '[name="token"]',
     html: `<div class="sheet-head"><span class="spacer"></span><h2>Discogs Covers</h2><button class="btn link-btn" data-close>Done</button></div><form class="add">
       <p class="sync-text">${on ? 'Your server has a Discogs token, so records imported from Discogs get the cover of your exact pressing.'
-        : 'Get the cover of your exact pressing for records imported from Discogs. Create a personal access token in Discogs under Settings → Developers and enter it here. Only your server keeps it.'}</p>
+        : 'Get the cover of your exact pressing for records imported from Discogs. <a class="link-btn" href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Create a personal access token</a> on Discogs and enter it here. Only your server keeps it.'}</p>
       ${on ? '' : '<div class="group"><label class="field"><span>Token</span><input type="password" name="token" autocomplete="off" required></label></div>'}
       <p class="sync-text">This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.</p>
       <div class="add-actions"><span class="added sync-error" role="alert"></span><button type="submit" class="btn ${on ? '' : 'primary'}">${on ? 'Remove Token' : 'Save Token'}</button></div></form>`,
