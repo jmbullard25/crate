@@ -66,6 +66,7 @@ export function normalize(raw) {
     discogsID: discogsID > 0 ? discogsID : null,
     location: s(raw.location),
     notes: s(raw.notes),
+    tracks: s(raw.tracks),
     rating: rating >= 0 && rating <= 5 ? rating : 0,
     isFavorite: !!raw.isFavorite,
     isWishlist: !!raw.isWishlist,
@@ -127,6 +128,25 @@ export function sectionName(section) {
 }
 
 export function displayTitle(item) { return item.title || 'Untitled'; }
+
+/** Whether this kind of item has a track list. */
+export function hasTracks(item) {
+  const f = FORMATS[item.format];
+  return !f.video && !f.game && (item.format !== 'other' || !!item.discogsID);
+}
+
+/**
+ * `tracks` is JSON kept as text, so that syncing can compare it like any other field:
+ * {from: 'Discogs', url, exact: true, times: 'Apple Music', list: [{n: 'A1', title, time: '3:45', artist}]}
+ * A row with neither number nor time is a heading. Returns null when there's no usable list.
+ */
+export function trackList(item) {
+  if (!item.tracks) return null;
+  try {
+    const t = JSON.parse(item.tracks);
+    return Array.isArray(t?.list) && t.list.length && t.list.every((r) => r && typeof r === 'object') ? t : null;
+  } catch { return null; }
+}
 
 /** What the "artist" field means for this kind of item. */
 export function creatorLabel(format) {

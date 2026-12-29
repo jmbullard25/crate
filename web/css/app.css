@@ -403,6 +403,24 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
   flex: 1; border: 0; background: none; outline: none; resize: vertical; min-height: 90px; padding: 12px 0; font-size: 15px;
 }
 .field.notes { align-items: stretch; }
+.tracks-title { display: flex; justify-content: space-between; gap: 10px; }
+.tracks-total { font-weight: 400; font-variant-numeric: tabular-nums; }
+.tracks { list-style: none; margin: 0; padding: 4px 0; font-size: 15px; line-height: 1.35; }
+.tracks li { display: flex; align-items: baseline; gap: 10px; padding: 6px 12px; }
+.tracks .n { flex: none; min-width: 26px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tracks .name { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.tracks small { display: block; font-size: 13px; color: var(--text-2); }
+.tracks .time { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tracks .heading { font-size: 13px; font-weight: 600; color: var(--text-2); padding-top: 12px; }
+.tracks-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 4px 0; }
+.tracks-foot p, .tracks-none p { margin: 0; font-size: 13px; color: var(--text-2); text-wrap: pretty; }
+.tracks-foot .btn, .tracks-none .btn { flex: none; background: none; padding: 0; font-size: 13px; }
+.tracks-none { justify-content: space-between; }
+.tracks-loading { padding: 4px 0; }
+.tracks-loading > div { display: flex; justify-content: space-between; padding: 11px 12px; opacity: 0; animation: cp-skeleton 200ms ease-out 250ms forwards; }
+.tracks-loading i { height: 10px; border-radius: 5px; background: var(--bg-field); width: 45%; }
+.tracks-loading div:nth-child(odd) i:first-child { width: 58%; }
+.tracks-loading i:last-child { width: 30px; }
 .stars { display: flex; gap: 2px; margin-left: auto; }
 .stars button { width: 30px; height: 30px; display: grid; place-items: center; color: var(--text-3); transition: transform 100ms ease-out; }
 .stars button.on { color: var(--yellow); }

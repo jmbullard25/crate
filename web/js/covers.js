@@ -28,8 +28,8 @@ async function paceApple() {
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
 
-async function getJSON(url) {
-  for (let attempt = 0; attempt < 6; attempt++) {
+export async function getJSON(url, tries = 6) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     const res = await fetch(url);
     if (res.status === 429 || res.status === 503) { await new Promise((r) => setTimeout(r, 1500 + attempt * 1000)); continue; }
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
@@ -43,7 +43,7 @@ export function words(s) {
   return String(s ?? '').toLowerCase().replace(/&/g, ' and ').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .split(/[^a-z0-9]+/).filter((w) => w && !['the', 'a', 'an'].includes(w));
 }
-const lucene = (s) => String(s).replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
+export const lucene = (s) => String(s).replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
 const filmTitle = (t) => t.replace(/^\d{3}\s+/, '').replace(/\s*\((VHS|DVD|Blu-ray|Widescreen|Full Screen)\)/gi, '');
 export function hardwareQuery(t) {
   return t.replace(/\b\d+\s?(GB|TB)\b/gi, '').replace(/\b(Console|System)\b/gi, '')
@@ -74,6 +74,10 @@ export const discogs = {
     const options = token ? { method: 'PUT', body: JSON.stringify({ token }) } : { method: 'DELETE' };
     discogsOn = (await (await sync.request('discogs', options)).json()).connected;
   },
+  async tracks(id) {
+    const { tracks = [], url } = await (await sync.request(`discogs/release/${id}`)).json();
+    return { tracks, url };
+  },
   async covers(id) {
     const { images, url } = await (await sync.request(`discogs/release/${id}`)).json();
     return images.map((img, n) => ({ id: `dg-${id}-${n}`, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`, link: url,
@@ -82,10 +86,10 @@ export const discogs = {
 };
 
 // ---------- music ----------
-async function mb(path, params) {
+export async function mb(path, params, tries) {
   await pace('mb', 1100);
   const q = new URLSearchParams({ ...params, fmt: 'json' });
-  return getJSON(`https://musicbrainz.org/ws/2/${path}?${q}`);
+  return getJSON(`https://musicbrainz.org/ws/2/${path}?${q}`, tries);
 }
 
 async function musicExact(discogsID) {
@@ -139,7 +143,7 @@ async function musicSearch(item) {
 }
 
 // "Traveller (Deluxe Edition)" and "Traveller" are the same album for finding a cover.
-const plainTitle = (t) => String(t).replace(/\s*[([].*?[)\]]/g, '').trim() || String(t);
+export const plainTitle = (t) => String(t).replace(/\s*[([].*?[)\]]/g, '').trim() || String(t);
 const baseTitle = (t) => words(plainTitle(t)).join('');
 
 /** How well a search result fits the item: 0 same title, 1 same album in another edition, null for something else. */
@@ -164,29 +168,31 @@ export function musicMatch(item, title, artist) {
   return baseTitle(a) === baseTitle(b) ? 1 : null;
 }
 
-async function appleAlbums(term) {
+async function apple(mine, path, params) {
   await paceApple(); // about 20 a minute
-  const q = new URLSearchParams({ term, media: 'music', entity: 'album', limit: '25' });
-  let json;
-  // On iPhones Apple sends this search to its Music app instead of answering, so your server asks when there is one.
+  // On iPhones Apple sends these to its Music app instead of answering, so your server asks when there is one.
   if (sync.connected) {
-    try { json = await (await sync.request(`apple-music?${new URLSearchParams({ term })}`)).json(); } catch { /* ask directly */ }
+    try { return (await (await sync.request(`apple-music?${new URLSearchParams(mine)}`)).json()).results ?? []; } catch { /* ask directly */ }
   }
-  json ??= await getJSON(`https://itunes.apple.com/search?${q}`);
-  return (json.results ?? []).filter((a) => a.artworkUrl100);
+  return (await getJSON(`https://itunes.apple.com/${path}?${new URLSearchParams(params)}`)).results ?? [];
+}
+const appleAlbums = async (term) => (await apple({ term }, 'search', { term, media: 'music', entity: 'album', limit: '25' }))
+  .filter((a) => a.artworkUrl100);
+export const appleSongs = async (album) => (await apple({ album }, 'lookup', { id: album, entity: 'song', limit: '200' }))
+  .filter((s) => s.kind === 'song');
+
+/** Apple's albums that are this item, best match first. */
+export async function appleMatches(item) {
+  const matching = (albums) => albums.map((a, i) => ({ a, i, m: musicMatch(item, a.collectionName, a.artistName) }))
+    .filter((x) => x.m != null).sort((x, y) => x.m - y.m || x.i - y.i).map((x) => x.a);
+  const found = matching(await appleAlbums(defaultQuery(item)));
+  // "(25th Anniversary Edition)" can hide the album from the search, so try once without it.
+  const plain = defaultQuery({ ...item, title: plainTitle(item.title) });
+  return found.length || plain === defaultQuery(item) ? found : matching(await appleAlbums(plain));
 }
 
 async function appleMusic(item, custom) {
-  let found;
-  if (custom != null) found = await appleAlbums(custom);
-  else {
-    const matching = (albums) => albums.map((a, i) => ({ a, i, m: musicMatch(item, a.collectionName, a.artistName) }))
-      .filter((x) => x.m != null).sort((x, y) => x.m - y.m || x.i - y.i).map((x) => x.a);
-    found = matching(await appleAlbums(defaultQuery(item)));
-    // "(25th Anniversary Edition)" can hide the album from the search, so try once without it.
-    const plain = defaultQuery({ ...item, title: plainTitle(item.title) });
-    if (!found.length && plain !== defaultQuery(item)) found = matching(await appleAlbums(plain));
-  }
+  const found = await (custom != null ? appleAlbums(custom) : appleMatches(item));
   return found.slice(0, 6).map((a) => {
     const size = (n) => a.artworkUrl100.replace(/\/100x100bb\.(\w+)$/, `/${n}x${n}bb.$1`);
     return { id: `am-${a.collectionId}`, thumb: size(400), full: size(1200), source: 'Apple Music',

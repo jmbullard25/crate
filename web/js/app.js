@@ -1,10 +1,11 @@
 import { icon } from './icons.js';
-import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, newItem, SECTIONS, sectionName, SORTS } from './model.js';
+import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, hasTracks, newItem, SECTIONS, sectionName, SORTS, trackList } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
 import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
+import { findTracks, totalTime } from './tracks.js';
 
 // ============ State ============
 
@@ -305,6 +306,8 @@ function detailHTML(item) {
       <label class="field"><span>Year</span><input data-field="year" inputmode="numeric" maxlength="4" value="${item.year ?? ''}" placeholder="—"></label>
     </div>
 
+    <section data-tracks aria-label="Tracks">${tracksHTML(item)}</section>
+
     <div class="group-title">Release</div>
     <div class="group">
       <label class="field"><span>Label</span><input data-field="label" list="dl-label" value="${esc(item.label)}" placeholder="—"></label>
@@ -337,8 +340,65 @@ function detailHTML(item) {
   </div>`;
 }
 
+// Looked up the first time an album is opened, then kept with the item.
+const trackLookups = new Map(); // id -> 'busy' | 'none' | 'failed'
+
+function tracksHTML(item) {
+  if (!hasTracks(item)) return '';
+  const found = trackList(item);
+  const looking = trackLookups.get(item.id);
+  const again = (text) => `<button class="btn link-btn" data-action="find-tracks" ${looking === 'busy' ? 'disabled' : ''}>${looking === 'busy' ? 'Looking Up…' : text}</button>`;
+  if (!found) {
+    if (looking === 'busy') {
+      return `<div class="group-title">Tracks</div><div class="group tracks-loading"><span class="visually-hidden" role="status">Looking up the track list…</span>${'<div aria-hidden="true"><i></i><i></i></div>'.repeat(8)}</div>`;
+    }
+    const why = looking === 'failed' ? 'Couldn’t look up the track list.' : item.title ? 'No track list found.' : 'Add a title to look up the track list.';
+    return `<div class="group-title">Tracks</div><div class="group"><div class="field tracks-none"><p>${why}</p>${item.title ? again('Try Again') : ''}</div></div>`;
+  }
+  const total = totalTime(found.list);
+  const songs = found.list.filter((t) => t.n).length;
+  const source = found.url ? `<a class="link-btn" href="${esc(found.url)}" target="_blank" rel="noopener">${esc(found.from)}</a>` : esc(found.from);
+  return `<div class="group-title tracks-title"><span>Tracks</span><span class="tracks-total">${[plural(songs, 'track'), total].filter(Boolean).join(' · ')}</span></div>
+    <ol class="group tracks">${found.list.map((t) => (t.n || t.time
+      ? `<li><span class="n">${esc(t.n)}</span><span class="name">${esc(t.title)}${t.artist ? `<small>${esc(t.artist)}</small>` : ''}</span><span class="time">${esc(t.time)}</span></li>`
+      : `<li class="heading">${esc(t.title)}</li>`)).join('')}</ol>
+    <div class="tracks-foot"><p>${found.from === 'Discogs' ? `Data provided by ${source}.` : `From ${source}${found.exact ? '' : ', so it may differ from your copy'}.`}${found.times ? ` Times from ${esc(found.times)}.` : ''}</p>${again('Look Up Again')}</div>`;
+}
+
+function refreshTracks(id) {
+  const section = document.querySelector(`[data-detail="${CSS.escape(id)}"] [data-tracks]`);
+  const item = store.get(id);
+  if (!section || !item) return;
+  const html = tracksHTML(item);
+  if (section.shown === html) return;
+  const hadFocus = section.contains(document.activeElement);
+  section.innerHTML = section.shown = html;
+  if (hadFocus) section.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+}
+
+async function lookUpTracks(id) {
+  const item = store.get(id);
+  if (!item?.title || !hasTracks(item) || trackLookups.get(id) === 'busy') return;
+  const before = item.tracks;
+  trackLookups.set(id, 'busy');
+  refreshTracks(id);
+  let outcome = 'none';
+  try {
+    const found = await findTracks({ ...item });
+    // Another device may have been quicker.
+    if (found && store.get(id)?.tracks === before) await store.update(id, { tracks: JSON.stringify(found) });
+    if (!found && before) toast('No track list found, so this one was kept');
+  } catch {
+    outcome = 'failed';
+    if (before) toast('Couldn’t look up the track list');
+  }
+  trackLookups.set(id, outcome);
+  refreshTracks(id);
+}
+
 function bindDetail(root, id) {
   const detail = root.querySelector('[data-detail]');
+  if (!trackList(store.get(id)) && trackLookups.get(id) !== 'none') lookUpTracks(id);
 
   detail.addEventListener('input', (e) => {
     const field = e.target.dataset.field;
@@ -355,6 +415,7 @@ function bindDetail(root, id) {
       detail.querySelector('[data-cover] .slot').outerHTML = artHTML(item);
       detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
       observeArtwork(detail);
+      refreshTracks(id);
     }
   });
 
@@ -379,6 +440,8 @@ function bindDetail(root, id) {
         b.innerHTML = icon(on ? 'starFill' : 'star');
         b.setAttribute('aria-checked', Number(b.dataset.star) === rating);
       }
+    } else if (t.dataset.action === 'find-tracks') {
+      lookUpTracks(id);
     } else if (t.dataset.action === 'find-cover') {
       openCoverPicker(new Set([id]), null, { returnTo: id });
     } else if (t.dataset.action === 'artwork' || t.hasAttribute('data-cover')) {
@@ -1434,6 +1497,7 @@ function refreshForms() {
       b.setAttribute('aria-checked', Number(b.dataset.star) === item.rating);
     }
     if (item.hasArtwork !== !!d.querySelector('[data-cover] img')) refreshDetailCover(item.id);
+    refreshTracks(item.id);
   }
 }
 

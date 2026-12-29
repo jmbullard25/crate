@@ -41,6 +41,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Add an item | **+** button (or press N). "Add Another" keeps the sheet open with the same artist and format |
 | Edit details | Tap/click an item: its cover grows and flips over to show the details. **Done**, Esc or a click outside turns it back; on phones you can also drag it down by its title |
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
+| Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
 | Filter | Sidebar on larger screens, chips under the search on phones |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
@@ -50,7 +51,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 
 ### Your data
 
-Stored in the browser on each device (IndexedDB) — unless you [host Crate on your NAS](#host-it-on-your-nas), your collection isn't uploaded anywhere (cover searches are the only thing that goes out; see below). Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
+Stored in the browser on each device (IndexedDB) — unless you [host Crate on your NAS](#host-it-on-your-nas), your collection isn't uploaded anywhere (cover and track list lookups are the only things that go out; see below). Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
 
 ---
 
@@ -93,7 +94,9 @@ Only sources that need no account or key — you choose every cover:
 
 **Discogs (optional).** Discogs shows images only to signed-in apps. If you [host Crate on your NAS](#host-it-on-your-nas), create a personal access token in Discogs under Settings → Developers and enter it in **⋯ → Discogs Covers…**. Records imported from Discogs then get the cover of your exact pressing, and **Find Missing Cover Art…** can add them all at once. The server keeps the token in `data/discogs-token`, outside the database and its backups. [Discogs' API terms](https://support.discogs.com/hc/en-us/articles/360009334593) restrict how long its images may be kept and rule out commercial use, so check that they fit your use.
 
-Searching sends the item's title and artist/platform to these sites; nothing else leaves your device, apart from syncing with your own server if you set one up.
+**Track lists (web app).** Your exact pressing comes from Discogs (with your own server and token) or MusicBrainz; otherwise the same album from Apple Music or MusicBrainz, marked as possibly different from your copy. Missing times are filled in from Apple Music. Opening an album that has no track list yet looks it up.
+
+Looking things up sends the item's title and artist/platform, or its Discogs number, to these sites; nothing else leaves your device, apart from syncing with your own server if you set one up.
 
 ## Mac app
 
