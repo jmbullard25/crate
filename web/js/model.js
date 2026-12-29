@@ -184,6 +184,17 @@ export function sectionName(section) {
   return 'All Items';
 }
 
+/**
+ * How a section is laid out: {cmp, group, always}. The library's own lists mix formats, so each format gets a header
+ * there, even a lone one (`always`), with the chosen order inside it. Sorts that are about a grouping keep their own.
+ */
+export function arrangement(section, sort) {
+  const { cmp, group } = SORTS[sort];
+  if (!SECTIONS[section]) return { cmp, group };
+  if (['genre', 'console', 'format'].includes(sort)) return { cmp, group, always: true };
+  return { cmp: (a, b) => FORMAT_KEYS.indexOf(a.format) - FORMAT_KEYS.indexOf(b.format) || cmp(a, b), group: SORTS.format.group, always: true };
+}
+
 export function displayTitle(item) { return item.title || 'Untitled'; }
 
 /** Whether this kind of item has a track list. */

@@ -1,7 +1,7 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
 import { downscaleImage } from './io.js';
-import { divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, SORTS } from './model.js';
+import { arrangement, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
@@ -35,7 +35,7 @@ export const store = {
   get(id) { return this.items.find((i) => i.id === id); },
 
   query(section, text, sort) {
-    return this.items.filter((i) => inSection(i, section) && matches(i, text)).sort(SORTS[sort].cmp);
+    return this.items.filter((i) => inSection(i, section) && matches(i, text)).sort(arrangement(section, sort).cmp);
   },
 
   count(section) { return this.items.reduce((n, i) => n + (inSection(i, section) ? 1 : 0), 0); },
