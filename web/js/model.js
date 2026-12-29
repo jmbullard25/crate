@@ -84,6 +84,8 @@ export function sortKey(s) {
 
 export const SORTS = {
   artist:    { name: 'Artist',     cmp: (a, b) => cmpStr(sortKey(a.artist), sortKey(b.artist)) || cmpStr(sortKey(a.title), sortKey(b.title)) },
+  // Games first, together by console; everything else after them, by artist.
+  console:   { name: 'Console',    cmp: (a, b) => !!FORMATS[b.format].game - !!FORMATS[a.format].game || SORTS.artist.cmp(a, b) },
   title:     { name: 'Title',      cmp: (a, b) => cmpStr(sortKey(a.title), sortKey(b.title)) },
   year:      { name: 'Year',       cmp: (a, b) => (a.year || 0) - (b.year || 0) || SORTS.artist.cmp(a, b) },
   format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b) },
@@ -151,5 +153,5 @@ export function trackList(item) {
 /** What the "artist" field means for this kind of item. */
 export function creatorLabel(format) {
   const f = FORMATS[format];
-  return f.game ? 'Platform' : f.video ? 'Director' : 'Artist';
+  return f.game ? 'Console' : f.video ? 'Director' : 'Artist';
 }
