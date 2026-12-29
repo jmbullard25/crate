@@ -47,7 +47,7 @@ MAX_ARTWORK = 10 * 1024 * 1024
 KEEP_BACKUPS = 14
 UUID_RE = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
 
-TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks")
+TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies")
 DEFAULTS = {**dict.fromkeys(TEXT, ""), "format": "other", "year": None, "condition": "unknown",
             "sleeveCondition": "unknown", "discogsID": None, "rating": 0, "isFavorite": False, "isWishlist": False}
 
