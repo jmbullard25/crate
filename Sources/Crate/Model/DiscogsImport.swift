@@ -4,6 +4,10 @@ import Foundation
 enum CollectionImport {
     static func parse(_ text: String, existing: [MediaItem]) throws -> DiscogsImport.Result {
         let header = CSV.parse(String(text.prefix(4000))).first?.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? []
+        // Before Discogs: Crate's export also has Artist, Title and Format columns.
+        if ["Title", "Format", "Catalog #", "Favorite", "Wishlist"].allSatisfy(header.contains) {
+            return CrateImport.parse(text, existing: existing)
+        }
         if header.contains("product-name") && header.contains("console-name") {
             return PriceChartingImport.parse(text, existing: existing)
         }
@@ -11,6 +15,81 @@ enum CollectionImport {
             return try ICollectImport.parse(text, existing: existing)
         }
         return try DiscogsImport.parse(text, existing: existing)
+    }
+}
+
+/// Reads Crate's own CSV export (from the Mac or web app) back into MediaItems.
+enum CrateImport {
+    /// Title + artist + format + the second it was added identifies a copy.
+    private struct CopyKey: Hashable {
+        let title: String
+        let artist: String
+        let format: MediaFormat
+        let added: Int
+
+        init(_ item: MediaItem) {
+            title = item.title
+            artist = item.artist
+            format = item.format
+            added = Int(item.dateAdded.timeIntervalSince1970.rounded(.down))
+        }
+    }
+
+    static func parse(_ text: String, existing: [MediaItem]) -> DiscogsImport.Result {
+        let rows = CSV.parse(text)
+        let header = rows.first?.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? []
+        let col = Dictionary(header.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // Counting keeps identical copies, while re-importing the same file adds nothing.
+        var already: [CopyKey: Int] = [:]
+        for item in existing { already[CopyKey(item), default: 0] += 1 }
+
+        // The Mac app writes whole seconds; the web app includes milliseconds.
+        let wholeSeconds = ISO8601DateFormatter()
+        let milliseconds = ISO8601DateFormatter()
+        milliseconds.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        var items: [MediaItem] = []
+        var skipped = 0
+        for row in rows.dropFirst() where row.contains(where: { !$0.isEmpty }) {
+            func field(_ name: String) -> String {
+                guard let i = col[name], i < row.count else { return "" }
+                return row[i]
+            }
+            var item = MediaItem(
+                title: field("Title"),
+                artist: field("Artist"),
+                format: MediaFormat.allCases.first { $0.name == field("Format") } ?? .other,
+                year: Int(field("Year")).flatMap { $0 > 0 ? $0 : nil }
+            )
+            item.label = field("Label")
+            item.catalogNumber = field("Catalog #")
+            item.barcode = field("Barcode")
+            item.genre = field("Genre")
+            item.condition = condition(field("Condition"))
+            item.sleeveCondition = condition(field("Sleeve"))
+            item.location = field("Location")
+            item.rating = min(5, max(0, Int(field("Rating")) ?? 0))
+            item.isFavorite = field("Favorite") == "Yes"
+            item.isWishlist = field("Wishlist") == "Yes"
+            item.discogsID = Int(field("Discogs Release"))
+            item.notes = field("Notes")
+            let added = field("Date Added")
+            if let date = wholeSeconds.date(from: added) ?? milliseconds.date(from: added) { item.dateAdded = date }
+
+            let key = CopyKey(item)
+            if let n = already[key], n > 0 {
+                already[key] = n - 1
+                skipped += 1
+                continue
+            }
+            items.append(item)
+        }
+        return DiscogsImport.Result(items: items, skippedDuplicates: skipped)
+    }
+
+    private static func condition(_ short: String) -> MediaCondition {
+        MediaCondition.allCases.first { $0.short == short } ?? .unknown
     }
 }
 

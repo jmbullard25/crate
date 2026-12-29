@@ -148,9 +148,57 @@ export function parsePriceCharting(text, existing) {
   return { items, skipped };
 }
 
-/** Reads a Discogs, iCollect Everything or PriceCharting CSV export, picked by its columns. */
+// ---------- Crate's own CSV export (web or Mac) ----------
+
+const FORMAT_BY_NAME = Object.fromEntries(Object.entries(FORMATS).map(([k, f]) => [f.name, k]));
+const CONDITION_BY_SHORT = Object.fromEntries(Object.entries(C).map(([k, c]) => [c.short, k]));
+
+export function parseCrate(text, existing) {
+  const rows = parseCSV(text);
+  const header = (rows[0] || []).map((h) => h.trim());
+  const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  // Title + artist + format + the second it was added identifies a copy (the Mac app exports whole seconds).
+  // Counting keeps identical copies, while re-importing the same file adds nothing.
+  const key = (i) => JSON.stringify([i.title, i.artist, i.format, Math.floor(Date.parse(i.dateAdded) / 1000)]);
+  const already = new Map();
+  for (const i of existing) already.set(key(i), (already.get(key(i)) ?? 0) + 1);
+
+  const items = [];
+  let skipped = 0;
+  for (const row of rows.slice(1)) {
+    if (!row.some((f) => f.trim())) continue;
+    const f = (name) => row[col[name]] ?? '';
+    const item = newItem({
+      title: f('Title'),
+      artist: f('Artist'),
+      format: FORMAT_BY_NAME[f('Format')],
+      year: f('Year'),
+      label: f('Label'),
+      catalogNumber: f('Catalog #'),
+      barcode: f('Barcode'),
+      genre: f('Genre'),
+      condition: CONDITION_BY_SHORT[f('Condition')],
+      sleeveCondition: CONDITION_BY_SHORT[f('Sleeve')],
+      location: f('Location'),
+      rating: f('Rating'),
+      isFavorite: f('Favorite') === 'Yes',
+      isWishlist: f('Wishlist') === 'Yes',
+      dateAdded: f('Date Added'),
+      discogsID: f('Discogs Release'), // missing from older Mac app exports
+      notes: f('Notes'),
+    });
+    const n = already.get(key(item)) ?? 0;
+    if (n > 0) { already.set(key(item), n - 1); skipped++; continue; }
+    items.push(item);
+  }
+  return { items, skipped };
+}
+
+/** Reads a Crate, Discogs, iCollect Everything or PriceCharting CSV export, picked by its columns. */
 export function parseCollectionCSV(text, existing) {
   const header = (parseCSV(text.slice(0, 4000))[0] || []).map((h) => h.trim());
+  // Before Discogs: Crate's export also has Artist, Title and Format columns.
+  if (['Title', 'Format', 'Catalog #', 'Favorite', 'Wishlist'].every((h) => header.includes(h))) return parseCrate(text, existing);
   if (header.includes('product-name') && header.includes('console-name')) return parsePriceCharting(text, existing);
   if (header.includes('Item ID') || header.includes('Movie Release Year')) return parseICollect(text, existing);
   return parseDiscogs(text, existing);

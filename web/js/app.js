@@ -933,7 +933,7 @@ function openAdd(origin) {
   let format = defaultFormat;
   const tiles = FORMAT_KEYS.map((k) => {
     const f = FORMATS[k];
-    return `<button class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
+    return `<button type="button" class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
   }).join('');
 
   openSheet({
