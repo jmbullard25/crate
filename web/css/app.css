@@ -246,6 +246,19 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 20px 12px; padding: 14px 16px; }
 }
 
+/* Headers between groups, such as one for each console */
+.group { display: contents; }
+.group-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.3; }
+.group-head .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-head .count { font-size: 13px; font-weight: 400; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.grid .group-head { grid-column: 1 / -1; margin-bottom: -12px; }
+.grid .group:not(:first-child) .group-head { margin-top: 12px; }
+.rows .group-head { padding: 24px 16px 6px; }
+.rows .group:first-child .group-head { padding-top: 10px; }
+.table .group-row th { padding: 24px 24px 8px; border: 0; cursor: default; color: var(--text); }
+.table tbody:first-of-type .group-row th { padding-top: 14px; }
+.table tbody .group-row, .table tbody .group-row:hover { background: none; }
+
 .card {
   display: block; text-align: left; position: relative; min-width: 0;
   user-select: none; -webkit-user-select: none;
