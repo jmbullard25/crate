@@ -1,7 +1,7 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
 import { downscaleImage } from './io.js';
-import { arrangement, copiesOf, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from './model.js';
+import { arrangement, copiesOf, countIn, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
@@ -38,7 +38,8 @@ export const store = {
     return this.items.filter((i) => inSection(i, section) && matches(i, text)).sort(arrangement(section, sort).cmp);
   },
 
-  count(section) { return this.items.reduce((n, i) => n + (inSection(i, section) ? 1 : 0), 0); },
+  /** Every copy counts. */
+  count(section) { return this.items.reduce((n, i) => n + countIn(i, section), 0); },
 
   formatsInUse() {
     const used = new Set(this.items.filter((i) => !i.isWishlist).map((i) => i.format));
@@ -53,7 +54,7 @@ export const store = {
   /** The formats in a section, as [{format, count}]. */
   formatsIn(section) {
     const counts = new Map();
-    for (const i of this.items) if (inSection(i, section)) counts.set(i.format, (counts.get(i.format) ?? 0) + 1);
+    for (const i of this.items) if (inSection(i, section)) counts.set(i.format, (counts.get(i.format) ?? 0) + countIn(i, section));
     return FORMAT_KEYS.filter((f) => counts.has(f)).map((format) => ({ format, count: counts.get(format) }));
   },
 
@@ -65,7 +66,7 @@ export const store = {
     for (const i of this.items) {
       if (i.format !== format || i.isWishlist) continue;
       const name = i[field].trim(), key = name.toLowerCase();
-      if (found.has(key)) found.get(key).count++; else found.set(key, { name, count: 1 });
+      if (found.has(key)) found.get(key).count += quantity(i); else found.set(key, { name, count: quantity(i) });
     }
     if (found.size === 1 && found.has('')) return [];
     return [...found.values()].sort((a, b) => !a.name - !b.name || a.name.localeCompare(b.name, undefined, { numeric: true }));
