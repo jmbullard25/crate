@@ -20,7 +20,7 @@
   --orange: #ff9500;
   --green: #28a745;
   --danger: #e5383b;
-  --shadow-card: 0 1px 2px rgba(0,0,0,.08), 0 4px 10px rgba(0,0,0,.06);
+  --shadow-card: 0 2px 6px rgba(0,0,0,.12); /* one layer: under every cover, a second one makes Safari stutter */
   --shadow-lift: 0 6px 14px rgba(0,0,0,.14), 0 14px 30px rgba(0,0,0,.10);
   --shadow-sheet: 0 -2px 20px rgba(0,0,0,.12), 0 20px 60px rgba(0,0,0,.18);
   --scrim: rgba(0, 0, 0, 0.32);
@@ -46,7 +46,7 @@
     --text-3: rgba(235, 235, 245, 0.38);
     --separator: rgba(84, 84, 88, 0.6);
     --accent: #2f8bff;
-    --shadow-card: 0 1px 2px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
+    --shadow-card: 0 2px 7px rgba(0,0,0,.45);
     --shadow-lift: 0 8px 18px rgba(0,0,0,.5), 0 18px 36px rgba(0,0,0,.4);
     --scrim: rgba(0, 0, 0, 0.5);
     --art-edge: rgba(255, 255, 255, 0.1);
@@ -298,8 +298,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   box-shadow: var(--shadow-card);
   transition: transform 260ms cubic-bezier(.2,.8,.2,1), box-shadow 260ms cubic-bezier(.2,.8,.2,1);
 }
-@media (hover: hover) {
-  .card:hover .art { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+@media (hover: hover) { /* not for covers that only pass under the pointer: each would redraw its shadow mid-scroll */
+  .collection:not(.scrolling) .card:hover .art { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
 }
 .card:active .art { transform: scale(0.97); transition-duration: 100ms; }
 .card[aria-selected="true"] .art { outline: 3px solid var(--accent); outline-offset: 3px; }

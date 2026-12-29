@@ -8,7 +8,7 @@ const artworkURLs = new Map(); // id -> object URL
 const undoStack = [];
 
 // The grid and lists show small copies of the covers: decoding the full ones makes scrolling stutter.
-const THUMB = 480; // px, enough for the largest card on a 2x screen
+const THUMB = 320; // px, enough for a card on a 2x screen (or a phone's narrower one on 3x)
 const thumbURLs = new Map(); // id -> object URL
 const unreadable = new Set(); // ids whose cover can't be made smaller
 const coverChanges = new Map(); // id -> how often its cover changed, to notice when that happens meanwhile
@@ -21,7 +21,10 @@ export const store = {
   journal: null,
 
   async load() {
-    this.items = (await db.allItems()).map(normalize);
+    const [items, thumbs] = await Promise.all([db.allItems(), db.allThumbs().catch(() => [])]);
+    this.items = items.map(normalize);
+    // All at once and before the first render, so that nothing has to load while scrolling.
+    for (const [id, blob] of thumbs) if (!coverChanges.has(id)) keepThumb(id, blob);
     this.ready = true;
     requestPersistence();
     emit();

@@ -55,7 +55,9 @@ function artHTML(item, { small = false, full = false, extra = '' } = {}) {
     // Whichever size is at hand shows until the right one has loaded (see loadArt).
     const done = full ? store.cachedArtworkURL(item.id) : store.cachedThumbURL(item.id);
     const src = done ?? store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id);
-    img = `<img${src ? ` src="${src}" class="loaded"` : ''}${done ? '' : ` data-art="${item.id}"${full ? ' data-full' : ''}`} alt="">`;
+    // Safari throws away decoded covers once they're off screen, and shows a gap while it decodes them again,
+    // unless told to do that at once. The small ones take about a millisecond.
+    img = `<img${full ? '' : ' decoding="sync"'}${src ? ` src="${src}" class="loaded"` : ''}${done ? '' : ` data-art="${item.id}"${full ? ' data-full' : ''}`} alt="">`;
   }
   return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
 }
@@ -274,13 +276,24 @@ async function loadArt(img) {
     const ready = new Image();
     ready.src = url;
     await ready.decode();
-    img.src = url;
-    img.removeAttribute('data-art');
-    img.classList.add('loaded');
+    if (img.dataset.art !== item.id || !img.isConnected) return;
+    if ('full' in img.dataset) {
+      img.src = url;
+      img.removeAttribute('data-art');
+      img.classList.add('loaded');
+      return;
+    }
+    // Put the decoded image itself in: giving its address to the old one would load it all over again.
+    ready.alt = '';
+    ready.decoding = 'sync';
+    const fade = !img.classList.contains('loaded');
+    if (!fade) ready.className = 'loaded';
+    img.replaceWith(ready);
+    if (fade) requestAnimationFrame(() => requestAnimationFrame(() => ready.classList.add('loaded')));
   } catch { /* unreadable, or replaced meanwhile: the placeholder or small copy stays */ }
 }
 
-let lastScroll = 0, preparing;
+let lastScroll = 0, scrolling = 0, preparing;
 
 /** Resolves when the browser is idle and nobody is scrolling. */
 async function quiet() {
@@ -1902,6 +1915,9 @@ function bindEvents() {
   // Translucent toolbar: only show its edge once content scrolls beneath it.
   $('collection').addEventListener('scroll', () => {
     lastScroll = performance.now();
+    if (!scrolling) $('collection').classList.add('scrolling');
+    clearTimeout(scrolling);
+    scrolling = setTimeout(() => { scrolling = 0; $('collection').classList.remove('scrolling'); }, 120);
     $('toolbar').classList.toggle('scrolled', $('collection').scrollTop > 2);
   }, { passive: true });
   new ResizeObserver(([entry]) => {
