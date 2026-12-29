@@ -39,11 +39,11 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Do this | How |
 | --- | --- |
 | Add an item | **+** button (or press N). "Add Another" keeps the sheet open with the same artist and format |
-| Edit details | Tap/click an item. Desktop shows details on the right; phones and tablets use a sheet you can drag down to close |
+| Edit details | Tap/click an item: its cover grows and flips over to show the details. **Done**, Esc or a click outside turns it back; on phones you can also drag it down by its title |
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
 | Filter | Sidebar on larger screens, chips under the search on phones |
-| Several at once | ⌘/Ctrl- or Shift-click on desktop; **⋯ → Select Items** on phones |
+| Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
 | Keyboard | `/` search · `N` new · arrows move · `Enter` open · `F` favorite · Esc close |
 | Import | **⋯ → Import Collection…** with a CSV exported from Discogs (music), iCollect Everything (movies) or PriceCharting (games), or with Crate's own spreadsheet export from either app (cover art isn't included). Discogs folders become shelves, and your own Discogs fields (price paid, seller…) go into the notes. A Discogs wantlist export goes to your wishlist. Re-importing skips items already there |

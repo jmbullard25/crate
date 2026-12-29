@@ -38,7 +38,7 @@
               <button class="seg" data-view="list" role="radio" title="List"></button>
             </div>
             <button class="icon-btn" id="sort-btn" title="Sort" aria-haspopup="menu"></button>
-            <button class="icon-btn wide-only" id="inspector-btn" title="Show or hide details"></button>
+            <button class="icon-btn wide-only" id="inspector-btn" title="Show or hide collection summary"></button>
             <button class="icon-btn" id="more-btn" title="More" aria-haspopup="menu"></button>
             <button class="icon-btn primary" id="add-btn" title="Add item (N)"></button>
           </div>
@@ -55,11 +55,12 @@
       <div class="select-bar" id="select-bar" hidden></div>
     </main>
 
-    <aside class="inspector" id="inspector" aria-label="Details"></aside>
+    <aside class="inspector" id="inspector" aria-label="Summary"></aside>
   </div>
 
   <div class="layer" id="layer" hidden>
     <div class="scrim" id="scrim"></div>
+    <div class="flip-front" id="flip-front" aria-hidden="true" hidden></div>
     <section class="sheet" id="sheet" role="dialog" aria-modal="true">
       <div class="grabber" aria-hidden="true"></div>
       <div class="sheet-body" id="sheet-body"></div>

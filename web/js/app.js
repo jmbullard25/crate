@@ -14,7 +14,7 @@ const state = {
   query: '',
   sort: SORTS[prefs.sort] ? prefs.sort : 'artist',
   view: prefs.view === 'list' ? 'list' : 'grid',
-  inspector: prefs.inspector !== false,
+  inspector: prefs.summaryPanel === true, // collection summary beside the covers (large screens)
   selection: new Set(),
   anchor: null,
   selecting: false, // phone/tablet multi-select mode
@@ -26,7 +26,7 @@ function loadPrefs() {
 function savePrefs() {
   try {
     localStorage.setItem('crate.prefs', JSON.stringify({
-      section: state.section, sort: state.sort, view: state.view, inspector: state.inspector,
+      section: state.section, sort: state.sort, view: state.view, summaryPanel: state.inspector,
     }));
   } catch { /* private mode — fine */ }
 }
@@ -132,6 +132,7 @@ function renderCollection() {
     el.innerHTML = tableHTML();
   }
   observeArtwork(el);
+  hideFlipSource();
 }
 
 function cardHTML(item) {
@@ -237,6 +238,7 @@ function refreshItem(id) {
     return;
   }
   observeArtwork($('collection'));
+  hideFlipSource();
 }
 
 function renderSelection() {
@@ -257,22 +259,14 @@ function renderAll() {
   renderInspector();
 }
 
-// ============ Inspector & detail ============
+// ============ Summary panel & detail ============
 
 function renderInspector() {
   const el = $('inspector');
   if (!isWide()) { el.innerHTML = ''; return; }
   const ids = [...state.selection];
-  if (ids.length === 1 && store.get(ids[0])) {
-    if (el.dataset.showing === ids[0]) return; // already showing; don't clobber edits in progress
-    el.dataset.showing = ids[0];
-    el.innerHTML = detailHTML(store.get(ids[0]));
-    bindDetail(el, ids[0]);
-  } else {
-    el.dataset.showing = '';
-    el.innerHTML = ids.length > 1 ? batchHTML(ids) : summaryHTML();
-    if (ids.length > 1) bindBatch(el, new Set(ids));
-  }
+  el.innerHTML = ids.length > 1 ? batchHTML(ids) : summaryHTML();
+  if (ids.length > 1) bindBatch(el, new Set(ids));
   observeArtwork(el);
 }
 
@@ -288,6 +282,7 @@ function detailHTML(item) {
   const isVideo = f.video;
   const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   return `<div class="detail" data-detail="${item.id}">
+    <div class="detail-side">
     <div class="cover" data-cover>
       ${artHTML(item)}
       ${item.hasArtwork ? '' : `<span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
@@ -300,7 +295,9 @@ function detailHTML(item) {
       <button class="btn" data-action="find-cover" title="Find cover art online" aria-label="Find cover art online">${icon('search')}</button>
       <button class="btn" data-action="artwork" title="Choose your own image" aria-label="Choose your own image">${icon('photo')}</button>
     </div>
+    </div>
 
+    <div class="detail-main">
     <div class="group">
       <label class="field"><span>Title</span><input data-field="title" value="${esc(item.title)}" placeholder="Title"></label>
       <label class="field"><span data-artist-label>${creatorLabel(item.format)}</span><input data-field="artist" list="dl-artist" value="${esc(item.artist)}" placeholder="${isVideo ? 'Director / Studio' : creatorLabel(item.format)}"></label>
@@ -334,6 +331,7 @@ function detailHTML(item) {
       <button class="btn" data-action="duplicate">Duplicate</button>
       <span class="spacer" style="flex:1"></span>
       <button class="btn danger" data-action="delete-one">${icon('trash')}Delete</button>
+    </div>
     </div>
     ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre')}${datalist('dl-location', 'location')}
   </div>`;
@@ -382,7 +380,7 @@ function bindDetail(root, id) {
         b.setAttribute('aria-checked', Number(b.dataset.star) === rating);
       }
     } else if (t.dataset.action === 'find-cover') {
-      openCoverPicker(new Set([id]), t);
+      openCoverPicker(new Set([id]), null, { returnTo: id });
     } else if (t.dataset.action === 'artwork' || t.hasAttribute('data-cover')) {
       pickImage(id);
     } else if (t.dataset.action === 'duplicate') {
@@ -391,7 +389,7 @@ function bindDetail(root, id) {
       select(copy);
       toast('Duplicated');
     } else if (t.dataset.action === 'delete-one') {
-      closeSheet();
+      closeSheet({ flyBack: false });
       deleteItems(new Set([id]));
     }
   });
@@ -440,7 +438,7 @@ function refreshDetailCover(id) {
 
 // ============ Find cover art (open sources) ============
 
-function openCoverPicker(ids, origin) {
+function openCoverPicker(ids, origin, { returnTo } = {}) {
   const order = (i) => [FORMATS[i.format]?.name ?? '', sortKey(i.artist), sortKey(i.title)].join('\u0000');
   const queue = store.items.filter((i) => ids.has(i.id)).sort((a, b) => order(a).localeCompare(order(b))).map((i) => i.id);
   if (!queue.length) return;
@@ -597,7 +595,11 @@ function openCoverPicker(ids, origin) {
       });
       load();
     },
-    onClose: () => { token++; if (applied) { renderCollection(); renderInspector(); } },
+    onClose: ({ replaced }) => {
+      token++;
+      if (applied) { renderCollection(); renderInspector(); }
+      if (returnTo && !replaced && store.get(returnTo)) openDetail(returnTo, { fly: false }); // back to the album it was opened from
+    },
   });
 }
 
@@ -616,7 +618,7 @@ function summaryHTML() {
   return `<div class="detail">
     <div class="summary-big"><div class="n">${owned.length.toLocaleString()}</div><div class="l">${owned.length === 1 ? 'item' : 'items'} in your collection</div></div>
     ${bars ? `<div class="group-title">By Format</div><div class="group">${bars}</div>` : ''}
-    <p class="hint">Select an item to see and edit its details.</p></div>`;
+    <p class="hint">Click an item to see and edit its details.</p></div>`;
 }
 
 function batchHTML(ids) {
@@ -691,27 +693,25 @@ function select(id, { additive = false, range = false } = {}) {
   renderSelection();
 }
 
-function openDetail(id, originEl) {
-  if (isWide()) {
-    select(id);
-    if (!state.inspector) { state.inspector = true; savePrefs(); renderToolbar(); renderInspector(); }
-    return;
-  }
-  state.selection = new Set([id]);
-  state.anchor = id;
-  renderSelection();
+/** The cover lifts off the shelf, grows and turns over; its back is the item's details. */
+function openDetail(id, { fly = true } = {}) {
   const item = store.get(id);
+  if (!item) return;
+  const before = JSON.stringify(item);
+  state.anchor = id;
   openSheet({
-    html: `<div class="sheet-head"><span class="spacer"></span><h2>${esc(displayTitle(item))}</h2><button class="btn link-btn" data-close>Done</button></div>${detailHTML(item)}`,
+    html: `<div class="sheet-head"><span class="spacer"></span><h2>${esc(displayTitle(item))}</h2><button class="btn link-btn" data-close title="Done (Esc)">Done</button></div>${detailHTML(item)}`,
     bind: (body) => bindDetail(body, id),
-    tall: true,
-    origin: originEl,
+    flip: { id, fly },
     onClose: () => {
-      if (!state.selecting) { state.selection.clear(); renderSelection(); }
+      const now = store.get(id);
+      if (!now || JSON.stringify(now) === before) return;
       // Re-sort/filter now that editing is finished.
       renderCollection();
       renderSidebar();
       renderChips();
+      renderToolbar();
+      renderInspector();
     },
   });
 }
@@ -727,8 +727,8 @@ function onItemActivate(e) {
   const range = e.shiftKey;
   if (state.selecting) { select(id, { additive: true }); haptic(); return; }
   if (additive || range) { select(id, { additive, range }); return; }
-  if (isWide()) select(id);
-  else openDetail(id, el);
+  if (state.selection.size) select(null);
+  openDetail(id);
 }
 
 function setSection(section) {
@@ -756,7 +756,7 @@ async function undo() {
 // ============ Phone/tablet selection bar ============
 
 function renderSelectBar() {
-  const show = state.selecting || (!isWide() && state.selection.size > 1);
+  const show = state.selecting || (state.selection.size > 1 && !(isWide() && state.inspector)); // the panel has these too
   const bar = $('select-bar');
   bar.hidden = !show;
   if (!show) return;
@@ -803,14 +803,98 @@ const sheet = {
   onClose: null,
   returnFocus: null,
   height: 0,
-  mode: 'sheet', // 'sheet' | 'dialog'
+  mode: 'sheet', // 'sheet' | 'dialog' | 'flip'
 };
+
+// The flip: two flat faces turned together. The front is a copy of the cover, the back is the sheet.
+// Position, size and angle all follow one spring (0…1000), so it can be reversed part-way.
+const flip = {
+  id: null, // item whose cover is off the shelf
+  from: null, // where that cover sits on screen; null = fade instead of flying
+  to: null,
+  drag: new Spring(0, { damping: 1, response: 0.35 }), // phones: pulled down by the header
+};
+flip.drag.onUpdate = () => { if (sheet.mode === 'flip') applySheet(sheet.spring.value); };
+
+const flipSource = () => flip.id && $('collection').querySelector(`[data-id="${CSS.escape(flip.id)}"]`);
+
+/** Leaves a gap where the lifted cover was, also after the collection re-renders. */
+function hideFlipSource() {
+  for (const el of $('collection').querySelectorAll('.lifted')) el.classList.remove('lifted');
+  if (flip.from) flipSource()?.classList.add('lifted');
+}
+
+function measureFlip() {
+  const el = $('sheet');
+  flip.to = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+  const r = flipSource()?.querySelector('.art')?.getBoundingClientRect();
+  const view = $('collection').getBoundingClientRect();
+  const onScreen = r && r.width && r.bottom > view.top && r.top < view.bottom;
+  flip.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+}
+
+function paintFlipFront() {
+  const item = store.get(flip.id);
+  if (!item) return;
+  // Decode straight away: a blank first frame would show as a flicker.
+  $('flip-front').innerHTML = artHTML(item).replace('<img ', '<img decoding="sync" ');
+  observeArtwork($('flip-front'));
+}
+
+function applyFlip(v) {
+  const el = $('sheet'), front = $('flip-front');
+  const p = v / 1000;
+  const shown = Math.max(0, Math.min(1, p));
+  $('scrim').style.opacity = String(shown);
+  const pull = flip.drag.value * p;
+  if (!flip.from) {
+    front.hidden = true;
+    el.style.visibility = '';
+    el.style.opacity = String(shown);
+    el.style.transform = `translateY(${pull}px) scale(${0.94 + 0.06 * p})`;
+    return;
+  }
+  el.style.opacity = '';
+  if (p === 1) { // at rest: no 3D, so text is crisp and fields behave normally
+    front.hidden = true;
+    el.style.visibility = '';
+    el.style.transform = pull ? `translateY(${pull}px)` : '';
+    return;
+  }
+  const { from, to } = flip;
+  const mix = (a, b) => a + (b - a) * p;
+  const w = Math.max(1, mix(from.w, to.w)), h = Math.max(1, mix(from.h, to.h));
+  const cx = mix(from.x + from.w / 2, to.x + to.w / 2), cy = mix(from.y + from.h / 2, to.y + to.h / 2) + pull - 28 * Math.sin(Math.PI * shown); // a slight arc
+  const angle = 180 * p;
+  const back = angle > 90;
+  front.hidden = back;
+  el.style.visibility = back ? '' : 'hidden';
+  if (back) {
+    el.style.transform = `translate(${cx - to.x - to.w / 2}px, ${cy - to.y - to.h / 2}px) perspective(1600px) rotateY(${angle - 180}deg) scale(${w / to.w}, ${h / to.h})`;
+  } else {
+    front.style.width = `${w}px`;
+    front.style.height = `${h}px`;
+    front.style.transform = `translate(${cx - w / 2}px, ${cy - h / 2}px) perspective(1600px) rotateY(${angle}deg)`;
+  }
+}
+
+function endFlip() {
+  flip.id = flip.from = null;
+  flip.drag.stop();
+  flip.drag.value = 0;
+  hideFlipSource();
+  $('flip-front').hidden = true;
+  $('flip-front').innerHTML = '';
+  $('sheet').style.visibility = '';
+}
 
 sheet.spring.onUpdate = (v) => applySheet(v);
 
 function applySheet(v) {
   const el = $('sheet');
-  if (sheet.mode === 'sheet') {
+  if (sheet.mode === 'flip') {
+    applyFlip(v);
+  } else if (sheet.mode === 'sheet') {
     // v = translateY in px; 0 = fully open
     el.style.transform = `translateY(${v}px)`;
     $('scrim').style.opacity = String(Math.max(0, Math.min(1, 1 - v / sheet.height)));
@@ -823,23 +907,35 @@ function applySheet(v) {
   }
 }
 
-function openSheet({ html, bind, tall = false, wide = false, origin, onClose, focus }) {
-  if (sheet.open) closeSheet({ immediate: true });
+function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null, origin, onClose, focus }) {
+  if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
   closeMenu();
-  sheet.mode = isNarrow() ? 'sheet' : 'dialog';
+  sheet.mode = flipOf ? 'flip' : isNarrow() ? 'sheet' : 'dialog';
   sheet.onClose = onClose ?? null;
   sheet.returnFocus = document.activeElement;
   const el = $('sheet');
   el.classList.toggle('tall', tall);
   el.classList.toggle('wide', wide);
+  el.classList.toggle('flip', !!flipOf);
   $('sheet-body').innerHTML = html;
-  $('sheet-body').scrollTop = 0;
+  el.setAttribute('aria-label', $('sheet-body').querySelector('h2')?.textContent ?? '');
   $('layer').hidden = false;
+  $('sheet-body').scrollTop = 0; // only works once it's showing
   bind?.($('sheet-body'));
   observeArtwork($('sheet-body'));
   sheet.open = true;
 
-  if (sheet.mode === 'sheet') {
+  if (sheet.mode === 'flip') {
+    el.style.transformOrigin = '';
+    flip.id = flipOf.id;
+    measureFlip();
+    if (!flipOf.fly) flip.from = null;
+    paintFlipFront();
+    sheet.spring.set(0);
+    hideFlipSource();
+    sheet.spring.onRest = null;
+    sheet.spring.to(1000, flip.from ? { damping: 0.88, response: 0.46 } : { damping: 1, response: 0.3 });
+  } else if (sheet.mode === 'sheet') {
     el.style.opacity = '';
     el.style.transformOrigin = '';
     sheet.height = el.getBoundingClientRect().height;
@@ -862,24 +958,34 @@ function openSheet({ html, bind, tall = false, wide = false, origin, onClose, fo
   if (!target) el.setAttribute('tabindex', '-1');
 }
 
-function closeSheet({ immediate = false, velocity = 0 } = {}) {
-  if (!sheet.open) return;
+function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced = false } = {}) {
+  if (!sheet.open && !(immediate && !$('layer').hidden)) return;
   sheet.open = false;
   const finish = () => {
+    sheet.spring.onRest = null;
     $('layer').hidden = true;
+    if (sheet.mode === 'flip') endFlip();
     $('sheet-body').innerHTML = '';
     const cb = sheet.onClose;
     sheet.onClose = null;
-    cb?.();
     sheet.returnFocus?.focus?.({ preventScroll: true });
+    cb?.({ replaced });
   };
   if (immediate || reducedMotion.matches) { sheet.spring.set(sheet.mode === 'sheet' ? sheet.height : 0); finish(); return; }
   sheet.spring.onRest = () => { if (!sheet.open) finish(); };
-  if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
+  if (sheet.mode === 'flip') {
+    // The cover may have moved, changed or scrolled away since it was opened.
+    flip.drag.stop();
+    measureFlip();
+    if (!flyBack) flip.from = null;
+    paintFlipFront();
+    hideFlipSource();
+    sheet.spring.to(0, { damping: 1, response: flip.from ? 0.34 : 0.22 });
+  } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
   else sheet.spring.to(0, { damping: 1, response: 0.22 });
 }
 
-$('scrim').addEventListener('click', () => closeSheet());
+$('scrim').addEventListener('click', (e) => { if (e.detail < 2) closeSheet(); }); // a double-click on a cover shouldn't open and close it
 $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
 
 // Drag the sheet by its grabber/header: 1:1 tracking, rubber-band above the top,
@@ -888,13 +994,16 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
   const tracker = new VelocityTracker();
   let start = null;
   let dragging = false;
+  // What the finger moves: the sheet itself, or a flipped card's offset.
+  const pulled = () => (sheet.mode === 'flip' ? flip.drag : sheet.spring);
+  const height = () => (sheet.mode === 'flip' ? $('sheet').offsetHeight : sheet.height);
 
   $('sheet').addEventListener('pointerdown', (e) => {
-    if (sheet.mode !== 'sheet' || !sheet.open) return;
+    if (!(sheet.mode === 'sheet' || (sheet.mode === 'flip' && isNarrow())) || !sheet.open) return;
     const handle = e.target.closest('.grabber, .sheet-head');
     if (!handle || e.target.closest('button, input, select, textarea')) return;
-    start = { y: e.clientY, value: sheet.spring.value, id: e.pointerId };
-    sheet.spring.stop(); // grab it mid-flight
+    start = { y: e.clientY, value: pulled().value, id: e.pointerId };
+    pulled().stop(); // grab it mid-flight
     tracker.reset();
     tracker.add(e.clientY);
   });
@@ -909,8 +1018,8 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
     if (!dragging) return;
     tracker.add(e.clientY);
     let v = start.value + dy;
-    if (v < 0) v = rubberband(v, sheet.height);
-    sheet.spring.set(v);
+    if (v < 0) v = rubberband(v, height());
+    pulled().set(v);
   });
 
   const end = (e) => {
@@ -918,15 +1027,15 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
     const wasDragging = dragging;
     start = null;
     dragging = false;
-    if (!wasDragging) { if (sheet.spring.value !== 0 && sheet.open) sheet.spring.to(0); return; }
+    if (!wasDragging) { if (pulled().value !== 0 && sheet.open) pulled().to(0); return; }
     const velocity = tracker.velocity();
-    const projected = sheet.spring.value + project(velocity);
-    if (projected > sheet.height * 0.45 && velocity > -100) {
+    const projected = pulled().value + project(velocity);
+    if (projected > height() * 0.45 && velocity > -100) {
       closeSheet({ velocity });
       haptic();
     } else {
       // A flick back up carries a little bounce; a slow release settles calmly.
-      sheet.spring.to(0, { velocity, damping: Math.abs(velocity) > 300 ? 0.82 : 1, response: 0.35 });
+      pulled().to(0, { velocity, damping: Math.abs(velocity) > 300 ? 0.82 : 1, response: 0.35 });
     }
   };
   $('sheet').addEventListener('pointerup', end);
@@ -1313,10 +1422,6 @@ function bindEvents() {
     if (th) { state.sort = th.dataset.sort; savePrefs(); renderCollection(); return; }
     onItemActivate(e);
   });
-  $('collection').addEventListener('dblclick', (e) => {
-    const el = e.target.closest('[data-id]');
-    if (el && !state.selecting) openDetail(el.dataset.id, el);
-  });
 
   // Translucent toolbar: only show its edge once content scrolls beneath it.
   $('collection').addEventListener('scroll', () => {
@@ -1343,11 +1448,13 @@ function bindEvents() {
     state.inspector = !state.inspector;
     savePrefs();
     renderToolbar();
+    renderSelectBar();
+    renderInspector();
   });
 
   document.addEventListener('keydown', onKey);
 
-  // Layout changes (rotate, resize) switch between inspector, dialog and sheet presentations.
+  // Layout changes (rotate, resize) switch between dialog and sheet presentations.
   const relayout = () => { closeSheet({ immediate: true }); renderAll(); };
   wideMQ.addEventListener('change', relayout);
   narrowMQ.addEventListener('change', relayout);
@@ -1364,17 +1471,7 @@ function bindEvents() {
     renderCollection();
     renderToolbar();
     renderSelectBar();
-    // Keep the inspector's form if it's showing an item that still exists.
-    const showing = $('inspector').dataset.showing;
-    if (showing && store.get(showing) && state.selection.size === 1) {
-      const item = store.get(showing);
-      const fav = $('inspector').querySelector('[data-toggle="isFavorite"]');
-      if (fav) { fav.setAttribute('aria-pressed', item.isFavorite); fav.innerHTML = `${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite`; }
-      $('inspector').querySelector('[data-toggle="isWishlist"]')?.setAttribute('aria-pressed', item.isWishlist);
-    } else {
-      $('inspector').dataset.showing = '';
-      renderInspector();
-    }
+    renderInspector();
   });
 }
 
