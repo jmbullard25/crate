@@ -5,6 +5,7 @@ import json
 import tempfile
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import crate_server
@@ -16,7 +17,7 @@ JPEG = b"\xff\xd8\xff" + b"x" * 100
 WEB = Path(__file__).resolve().parent.parent / "web"
 
 
-class ServerTest(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -44,6 +45,8 @@ class ServerTest(unittest.TestCase):
     def pull(self, since=0):
         return self.call("GET", f"/api/changes?since={since}")[1]
 
+
+class ServerTest(Base):
     def test_password(self):
         self.assertEqual(self.call("GET", "/api/info", password=None)[0], 200)
         for method, path in [("GET", "/api/changes"), ("POST", "/api/changes"), ("GET", f"/api/artwork/{A}"), ("PUT", f"/api/artwork/{A}")]:
@@ -124,6 +127,82 @@ class ServerTest(unittest.TestCase):
         copy = crate_server.sqlite3.connect(kept[-1])
         self.addCleanup(copy.close)
         self.assertEqual(copy.execute("SELECT count(*) FROM items").fetchone(), (1,))
+
+
+
+TOKEN = "t" * 40
+
+
+class FakeDiscogs(BaseHTTPRequestHandler):
+    seen = []
+
+    def do_GET(self):
+        self.seen.append((self.path, self.headers.get("Authorization")))
+        here = f"http://127.0.0.1:{self.server.server_port}"
+        status, body, headers = 404, b"{}", {}
+        if self.path.startswith("/img/"):
+            status, body = 200, JPEG
+        elif self.headers.get("Authorization") != f"Discogs token={TOKEN}":
+            status = 401
+        elif self.path == "/oauth/identity":
+            status = 200
+        elif self.path == "/releases/7":
+            images = [{"type": "secondary", "uri": here + "/img/back", "uri150": here + "/img/back150"},
+                      {"type": "primary", "uri": here + "/img/front", "uri150": here + "/img/front150"},
+                      {"type": "secondary", "uri": "http://evil.example/x"}]
+            status, body = 200, json.dumps({"images": images}).encode()
+        elif self.path == "/releases/8":
+            status, headers = 302, {"Location": here + "/img/stolen"}
+        elif self.path == "/releases/9":
+            status = 429
+        self.send_response(status)
+        for h in {**headers, "Content-Length": str(len(body))}.items():
+            self.send_header(*h)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+class DiscogsTest(Base):
+    def setUp(self):
+        super().setUp()
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeDiscogs)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.server_close)
+        self.addCleanup(fake.shutdown)
+        FakeDiscogs.seen.clear()
+        self.discogs = self.server.RequestHandlerClass.discogs
+        self.discogs.API = f"http://127.0.0.1:{fake.server_port}"
+        self.discogs.IMAGES = self.discogs.API + "/img/"
+        self.discogs.GAP = 0
+
+    def test_token(self):
+        for method in ("GET", "PUT", "DELETE"):
+            self.assertEqual(self.call(method, "/api/discogs", password=None)[0], 401)
+        self.assertEqual(self.call("GET", "/api/discogs"), (200, {"connected": False}))
+        self.assertEqual(self.call("GET", "/api/discogs/release/7")[0], 403)
+        for bad in ("", "x\r\nHost: y", None):
+            self.assertEqual(self.call("PUT", "/api/discogs", {"token": bad})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/discogs", {"token": "w" * 40})[0], 403)  # Discogs says no
+        self.assertFalse(self.discogs.file.exists())
+        self.assertEqual(self.call("PUT", "/api/discogs", {"token": TOKEN}), (200, {"connected": True}))
+        self.assertEqual(self.discogs.file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.call("DELETE", "/api/discogs"), (200, {"connected": False}))
+        self.assertFalse(self.discogs.file.exists())
+
+    def test_covers(self):
+        self.call("PUT", "/api/discogs", {"token": TOKEN})
+        status, release = self.call("GET", "/api/discogs/release/7")
+        self.assertEqual([i["type"] for i in release["images"]], ["primary", "secondary"])
+        self.assertEqual(self.call("GET", "/api/discogs/release/7/image/0"), (200, JPEG))
+        self.assertIn(("/img/front", None), FakeDiscogs.seen)  # images are fetched without the token
+        self.assertEqual(self.call("GET", "/api/discogs/release/7/image/2")[0], 404)
+        self.assertEqual(self.call("GET", "/api/discogs/release/404")[0], 404)
+        self.assertEqual(self.call("GET", "/api/discogs/release/9")[0], 503)
+        self.assertEqual(self.call("GET", "/api/discogs/release/8")[0], 502)
+        self.assertNotIn("/img/stolen", [p for p, _ in FakeDiscogs.seen])  # redirects aren't followed
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 // Cover art from keyless sources (the Mac app uses the same ones, except Apple Music):
 //   music    → MusicBrainz + Cover Art Archive (exact pressing via the Discogs ID when known), and Apple Music
+//              or Discogs itself, through your own Crate server, once it has your Discogs token
 //   film     → Wikipedia
 //   games    → libretro-thumbnails box art, then Wikipedia
 //   hardware → Wikipedia, then Wikimedia Commons photos
 import { FORMATS } from './model.js';
+import { sync } from './sync.js';
 
 const isVideo = (f) => !!FORMATS[f]?.video;
 
@@ -16,16 +18,25 @@ async function pace(host, ms) {
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
 
+// Apple counts searches per minute, so a few in a row are fine until the minute's share is used.
+let appleCalls = [];
+async function paceApple() {
+  const now = Date.now();
+  appleCalls = appleCalls.filter((t) => t > now - 60_000);
+  const at = appleCalls.length < 18 ? now : Math.max(now, appleCalls.at(-18) + 60_000);
+  appleCalls.push(at);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+
 async function getJSON(url) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     const res = await fetch(url);
-    if (res.status === 429 || res.status === 503) { await new Promise((r) => setTimeout(r, 2000 + attempt * 3000)); continue; }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (res.status === 429 || res.status === 503) { await new Promise((r) => setTimeout(r, 1500 + attempt * 1000)); continue; }
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     return res.json();
   }
   throw new Error('Too many requests');
 }
-const safe = async (p) => { try { return await p; } catch { return []; } };
 
 // ---------- text helpers ----------
 export function words(s) {
@@ -48,6 +59,27 @@ export function defaultQuery(item) {
   if (isVideo(item.format) || !item.artist) return item.title;
   return `${item.artist} ${item.title}`;
 }
+
+// ---------- Discogs, through the Crate server ----------
+let discogsOn = null; // null until asked
+export const discogs = {
+  async connected() {
+    if (!sync.connected) return false;
+    if (discogsOn == null) {
+      try { discogsOn = (await (await sync.request('discogs')).json()).connected; } catch { return false; } // older server, or offline
+    }
+    return discogsOn;
+  },
+  async setToken(token) {
+    const options = token ? { method: 'PUT', body: JSON.stringify({ token }) } : { method: 'DELETE' };
+    discogsOn = (await (await sync.request('discogs', options)).json()).connected;
+  },
+  async covers(id) {
+    const { images, url } = await (await sync.request(`discogs/release/${id}`)).json();
+    return images.map((img, n) => ({ id: `dg-${id}-${n}`, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`, link: url,
+      source: 'Discogs', detail: `Your pressing${img.type === 'primary' ? ' · Main image' : ''}` }));
+  },
+};
 
 // ---------- music ----------
 async function mb(path, params) {
@@ -133,7 +165,7 @@ export function musicMatch(item, title, artist) {
 }
 
 async function appleAlbums(term) {
-  await pace('itunes', 3100); // Apple allows about 20 searches a minute
+  await paceApple(); // about 20 a minute
   const q = new URLSearchParams({ term, media: 'music', entity: 'album', limit: '25' });
   return ((await getJSON(`https://itunes.apple.com/search?${q}`)).results ?? []).filter((a) => a.artworkUrl100);
 }
@@ -250,33 +282,49 @@ async function libretro(platform, title) {
 }
 
 // ---------- public ----------
-export async function findCovers(item, query) {
+/** Returns {covers, busy}. `onUpdate` gets the same as soon as each music site answers. */
+export async function findCovers(item, query, onUpdate) {
   const custom = query?.trim();
   const edited = custom != null && custom !== defaultQuery(item);
   let out = [];
+  const result = () => {
+    const seen = new Set();
+    return { covers: out.filter((c) => !seen.has(c.thumb) && seen.add(c.thumb)), busy: [...busy] };
+  };
+  const busy = new Set(); // sites that didn't answer, so "nothing found" can be told apart from "couldn't look"
+  const safe = async (p, site) => { try { return await p; } catch (e) { if (e.status !== 404) busy.add(site); return []; } };
   if (item.format === 'videoGame') {
-    out.push(...await safe(libretro(item.artist, edited ? custom : item.title)));
-    out.push(...await safe(wikipedia(edited ? custom : `${defaultQuery(item)} ${item.artist} video game`)));
+    out.push(...await safe(libretro(item.artist, edited ? custom : item.title), 'libretro'));
+    out.push(...await safe(wikipedia(edited ? custom : `${defaultQuery(item)} ${item.artist} video game`), 'Wikipedia'));
   } else if (item.format === 'gameHardware') {
     const q = edited ? custom : hardwareQuery(item.title);
-    out.push(...await safe(wikipedia(q)));
-    out.push(...await safe(commons(q)));
+    out.push(...await safe(wikipedia(q), 'Wikipedia'));
+    out.push(...await safe(commons(q), 'Wikimedia Commons'));
   } else if (isVideo(item.format)) {
-    out.push(...await safe(wikipedia(edited ? custom : `${filmTitle(item.title)}${item.year ? ` ${item.year}` : ''} film`, { preferFilm: true })));
+    out.push(...await safe(wikipedia(edited ? custom : `${filmTitle(item.title)}${item.year ? ` ${item.year}` : ''} film`, { preferFilm: true }), 'Wikipedia'));
   } else {
-    const [exact, apple, groups] = await Promise.all([
-      !edited && item.discogsID ? safe(musicExact(item.discogsID)) : [],
-      safe(appleMusic(item, edited ? custom : null)),
-      safe(edited ? releaseGroups(lucene(custom)) : musicSearch(item)),
-    ]);
-    out.push(...exact, ...apple, ...groups);
+    const exactID = !edited && item.discogsID;
+    const own = exactID && await discogs.connected() ? await safe(discogs.covers(exactID), 'Discogs') : [];
+    out.push(...own);
+    // With the real pressing in hand, MusicBrainz (often slow) has nothing to add.
+    if (own.length) onUpdate?.(result());
+    const parts = [[], [], []]; // best first, whichever answers first
+    await Promise.all([
+      exactID && !own.length ? safe(musicExact(exactID), 'MusicBrainz') : [],
+      safe(appleMusic(item, edited ? custom : null), 'Apple Music'),
+      own.length ? [] : safe(edited ? releaseGroups(lucene(custom)) : musicSearch(item), 'MusicBrainz'),
+    ].map(async (p, n) => {
+      parts[n] = await p;
+      out = [...own, ...parts.flat()];
+      if (parts[n].length) onUpdate?.(result());
+    }));
   }
-  const seen = new Set();
-  return out.filter((c) => !seen.has(c.thumb) && seen.add(c.thumb));
+  return result();
 }
 
 /** Downloads the chosen cover (full size, falling back to the thumbnail). */
 export async function downloadCover(c) {
+  if (c.path) return (await sync.request(c.path)).blob();
   for (const url of [c.full, c.thumb]) {
     try {
       const res = await fetch(url);
