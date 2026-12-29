@@ -2,10 +2,10 @@
 // Everything stays on this device, unless it's connected to a Crate server (see sync.js).
 
 const DB_NAME = 'crate';
-let dbPromise;
+let dbPromise, thumbsPromise;
 
 function open() {
-  dbPromise ??= new Promise((resolve, reject) => {
+  return dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -15,11 +15,21 @@ function open() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
-  return dbPromise;
+}
+
+// Small copies of the covers, which can be made again at any time. In their own database, so that
+// adding them didn't need an upgrade of the collection's one.
+function openThumbs() {
+  return thumbsPromise ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('crate-thumbs', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('thumbs');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
 }
 
 function tx(store, mode, fn) {
-  return open().then((db) => new Promise((resolve, reject) => {
+  return (store === 'thumbs' ? openThumbs() : open()).then((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     const result = fn(t.objectStore(store));
     t.oncomplete = () => resolve(result instanceof IDBRequest ? result.result : result);
@@ -36,6 +46,10 @@ export const db = {
   putArtwork: (id, blob) => tx('artwork', 'readwrite', (s) => s.put(blob, id)),
   deleteArtwork: (id) => tx('artwork', 'readwrite', (s) => s.delete(id)),
   allArtworkKeys: () => tx('artwork', 'readonly', (s) => s.getAllKeys()),
+  getThumb: (id) => tx('thumbs', 'readonly', (s) => s.get(id)),
+  putThumb: (id, blob) => tx('thumbs', 'readwrite', (s) => s.put(blob, id)),
+  deleteThumb: (id) => tx('thumbs', 'readwrite', (s) => s.delete(id)),
+  allThumbKeys: () => tx('thumbs', 'readonly', (s) => s.getAllKeys()),
 };
 
 /** Asks the browser not to evict our data under storage pressure. */

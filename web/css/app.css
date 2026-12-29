@@ -294,9 +294,12 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
 .table .c-format { width: 118px; } .table .c-year { width: 62px; } .table .c-condition { width: 64px; }
 .table .c-label { width: 17%; } .table .c-shelf { width: 12%; } .table .c-added { width: 112px; }
-.table th {
+/* The whole header sticks as one: a blur per cell means nine to redraw on every scrolled frame. */
+.table thead {
   position: sticky; top: 0; z-index: 2; /* the scroller's top padding already clears the toolbar */
   background: var(--chrome); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+}
+.table th {
   text-align: left; font-weight: 500; color: var(--text-2); font-size: 12px;
   padding: 6px 10px; border-bottom: 1px solid var(--separator); white-space: nowrap; cursor: pointer; user-select: none;
 }
