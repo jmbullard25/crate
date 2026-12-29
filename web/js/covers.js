@@ -121,8 +121,15 @@ export function musicMatch(item, title, artist) {
     const shared = [...want].filter((w) => have.has(w)).length;
     if (shared < want.size / 2 && !(credit.length > 1 && credit.every((w) => want.has(w)))) return null;
   }
-  if (words(title).join('') === words(item.title).join('')) return 0;
-  return baseTitle(title) === baseTitle(item.title) ? 1 : null;
+  // Spelled differently, same album: "Snow Angel - EP", "Vol. 1" for "Volume 1", "Alan Jackson: Greatest Hits".
+  const tidy = (t) => {
+    t = String(t).replace(/\s+-\s+(EP|Single)$/i, '').replace(/\bvol(ume)?\b\.?/gi, 'vol');
+    const [first, ...rest] = t.split(/:\s+/);
+    return rest.length && words(first).join('') === words(item.artist).join('') ? rest.join(': ') : t;
+  };
+  const a = tidy(title), b = tidy(item.title);
+  if (words(a).join('') === words(b).join('')) return 0;
+  return baseTitle(a) === baseTitle(b) ? 1 : null;
 }
 
 async function appleAlbums(term) {
