@@ -373,8 +373,8 @@ export function download(filename, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Downscale an image file to a JPEG blob, longest side ≤ max. */
-export async function downscaleImage(file, max = 800) {
+/** Downscale an image file to a JPEG blob (or another type), longest side ≤ max. */
+export async function downscaleImage(file, max = 800, type = 'image/jpeg') {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
   const canvas = Object.assign(document.createElement('canvas'), {
@@ -384,6 +384,6 @@ export async function downscaleImage(file, max = 800) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
-  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  return new Promise((resolve) => canvas.toBlob(resolve, type, 0.85));
 }
 
