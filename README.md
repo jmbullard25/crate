@@ -39,7 +39,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Do this | How |
 | --- | --- |
 | Add an item | **+** button (or press N). "Add Another" keeps the sheet open with the same artist and format |
-| Edit details | Tap/click an item: its cover grows and flips over to show the details. **Done**, Esc or a click outside turns it back; on phones you can also drag it down by its title |
+| Edit details | Tap/click an item: its cover grows and flips over to show the details, with the whole cover in its real shape. **Done**, Esc or a click outside turns it back; on phones you can also drag it down by its title |
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |

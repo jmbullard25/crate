@@ -382,8 +382,8 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 /* ============ Detail form ============ */
 .detail { padding: 18px 18px 40px; }
 .detail .cover { position: relative; max-width: 320px; margin: 0 auto; }
-.detail .cover .art { border-radius: 12px; box-shadow: var(--shadow-lift); }
-.detail .cover .slot { align-items: center; }
+.detail .cover .slot { aspect-ratio: auto; }
+.detail .cover .art { width: min(100%, 56dvh * var(--ar)); height: auto; border-radius: 12px; box-shadow: var(--shadow-lift); } /* the whole cover, in its real shape */
 .detail .cover.drop .art { outline: 3px dashed var(--accent); outline-offset: 4px; }
 .cover-hint {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
