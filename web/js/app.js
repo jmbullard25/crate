@@ -396,8 +396,9 @@ function detailHTML(item) {
       <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`}
     </div>
     <div class="quick">
+      ${item.isWishlist ? `<button class="btn primary own" data-action="own">${ownHTML(item)}</button>` : ''}
       <button class="btn toggle fav" data-toggle="isFavorite" aria-pressed="${item.isFavorite}">${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite</button>
-      <button class="btn toggle wish" data-toggle="isWishlist" aria-pressed="${item.isWishlist}">${icon('sparkle')}Wishlist</button>
+      ${item.isWishlist ? '' : `<button class="btn toggle wish" data-toggle="isWishlist" aria-pressed="false">${icon('sparkle')}Wishlist</button>`}
       <span class="spacer"></span>
       <button class="btn" data-action="find-cover" title="Find cover art online" aria-label="Find cover art online">${icon('search')}</button>
       <button class="btn" data-action="artwork" title="Choose your own image" aria-label="Choose your own image">${icon('photo')}</button>
@@ -429,7 +430,7 @@ function detailHTML(item) {
       <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(item.location)}" placeholder="e.g. Living room"></label>
       <div class="field"><span>Rating</span><div class="stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) =>
         `<button data-star="${n}" class="${n <= item.rating ? 'on' : ''}" role="radio" aria-checked="${n === item.rating}" aria-label="${n} star${n > 1 ? 's' : ''}">${icon(n <= item.rating ? 'starFill' : 'star')}</button>`).join('')}</div></div>
-      <div class="field"><span>Added</span><span class="value">${dateFmt.format(new Date(item.dateAdded))}</span></div>
+      <div class="field"><span>Added</span><span class="value" data-added>${dateFmt.format(new Date(item.dateAdded))}</span></div>
       ${item.discogsID ? `<div class="field"><span>Discogs</span><span class="value"><a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">View Release</a></span></div>` : ''}
     </div>
 
@@ -444,6 +445,20 @@ function detailHTML(item) {
     </div>
     ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre', genresFor(item.format))}${datalist('dl-location', 'location')}
   </div>`;
+}
+
+const ownHTML = (item) => (item.isWishlist ? `${icon('stack')}Move to Collection` : `${icon('check')}In Your Collection`);
+
+/** After moving, the button stays put as a confirmation, so nothing shifts under your finger. Undo brings it back. */
+function refreshOwn() {
+  const button = document.querySelector('[data-detail] [data-action="own"]');
+  const item = button && store.get(button.closest('[data-detail]').dataset.detail);
+  if (!item) return;
+  const done = String(!item.isWishlist);
+  if ((button.getAttribute('aria-disabled') ?? 'false') === done) return;
+  button.setAttribute('aria-disabled', done);
+  button.innerHTML = ownHTML(item);
+  button.closest('[data-detail]').querySelector('[data-added]').textContent = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(item.dateAdded));
 }
 
 // Looked up the first time an album is opened, then kept with the item.
@@ -546,6 +561,8 @@ function bindDetail(root, id) {
         b.innerHTML = icon(on ? 'starFill' : 'star');
         b.setAttribute('aria-checked', Number(b.dataset.star) === rating);
       }
+    } else if (t.dataset.action === 'own') {
+      moveItems(new Set([id]), false, id);
     } else if (t.dataset.action === 'find-tracks') {
       lookUpTracks(id);
     } else if (t.dataset.action === 'find-cover') {
@@ -898,7 +915,7 @@ function batchHTML(ids) {
   const fanned = items.slice(0, 3).map((it, i) =>
     `<div style="position:absolute;transform:translateX(${(i - 1) * 22}px) rotate(${(i - 1) * 6}deg)"><div style="width:120px">${artHTML(it)}</div></div>`).join('');
   const allFav = items.every((i) => i.isFavorite);
-  const allWish = items.every((i) => i.isWishlist);
+  const wanted = items.filter((i) => i.isWishlist).length;
   const formats = new Set(items.map((i) => i.format));
   const kinds = new Set(items.map((i) => kindOf(i.format)));
   return `<div class="detail" data-batch>
@@ -913,9 +930,10 @@ function batchHTML(ids) {
     </div>
     ${datalist('dl-location-b', 'location')}${datalist('dl-genre-b', 'genre', (i) => kinds.has(kindOf(i.format)))}
     <div class="quick" style="margin-top:14px">
+      ${wanted ? `<button class="btn primary own" data-batch-action="own">${icon('stack')}Move ${wanted < items.length ? `${wanted.toLocaleString()} ` : ''}to Collection</button>` : ''}
       <button class="btn" data-batch-action="covers">${icon('search')}Find Cover Art</button>
       <button class="btn" data-batch-action="fav">${icon('heart')}${allFav ? 'Unfavorite' : 'Favorite'} All</button>
-      <button class="btn" data-batch-action="wish">${icon('sparkle')}${allWish ? 'Mark Owned' : 'To Wishlist'}</button>
+      ${wanted < items.length ? `<button class="btn" data-batch-action="wish">${icon('sparkle')}To Wishlist</button>` : ''}
     </div>
     <div class="danger-zone"><button class="btn danger" data-batch-action="delete">${icon('trash')}Delete ${items.length} Items</button></div>
   </div>`;
@@ -946,7 +964,7 @@ function bindBatch(root, ids) {
     if (!a) return;
     const items = [...ids].map((id) => store.get(id)).filter(Boolean);
     if (a === 'fav') { const on = !items.every((i) => i.isFavorite); store.updateMany(ids, (i) => { i.isFavorite = on; }); }
-    if (a === 'wish') { const on = !items.every((i) => i.isWishlist); store.updateMany(ids, (i) => { i.isWishlist = on; }); }
+    if (a === 'own' || a === 'wish') { closeSheet(); moveItems(ids, a === 'wish'); if (state.selecting) exitSelecting(); }
     if (a === 'delete') { closeSheet(); deleteItems(ids); }
     if (a === 'covers') openCoverPicker(ids, e.target.closest('button'));
   });
@@ -1023,6 +1041,20 @@ async function deleteItems(ids) {
   state.selection = new Set([...state.selection].filter((id) => !ids.has(id)));
   await store.remove(ids);
   toast(n === 1 ? `Deleted “${title}”` : `Deleted ${plural(n, 'item')}`, 'Undo', undo);
+}
+
+/** Off the wishlist and into the collection, or the other way. `open` is the item whose details are showing. */
+async function moveItems(ids, toWishlist, open) {
+  const moving = [...ids].map((id) => store.get(id)).filter((i) => i && i.isWishlist !== toWishlist);
+  if (!moving.length) return;
+  // Whatever leaves the list on show can't stay selected.
+  const gone = (i) => !inSection({ ...i, isWishlist: toWishlist }, state.section);
+  for (const i of moving) if (gone(i)) state.selection.delete(i.id);
+  const saved = store.setWishlist(ids, toWishlist, { id: open });
+  haptic();
+  const what = moving.length === 1 ? `“${displayTitle(moving[0])}”` : plural(moving.length, 'item');
+  await saved;
+  toast(`Moved ${what} to your ${toWishlist ? 'wishlist' : 'collection'}`, 'Undo', undo);
 }
 
 async function undo() {
@@ -1185,7 +1217,10 @@ function renderSelectBar() {
   bar.hidden = !show;
   if (!show) return;
   const none = state.selection.size === 0;
+  // Always there in the wishlist, so the other buttons don't move once something is selected.
+  const wanted = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist' || [...state.selection].some((id) => store.get(id)?.isWishlist);
   bar.innerHTML = `
+    ${wanted ? `<button data-sel="own" ${none ? 'disabled' : ''}>${icon('stack')}To Collection</button>` : ''}
     <button data-sel="fav" ${none ? 'disabled' : ''}>${icon('heart')}Favorite</button>
     <button data-sel="edit" ${none ? 'disabled' : ''}>${icon('more')}Edit</button>
     <button data-sel="delete" class="danger" ${none ? 'disabled' : ''}>${icon('trash')}Delete</button>
@@ -1204,6 +1239,9 @@ $('select-bar').addEventListener('click', (e) => {
       html: `<div class="sheet-head"><span class="spacer"></span><h2>Edit ${ids.size} Items</h2><button class="btn link-btn" data-close>Done</button></div>${batchHTML([...ids])}`,
       bind: (body) => bindBatch(body, ids),
     });
+  } else if (a === 'own') {
+    moveItems(ids, false);
+    exitSelecting();
   } else if (a === 'delete') {
     deleteItems(ids);
     exitSelecting();
@@ -2180,6 +2218,7 @@ function bindEvents() {
 
   store.subscribe((detail) => {
     if (detail.undo) return;
+    refreshOwn();
     prepareThumbs();
     if (detail.remote) { onRemoteChange(detail); return; }
     if (detail.id) {
