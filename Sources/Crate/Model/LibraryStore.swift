@@ -235,12 +235,13 @@ final class LibraryStore {
     struct ImportSummary {
         var added: Int
         var skipped: Int
+        var isWishlist = false
         var error: String?
 
         var title: String { error == nil ? "Import Complete" : "Couldn't Import" }
         var message: String {
             if let error { return error }
-            var parts = ["Added \(added) \(added == 1 ? "item" : "items") to your collection."]
+            var parts = ["Added \(added) \(added == 1 ? "item" : "items") to your \(isWishlist ? "wishlist" : "collection")."]
             if skipped > 0 { parts.append("\(skipped) already in your library were skipped.") }
             if added > 0 { parts.append("Choose Edit → Undo to remove them.") }
             return parts.joined(separator: " ")
@@ -260,7 +261,8 @@ final class LibraryStore {
                 MainActor.assumeIsolated { store.delete(ids, undoManager: nil) }
             }
             undoManager?.setActionName("Import \(result.items.count) Items")
-            return ImportSummary(added: result.items.count, skipped: result.skippedDuplicates)
+            return ImportSummary(added: result.items.count, skipped: result.skippedDuplicates,
+                                 isWishlist: result.items.allSatisfy(\.isWishlist))
         } catch {
             return ImportSummary(added: 0, skipped: 0, error: error.localizedDescription)
         }

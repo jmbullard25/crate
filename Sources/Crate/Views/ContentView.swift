@@ -48,7 +48,7 @@ struct ContentView: View {
             guard let url = ui.pendingImport else { return }
             ui.pendingImport = nil
             importResult = store.importCollection(from: url, undoManager: undoManager)
-            if (importResult?.added ?? 0) > 0 { sidebar = .all }
+            if let result = importResult, result.added > 0 { sidebar = result.isWishlist ? .wishlist : .all }
         }
         .alert(importResult?.title ?? "", isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
             Button("OK") {}
