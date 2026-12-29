@@ -1033,6 +1033,96 @@ function bindNav() {
   el.addEventListener('pointercancel', end);
 }
 
+// ============ Pull to refresh (touch) ============
+
+const PULL_AT = 60; // how far down the collection has to be when let go
+
+function bindPull() {
+  const el = $('collection'), ring = $('pull');
+  const spring = new Spring(0, { damping: 1, response: 0.32 });
+  let start = null, pulling = false, armed = false, busy = false, listening = false;
+
+  spring.onUpdate = (y) => {
+    el.style.transform = y ? `translateY(${y}px)` : '';
+    ring.hidden = !y;
+    ring.style.transform = `translateY(${y / 2 - 8}px)`; // stays in the middle of the gap
+    ring.style.opacity = String(Math.max(0, Math.min(1, y / 30)));
+    if (!busy) ring.style.setProperty('--fill', Math.max(0, Math.min(100, (y / PULL_AT) * 100)));
+  };
+
+  const move = (e) => {
+    if (!start || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+    if (!pulling) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      // Anything but a downward pull from the very top is ordinary scrolling.
+      if (dy <= Math.abs(dx) || el.scrollTop > 0 || !e.cancelable) { start = null; return; }
+      pulling = true;
+      start.y = e.touches[0].clientY; // no jump by the few px it took to tell
+    }
+    e.preventDefault();
+    spring.set(Math.max(0, rubberband(Math.max(0, e.touches[0].clientY - start.y), 400)));
+    const now = spring.value >= PULL_AT;
+    if (now !== armed) { armed = now; ring.classList.toggle('armed', now); if (now) haptic(); }
+  };
+  const end = (e) => {
+    const go = pulling && armed && e.type === 'touchend';
+    if (pulling && !go) spring.to(0);
+    start = null;
+    pulling = false;
+    if (go) refresh();
+  };
+  const refresh = async () => {
+    busy = true;
+    ring.classList.add('busy');
+    ring.style.setProperty('--fill', 70);
+    el.setAttribute('aria-busy', 'true');
+    spring.to(PULL_AT);
+    await Promise.all([refreshAll(), new Promise((r) => setTimeout(r, 600))]); // long enough to be seen
+    el.removeAttribute('aria-busy');
+    spring.onRest = () => { spring.onRest = null; busy = armed = false; ring.classList.remove('busy', 'armed'); };
+    spring.to(0);
+  };
+
+  el.addEventListener('touchstart', (e) => {
+    start = !busy && e.touches.length === 1 && el.scrollTop <= 0 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true });
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+  // A listener that may cancel touches makes the browser wait for it, so it's only there at the top of the list.
+  const listen = () => {
+    const top = el.scrollTop <= 0;
+    if (top === listening) return;
+    listening = top;
+    if (top) el.addEventListener('touchmove', move, { passive: false }); else el.removeEventListener('touchmove', move);
+  };
+  el.addEventListener('scroll', listen, { passive: true });
+  listen();
+}
+
+/** Syncs with the server, then switches to a newer version of Crate if there is one. */
+async function refreshAll() {
+  const limit = (ms) => new Promise((r) => setTimeout(r, ms, 'late'));
+  if (sync.connected && await Promise.race([sync.now(), limit(10_000)]) === 'late') { toast('Still syncing…'); return; }
+  if (sync.status === 'password') { openSync(); return; }
+  if (['offline', 'error'].includes(sync.status)) { toast(syncText()); return; }
+  await Promise.race([updateApp(), limit(10_000)]).catch(() => {});
+}
+
+async function updateApp() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg) return;
+  await reg.update();
+  const next = reg.installing ?? reg.waiting;
+  if (!next) return;
+  await new Promise((resolve) => {
+    const check = () => { if (['activated', 'redundant'].includes(next.state)) resolve(); };
+    next.addEventListener('statechange', check);
+    check();
+  });
+  if (next.state === 'activated' && !sheet.open) location.reload();
+}
+
 // ============ Phone/tablet selection bar ============
 
 function renderSelectBar() {
@@ -1744,6 +1834,7 @@ function bindEvents() {
     if (action === 'sync') openSync();
   });
   bindNav();
+  bindPull();
 
   $('collection').addEventListener('click', (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;

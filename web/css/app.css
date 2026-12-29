@@ -76,6 +76,12 @@ body {
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
+/* Touch screens: holding a finger down shouldn't select labels or lift images, as in any app. Fields still can. */
+@media (pointer: coarse) {
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+  img { -webkit-user-drag: none; }
+}
 .icon { width: 20px; height: 20px; flex: none; display: block; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
@@ -236,6 +242,15 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   padding: var(--toolbar-h, 64px) 0 calc(24px + var(--safe-b));
   scroll-padding-top: var(--toolbar-h, 64px);
 }
+/* Pull to refresh: the ring fills as the collection is pulled down, then turns while syncing. */
+.pull {
+  position: absolute; top: var(--toolbar-h, 64px); left: 50%; width: 26px; height: 26px; margin-left: -13px;
+  color: var(--text-2); pointer-events: none;
+}
+.pull.armed { color: var(--accent); }
+.pull svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; transform: rotate(-90deg); }
+.pull circle { stroke-dasharray: var(--fill, 0) 100; }
+.pull.busy svg { animation: spin .8s linear infinite; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
@@ -594,7 +609,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 @media (min-width: 760px) {
   .sheet.wide { width: min(800px, calc(100vw - 48px)); max-width: none; height: min(720px, calc(100dvh - 80px)); }
 }
-@media (prefers-reduced-motion: reduce) { .spinner, .cp-img:not(.loaded)::after { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) { .pull.busy svg, .spinner, .cp-img:not(.loaded)::after { animation-duration: 2.4s; } }
 
 /* Add form */
 .add { padding: 6px 18px 22px; }
