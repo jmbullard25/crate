@@ -168,21 +168,11 @@ export function musicMatch(item, title, artist) {
   return baseTitle(a) === baseTitle(b) ? 1 : null;
 }
 
-let relay; // false once we know this page's host can't ask Apple for us
 async function apple(mine, path, params) {
   await paceApple(); // about 20 a minute
-  // On iPhones Apple sends these to its Music app instead of answering, so ask through whatever serves this page when
-  // it can: your server, or the small helper that comes with a hosted copy (api/apple-music.js).
-  const query = `apple-music?${new URLSearchParams(mine)}`;
+  // On iPhones Apple sends these to its Music app instead of answering, so your server asks when there is one.
   if (sync.connected) {
-    try { return (await (await sync.request(query)).json()).results ?? []; } catch { /* ask directly */ }
-  } else if (relay !== false) {
-    try {
-      const res = await fetch(`api/${query}`);
-      if ([401, 404, 405, 501].includes(res.status)) relay = false; // a plain web host, or a server not signed in to
-      const { results } = res.ok ? await res.json() : {};
-      if (Array.isArray(results)) return results;
-    } catch { /* ask directly */ }
+    try { return (await (await sync.request(`apple-music?${new URLSearchParams(mine)}`)).json()).results ?? []; } catch { /* ask directly */ }
   }
   return (await getJSON(`https://itunes.apple.com/${path}?${new URLSearchParams(params)}`)).results ?? [];
 }
