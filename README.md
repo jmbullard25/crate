@@ -32,6 +32,8 @@ The `web/` folder is a static site: host it anywhere that serves files over HTTP
 - **iPhone/iPad:** Share → **Add to Home Screen**
 - **Android:** ⋮ menu → **Install app**
 
+**On Vercel** (free for personal use) the repo is ready as it is: import it as a project and deploy, with no settings to change. That also includes a small helper so Apple Music lookups work on iPhones, which other static hosts don't have. Nothing is shared between the people who open the address: each device keeps its own collection.
+
 After the first visit it works offline. When you change app files, bump `VERSION` in [`web/sw.js`](web/sw.js) so devices pick up the update.
 
 ### Using it
@@ -52,7 +54,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 
 ### Your data
 
-Stored in the browser on each device (IndexedDB) — unless you [host Crate on your NAS](#host-it-on-your-nas), your collection isn't uploaded anywhere (cover and track list lookups are the only things that go out; see below). Because browsers can clear site data, use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
+Stored in the browser on each device (IndexedDB) — unless you [host Crate on your NAS](#host-it-on-your-nas), your collection isn't uploaded anywhere (cover and track list lookups are the only things that go out; see below). Because browsers can clear site data, add Crate to the home screen on a phone, and use **⋯ → Back Up Collection** now and then; the backup file includes cover art and restores with **⋯ → Restore from Backup…**.
 
 ---
 
