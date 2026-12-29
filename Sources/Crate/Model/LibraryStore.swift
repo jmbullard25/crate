@@ -272,11 +272,13 @@ final class LibraryStore {
         let header = ["Title", "Artist", "Format", "Year", "Label", "Catalog #", "Barcode", "Genre", "Condition", "Sleeve", "Location", "Rating", "Favorite", "Wishlist", "Date Added", "Discogs Release", "Notes"]
         func esc(_ s: String) -> String { "\"\(s.replacingOccurrences(of: "\"", with: "\"\""))\"" }
         let df = ISO8601DateFormatter()
+        // The formatter can round up to the next second; the library file and CrateImport round down.
+        func wholeSecond(_ d: Date) -> Date { Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.down)) }
         let rows = items.map { i in
             [i.title, i.artist, i.format.name, i.year.map(String.init) ?? "", i.label, i.catalogNumber, i.barcode, i.genre,
              i.condition == .unknown ? "" : i.condition.short,
              i.sleeveCondition == .unknown ? "" : i.sleeveCondition.short, i.location, i.rating > 0 ? String(i.rating) : "",
-             i.isFavorite ? "Yes" : "", i.isWishlist ? "Yes" : "", df.string(from: i.dateAdded),
+             i.isFavorite ? "Yes" : "", i.isWishlist ? "Yes" : "", df.string(from: wholeSecond(i.dateAdded)),
              i.discogsID.map(String.init) ?? "", i.notes]
                 .map(esc).joined(separator: ",")
         }
