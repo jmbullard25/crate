@@ -248,7 +248,7 @@ const FILLER = new Set(('console system video game games special limited edition
 const MODELS = new Set('mini slim lite pocket classic pro oled micro light sp xl portable elite super'.split(' '));
 const OFF_TOPIC = new Set(('motherboard mainboard motherboards pcb circuit internals inside innenleben chip cpu gpu logo screenshot screenshots mockup '
   + 'cartridge manual teardown disassembled deconstruction repair release event playing player people woman man girl kids store shop museum exhibition '
-  + 'comparison compared comparision vs tattoo cake costume shirt wallet poster').split(' '));
+  + 'comparison compared comparision vs tattoo cake costume shirt wallet poster person hands booth scan collection museo devkit').split(' '));
 const NOT_FRONT = new Set('back rear bottom underside side verso hinten trasera br bl'.split(' '));
 
 /** Words of a title or file name, with "N64JungleGreen" and "Quick Shot" written the usual way. */
@@ -289,7 +289,7 @@ export function hardwarePlan({ title, artist = '' }) {
 /** How well a photo's name fits, higher is better; null when it's of something else. */
 export function hardwareScore({ platform, kind, details }, name) {
   const have = new Set(hardwareWords(name.replace(/\.\w+$/, '')));
-  const hits = details.filter((w) => have.has(w)).length;
+  const hits = details.filter((w) => have.has(w) || (w === 'pokemon' && have.has('pikachu'))).length;
   const samePlatform = platform && consoleIn([...have].join(' '))?.[0] === platform;
   const sameKind = kind && (have.has(kind) || (kind === 'controller' && have.has('gamepad')));
   if (platform ? !samePlatform && hits < 2 : hits < Math.min(2, details.length)) return null;
@@ -333,7 +333,7 @@ async function hardware(item, custom, safe) {
     safe(wikipedia(plan.kind ? plan.searches[0] : plan.platform ?? plan.text), 'Wikipedia'),
     ...plan.searches.map((q) => safe(commons(q), 'Wikimedia Commons')),
   ]);
-  const found = rankHardware(plan, [...(exact ?? []), ...article, ...rest.flat()]);
+  const found = rankHardware(plan, [...(exact ?? []), ...article.filter((c) => !/^List of /.test(c.detail)), ...rest.flat()]);
   // Your own words are shown what they find, even if it doesn't look like a console.
   return found.length || custom == null ? found : (exact ?? []).slice(0, 12);
 }
