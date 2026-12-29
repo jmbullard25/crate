@@ -110,7 +110,7 @@ open build/Crate.app
 
 Only the Command Line Tools are needed (no Xcode). Drag `build/Crate.app` into `/Applications` to keep it.
 
-**To give it to someone else**, run `./scripts/build-app.sh --share` and send them `build/Crate.zip`. It runs on Apple silicon and Intel Macs with macOS 15 or later. Their collection stays on their Mac. The app isn't notarized by Apple, so the first time they open it macOS blocks it: they choose **Done**, then **Open Anyway** in System Settings → Privacy & Security.
+**To give it to someone else**, run `./scripts/build-app.sh --share` and send them `build/Crate.zip`. It runs on Apple silicon and Intel Macs with macOS 15 or later. Their collection stays on their Mac. If you have an Apple Developer ID, the top of the script says how to have Apple notarize that copy. Otherwise macOS blocks it the first time they open it: they choose **Done**, then **Open Anyway** in System Settings → Privacy & Security.
 
 ### Using it
 

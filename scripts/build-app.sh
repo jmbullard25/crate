@@ -1,6 +1,9 @@
 #!/bin/zsh
 # Builds Crate.app into ./build. Works with just the Command Line Tools (no Xcode needed).
 # With --share, builds for both Apple silicon and Intel and also makes build/Crate.zip, to give to someone else.
+# So that macOS opens that copy without a warning, also set these for --share:
+#   CRATE_SIGN_IDENTITY   a "Developer ID Application" identity in your keychain (its name or hash)
+#   CRATE_NOTARY_PROFILE  a profile saved with `xcrun notarytool store-credentials`
 set -euo pipefail
 cd "${0:A:h}/.."
 
@@ -64,12 +67,22 @@ cat > $APP/Contents/Info.plist <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - $APP >/dev/null 2>&1 || true
+if (( SHARE )) && [[ -n ${CRATE_SIGN_IDENTITY:-} ]]; then
+  codesign --force --options runtime --timestamp --sign $CRATE_SIGN_IDENTITY $APP
+else
+  codesign --force --sign - $APP >/dev/null 2>&1 || true
+fi
 echo "Built $APP"
 
 if (( SHARE )); then
   codesign --verify --strict $APP
   rm -f build/Crate.zip
   ditto -c -k --keepParent $APP build/Crate.zip
+  if [[ -n ${CRATE_NOTARY_PROFILE:-} ]]; then
+    xcrun notarytool submit build/Crate.zip --keychain-profile $CRATE_NOTARY_PROFILE --wait
+    xcrun stapler staple $APP # fails if Apple didn't accept it
+    rm build/Crate.zip
+    ditto -c -k --keepParent $APP build/Crate.zip
+  fi
   echo "Built build/Crate.zip"
 fi
