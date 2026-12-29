@@ -107,7 +107,9 @@ function renderToolbar() {
 }
 
 function renderCollection() {
-  visible = store.query(state.section, state.query, currentSort());
+  const sort = currentSort();
+  visible = store.query(state.section, state.query, sort);
+  const groups = groupsOf(visible, sort);
   const el = $('collection');
   el.classList.toggle('selecting', state.selecting);
 
@@ -115,15 +117,35 @@ function renderCollection() {
   if (!visible.length) { el.innerHTML = emptyHTML(); return; }
 
   if (state.view === 'grid') {
-    el.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true" aria-label="${esc(sectionName(state.section))}">${visible.map(cardHTML).join('')}</div>`;
+    el.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true" aria-label="${esc(sectionName(state.section))}">${groupedHTML(groups, cardHTML)}</div>`;
   } else if (isNarrow()) {
-    el.innerHTML = `<div class="rows" role="listbox" aria-multiselectable="true">${visible.map(rowHTML).join('')}</div>`;
+    el.innerHTML = `<div class="rows" role="listbox" aria-multiselectable="true">${groupedHTML(groups, rowHTML)}</div>`;
   } else {
-    el.innerHTML = tableHTML();
+    el.innerHTML = tableHTML(groups);
   }
   observeArtwork(el);
   hideFlipSource();
 }
+
+/** Splits sorted items where the sort has headers, such as one for each console. A lone group gets no header. */
+function groupsOf(items, sort) {
+  const { group } = SORTS[sort];
+  if (!group) return [{ items }];
+  const groups = [];
+  let last;
+  for (const item of items) {
+    const name = group(item), key = name.toLowerCase();
+    if (key !== last) groups.push({ name, items: [] });
+    last = key;
+    groups.at(-1).items.push(item);
+  }
+  return groups.length > 1 ? groups : [{ items }];
+}
+
+const groupHeadHTML = (g) => `<span class="name">${esc(g.name)}</span><span class="count">${g.items.length.toLocaleString()}</span>`;
+
+const groupedHTML = (groups, itemHTML) => groups.map((g) => (g.name == null ? g.items.map(itemHTML).join('')
+  : `<div class="group" role="group" aria-label="${esc(g.name)}"><div class="group-head" aria-hidden="true">${groupHeadHTML(g)}</div>${g.items.map(itemHTML).join('')}</div>`)).join('');
 
 function cardHTML(item) {
   return `<div class="card" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}" tabindex="-1">
@@ -166,12 +188,12 @@ const COLUMNS = [
   { key: 'dateAdded', label: 'Added', sort: 'dateAdded', cls: 'c-added' },
 ];
 
-function tableHTML() {
+function tableHTML(groups) {
   const sorts = sortsHere(), sort = currentSort(sorts);
   const columns = sorts.includes('artist') ? COLUMNS : COLUMNS.map((c) => (c.key === 'artist' ? { ...c, label: 'Console', sort: 'console' } : c));
   const head = columns.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${sort === c.sort ? `aria-sort="${c.sort === 'dateAdded' ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
   const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const rows = visible.map((i) => {
+  const rowOf = (i) => {
     const f = FORMATS[i.format];
     return `<tr data-id="${i.id}" aria-selected="${state.selection.has(i.id)}">
       <td>${artHTML(i, { small: true })}</td>
@@ -184,8 +206,10 @@ function tableHTML() {
       <td class="muted c-shelf">${esc(i.location)}</td>
       <td class="muted c-added">${dateFmt.format(new Date(i.dateAdded))}</td>
     </tr>`;
-  }).join('');
-  return `<table class="table" role="grid" aria-multiselectable="true"><thead><tr><th aria-label="Artwork"></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  };
+  // Five columns are always there; the rest hide on smaller windows, and spanning those would leave a gap.
+  const body = groups.map((g) => `<tbody>${g.name == null ? '' : `<tr class="group-row"><th scope="rowgroup" colspan="5"><span class="group-head">${groupHeadHTML(g)}</span></th></tr>`}${g.items.map(rowOf).join('')}</tbody>`).join('');
+  return `<table class="table" role="grid" aria-multiselectable="true"><thead><tr><th aria-label="Artwork"></th>${head}</tr></thead>${body}</table>`;
 }
 
 function emptyHTML() {
@@ -1009,6 +1033,96 @@ function bindNav() {
   el.addEventListener('pointercancel', end);
 }
 
+// ============ Pull to refresh (touch) ============
+
+const PULL_AT = 60; // how far down the collection has to be when let go
+
+function bindPull() {
+  const el = $('collection'), ring = $('pull');
+  const spring = new Spring(0, { damping: 1, response: 0.32 });
+  let start = null, pulling = false, armed = false, busy = false, listening = false;
+
+  spring.onUpdate = (y) => {
+    el.style.transform = y ? `translateY(${y}px)` : '';
+    ring.hidden = !y;
+    ring.style.transform = `translateY(${y / 2 - 8}px)`; // stays in the middle of the gap
+    ring.style.opacity = String(Math.max(0, Math.min(1, y / 30)));
+    if (!busy) ring.style.setProperty('--fill', Math.max(0, Math.min(100, (y / PULL_AT) * 100)));
+  };
+
+  const move = (e) => {
+    if (!start || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+    if (!pulling) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      // Anything but a downward pull from the very top is ordinary scrolling.
+      if (dy <= Math.abs(dx) || el.scrollTop > 0 || !e.cancelable) { start = null; return; }
+      pulling = true;
+      start.y = e.touches[0].clientY; // no jump by the few px it took to tell
+    }
+    e.preventDefault();
+    spring.set(Math.max(0, rubberband(Math.max(0, e.touches[0].clientY - start.y), 400)));
+    const now = spring.value >= PULL_AT;
+    if (now !== armed) { armed = now; ring.classList.toggle('armed', now); if (now) haptic(); }
+  };
+  const end = (e) => {
+    const go = pulling && armed && e.type === 'touchend';
+    if (pulling && !go) spring.to(0);
+    start = null;
+    pulling = false;
+    if (go) refresh();
+  };
+  const refresh = async () => {
+    busy = true;
+    ring.classList.add('busy');
+    ring.style.setProperty('--fill', 70);
+    el.setAttribute('aria-busy', 'true');
+    spring.to(PULL_AT);
+    await Promise.all([refreshAll(), new Promise((r) => setTimeout(r, 600))]); // long enough to be seen
+    el.removeAttribute('aria-busy');
+    spring.onRest = () => { spring.onRest = null; busy = armed = false; ring.classList.remove('busy', 'armed'); };
+    spring.to(0);
+  };
+
+  el.addEventListener('touchstart', (e) => {
+    start = !busy && e.touches.length === 1 && el.scrollTop <= 0 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true });
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+  // A listener that may cancel touches makes the browser wait for it, so it's only there at the top of the list.
+  const listen = () => {
+    const top = el.scrollTop <= 0;
+    if (top === listening) return;
+    listening = top;
+    if (top) el.addEventListener('touchmove', move, { passive: false }); else el.removeEventListener('touchmove', move);
+  };
+  el.addEventListener('scroll', listen, { passive: true });
+  listen();
+}
+
+/** Syncs with the server, then switches to a newer version of Crate if there is one. */
+async function refreshAll() {
+  const limit = (ms) => new Promise((r) => setTimeout(r, ms, 'late'));
+  if (sync.connected && await Promise.race([sync.now(), limit(10_000)]) === 'late') { toast('Still syncing…'); return; }
+  if (sync.status === 'password') { openSync(); return; }
+  if (['offline', 'error'].includes(sync.status)) { toast(syncText()); return; }
+  await Promise.race([updateApp(), limit(10_000)]).catch(() => {});
+}
+
+async function updateApp() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg) return;
+  await reg.update();
+  const next = reg.installing ?? reg.waiting;
+  if (!next) return;
+  await new Promise((resolve) => {
+    const check = () => { if (['activated', 'redundant'].includes(next.state)) resolve(); };
+    next.addEventListener('statechange', check);
+    check();
+  });
+  if (next.state === 'activated' && !sheet.open) location.reload();
+}
+
 // ============ Phone/tablet selection bar ============
 
 function renderSelectBar() {
@@ -1720,6 +1834,7 @@ function bindEvents() {
     if (action === 'sync') openSync();
   });
   bindNav();
+  bindPull();
 
   $('collection').addEventListener('click', (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;
@@ -1829,16 +1944,30 @@ function onKey(e) {
   }
 }
 
+/** The cover above or below: rows end early where a header starts, so go by position rather than by counting. */
+function besideRow(grid, current, step) {
+  const cards = [...grid.querySelectorAll('.card')];
+  const { offsetTop: top, offsetLeft: left } = cards[current];
+  let i = current + step;
+  while (cards[i]?.offsetTop === top) i += step;
+  if (!cards[i]) return current;
+  let best = i;
+  for (const row = cards[i].offsetTop; cards[i]?.offsetTop === row; i += step) {
+    if (Math.abs(cards[i].offsetLeft - left) < Math.abs(cards[best].offsetLeft - left)) best = i;
+  }
+  return best;
+}
+
 function moveSelection(key, extend) {
   const grid = $('collection').querySelector('.grid');
-  const cols = grid && state.view === 'grid'
-    ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
   const current = visible.findIndex((i) => i.id === state.anchor);
   let next = current;
   if (key === 'ArrowLeft') next = current - 1;
   if (key === 'ArrowRight') next = current + 1;
-  if (key === 'ArrowUp') next = current - cols;
-  if (key === 'ArrowDown') next = current < 0 ? 0 : current + cols;
+  if (key === 'ArrowUp' || key === 'ArrowDown') {
+    const step = key === 'ArrowDown' ? 1 : -1;
+    next = current < 0 ? 0 : grid ? besideRow(grid, current, step) : current + step;
+  }
   if (state.view === 'list' && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
   next = Math.max(0, Math.min(visible.length - 1, next));
   const id = visible[next].id;
