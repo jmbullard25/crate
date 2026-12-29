@@ -245,7 +245,12 @@ enum DiscogsImport {
 
         let customFields = header.filter { $0.hasPrefix("Collection ") && !ownFields.contains($0) }
 
-        let alreadyImported = Set(existing.compactMap(importKey))
+        // A wantlist export has the release but no collection folder. Its rows go on the wishlist, once per release:
+        // they have no copy to tell apart, and one that's since been bought shouldn't come back as wanted.
+        let isWantlist = header.contains("release_id") && !header.contains("CollectionFolder")
+        func key(_ item: MediaItem) -> String? { isWantlist ? item.discogsID.map(String.init) : importKey(item) }
+
+        var alreadyImported = Set(existing.compactMap(key))
         var items: [MediaItem] = []
         var skipped = 0
 
@@ -274,16 +279,17 @@ enum DiscogsImport {
             item.discogsID = Int(field("release_id"))
             if let date = dateFormatter.date(from: field("Date Added")) { item.dateAdded = date }
 
-            var notes = [field("Collection Notes")]
+            var notes = [field("Collection Notes").isEmpty ? field("Notes") : field("Collection Notes")]
             if ["No Cover", "Generic"].contains(sleeve) { notes.append("Sleeve: \(sleeve)") }
             for name in customFields where !field(name).isEmpty {
                 notes.append("\(name.dropFirst("Collection ".count)): \(field(name))")
             }
             item.notes = notes.filter { !$0.isEmpty }.joined(separator: "\n")
 
-            if let key = importKey(item), alreadyImported.contains(key) {
-                skipped += 1
-                continue
+            item.isWishlist = isWantlist
+            if let key = key(item) {
+                if alreadyImported.contains(key) { skipped += 1; continue }
+                if isWantlist { alreadyImported.insert(key) }
             }
             items.append(item)
         }

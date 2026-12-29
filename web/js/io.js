@@ -216,7 +216,11 @@ export function parseDiscogs(text, existing) {
   }
   const col = Object.fromEntries(header.map((h, i) => [h, i]));
   const customFields = header.filter((h) => h.startsWith('Collection ') && !DISCOGS_OWN_FIELDS.includes(h));
-  const seen = new Set(existing.map(importKey).filter(Boolean));
+  // A wantlist export has the release but no collection folder. Its rows go on the wishlist, once per release:
+  // they have no copy to tell apart, and one that's since been bought shouldn't come back as wanted.
+  const isWantlist = header.includes('release_id') && !header.includes('CollectionFolder');
+  const keyOf = isWantlist ? (i) => i.discogsID : importKey;
+  const seen = new Set(existing.map(keyOf).filter(Boolean));
   const items = [];
   let skipped = 0;
 
@@ -229,7 +233,7 @@ export function parseDiscogs(text, existing) {
     const added = new Date(f('Date Added').replace(' ', 'T'));
     const folder = f('CollectionFolder');
     const notes = [
-      f('Collection Notes'),
+      f('Collection Notes') || f('Notes'),
       ['No Cover', 'Generic'].includes(sleeve) && `Sleeve: ${sleeve}`,
       ...customFields.map((h) => f(h) && `${h.slice('Collection '.length)}: ${f(h)}`),
     ].filter(Boolean).join('\n');
@@ -247,10 +251,11 @@ export function parseDiscogs(text, existing) {
       location: folder === 'Uncategorized' ? '' : folder, // Discogs' folder for anything not filed
       rating: parseInt(f('Rating'), 10) || 0,
       discogsID: parseInt(f('release_id'), 10) || null,
+      isWishlist: isWantlist,
       dateAdded: isNaN(added) ? new Date().toISOString() : added.toISOString(),
       notes,
     });
-    const key = importKey(item);
+    const key = keyOf(item);
     if (key && seen.has(key)) { skipped++; continue; }
     if (key) seen.add(key);
     items.push(item);
