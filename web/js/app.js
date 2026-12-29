@@ -107,7 +107,9 @@ function renderToolbar() {
 }
 
 function renderCollection() {
-  visible = store.query(state.section, state.query, currentSort());
+  const sort = currentSort();
+  visible = store.query(state.section, state.query, sort);
+  const groups = groupsOf(visible, sort);
   const el = $('collection');
   el.classList.toggle('selecting', state.selecting);
 
@@ -115,15 +117,35 @@ function renderCollection() {
   if (!visible.length) { el.innerHTML = emptyHTML(); return; }
 
   if (state.view === 'grid') {
-    el.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true" aria-label="${esc(sectionName(state.section))}">${visible.map(cardHTML).join('')}</div>`;
+    el.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true" aria-label="${esc(sectionName(state.section))}">${groupedHTML(groups, cardHTML)}</div>`;
   } else if (isNarrow()) {
-    el.innerHTML = `<div class="rows" role="listbox" aria-multiselectable="true">${visible.map(rowHTML).join('')}</div>`;
+    el.innerHTML = `<div class="rows" role="listbox" aria-multiselectable="true">${groupedHTML(groups, rowHTML)}</div>`;
   } else {
-    el.innerHTML = tableHTML();
+    el.innerHTML = tableHTML(groups);
   }
   observeArtwork(el);
   hideFlipSource();
 }
+
+/** Splits sorted items where the sort has headers, such as one for each console. A lone group gets no header. */
+function groupsOf(items, sort) {
+  const { group } = SORTS[sort];
+  if (!group) return [{ items }];
+  const groups = [];
+  let last;
+  for (const item of items) {
+    const name = group(item), key = name.toLowerCase();
+    if (key !== last) groups.push({ name, items: [] });
+    last = key;
+    groups.at(-1).items.push(item);
+  }
+  return groups.length > 1 ? groups : [{ items }];
+}
+
+const groupHeadHTML = (g) => `<span class="name">${esc(g.name)}</span><span class="count">${g.items.length.toLocaleString()}</span>`;
+
+const groupedHTML = (groups, itemHTML) => groups.map((g) => (g.name == null ? g.items.map(itemHTML).join('')
+  : `<div class="group" role="group" aria-label="${esc(g.name)}"><div class="group-head" aria-hidden="true">${groupHeadHTML(g)}</div>${g.items.map(itemHTML).join('')}</div>`)).join('');
 
 function cardHTML(item) {
   return `<div class="card" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}" tabindex="-1">
@@ -166,12 +188,12 @@ const COLUMNS = [
   { key: 'dateAdded', label: 'Added', sort: 'dateAdded', cls: 'c-added' },
 ];
 
-function tableHTML() {
+function tableHTML(groups) {
   const sorts = sortsHere(), sort = currentSort(sorts);
   const columns = sorts.includes('artist') ? COLUMNS : COLUMNS.map((c) => (c.key === 'artist' ? { ...c, label: 'Console', sort: 'console' } : c));
   const head = columns.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${sort === c.sort ? `aria-sort="${c.sort === 'dateAdded' ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
   const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const rows = visible.map((i) => {
+  const rowOf = (i) => {
     const f = FORMATS[i.format];
     return `<tr data-id="${i.id}" aria-selected="${state.selection.has(i.id)}">
       <td>${artHTML(i, { small: true })}</td>
@@ -184,8 +206,10 @@ function tableHTML() {
       <td class="muted c-shelf">${esc(i.location)}</td>
       <td class="muted c-added">${dateFmt.format(new Date(i.dateAdded))}</td>
     </tr>`;
-  }).join('');
-  return `<table class="table" role="grid" aria-multiselectable="true"><thead><tr><th aria-label="Artwork"></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  };
+  // Five columns are always there; the rest hide on smaller windows, and spanning those would leave a gap.
+  const body = groups.map((g) => `<tbody>${g.name == null ? '' : `<tr class="group-row"><th scope="rowgroup" colspan="5"><span class="group-head">${groupHeadHTML(g)}</span></th></tr>`}${g.items.map(rowOf).join('')}</tbody>`).join('');
+  return `<table class="table" role="grid" aria-multiselectable="true"><thead><tr><th aria-label="Artwork"></th>${head}</tr></thead>${body}</table>`;
 }
 
 function emptyHTML() {
@@ -1920,16 +1944,30 @@ function onKey(e) {
   }
 }
 
+/** The cover above or below: rows end early where a header starts, so go by position rather than by counting. */
+function besideRow(grid, current, step) {
+  const cards = [...grid.querySelectorAll('.card')];
+  const { offsetTop: top, offsetLeft: left } = cards[current];
+  let i = current + step;
+  while (cards[i]?.offsetTop === top) i += step;
+  if (!cards[i]) return current;
+  let best = i;
+  for (const row = cards[i].offsetTop; cards[i]?.offsetTop === row; i += step) {
+    if (Math.abs(cards[i].offsetLeft - left) < Math.abs(cards[best].offsetLeft - left)) best = i;
+  }
+  return best;
+}
+
 function moveSelection(key, extend) {
   const grid = $('collection').querySelector('.grid');
-  const cols = grid && state.view === 'grid'
-    ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
   const current = visible.findIndex((i) => i.id === state.anchor);
   let next = current;
   if (key === 'ArrowLeft') next = current - 1;
   if (key === 'ArrowRight') next = current + 1;
-  if (key === 'ArrowUp') next = current - cols;
-  if (key === 'ArrowDown') next = current < 0 ? 0 : current + cols;
+  if (key === 'ArrowUp' || key === 'ArrowDown') {
+    const step = key === 'ArrowDown' ? 1 : -1;
+    next = current < 0 ? 0 : grid ? besideRow(grid, current, step) : current + step;
+  }
   if (state.view === 'list' && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
   next = Math.max(0, Math.min(visible.length - 1, next));
   const id = visible[next].id;

@@ -84,11 +84,13 @@ export function sortKey(s) {
 
 export const SORTS = {
   artist:    { name: 'Artist',     cmp: (a, b) => cmpStr(sortKey(a.artist), sortKey(b.artist)) || cmpStr(sortKey(a.title), sortKey(b.title)) },
-  // Games first, together by console; everything else after them, by artist.
-  console:   { name: 'Console',    cmp: (a, b) => !!FORMATS[b.format].game - !!FORMATS[a.format].game || SORTS.artist.cmp(a, b) },
+  // Games first, together by console; everything else after them, by format. `group` names the header an item goes under.
+  console:   { name: 'Console',    cmp: (a, b) => { const g = !!FORMATS[a.format].game; return !!FORMATS[b.format].game - g || SORTS[g ? 'artist' : 'format'].cmp(a, b); },
+               group: (i) => (FORMATS[i.format].game ? i.artist.trim() || 'No Console' : FORMATS[i.format].name) },
   title:     { name: 'Title',      cmp: (a, b) => cmpStr(sortKey(a.title), sortKey(b.title)) },
   year:      { name: 'Year',       cmp: (a, b) => (a.year || 0) - (b.year || 0) || SORTS.artist.cmp(a, b) },
-  format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b) },
+  format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b),
+               group: (i) => FORMATS[i.format].name },
   dateAdded: { name: 'Date Added', cmp: (a, b) => (b.dateAdded > a.dateAdded ? 1 : b.dateAdded < a.dateAdded ? -1 : 0) },
 };
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
