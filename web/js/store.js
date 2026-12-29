@@ -1,10 +1,18 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
+import { downscaleImage } from './io.js';
 import { FORMAT_KEYS, inSection, matches, newID, normalize, SORTS } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
 const undoStack = [];
+
+// The grid and lists show small copies of the covers: decoding the full ones makes scrolling stutter.
+const THUMB = 480; // px, enough for the largest card on a 2x screen
+const thumbURLs = new Map(); // id -> object URL
+const unreadable = new Set(); // ids whose cover can't be made smaller
+const coverChanges = new Map(); // id -> how often its cover changed, to notice when that happens meanwhile
+let preparing = null, prepareAgain = false;
 
 export const store = {
   items: [],
@@ -79,7 +87,7 @@ export const store = {
     await db.deleteItems([...ids]);
     if (!silent) {
       pushUndo(removed.length === 1 ? `Deleted “${removed[0].title || 'Untitled'}”` : `Deleted ${removed.length} items`,
-        () => this.add(removed), () => removed.filter((i) => i.hasArtwork).forEach((i) => db.deleteArtwork(i.id)));
+        () => this.add(removed), () => removed.filter((i) => i.hasArtwork).forEach((i) => saveArtwork(i.id, null)));
     }
   },
 
@@ -89,7 +97,7 @@ export const store = {
     const copy = { ...src, id: newID(), dateAdded: new Date().toISOString() };
     if (src.hasArtwork) {
       const blob = await db.getArtwork(src.id);
-      if (blob) await db.putArtwork(copy.id, blob); else copy.hasArtwork = false;
+      if (blob) await saveArtwork(copy.id, blob); else copy.hasArtwork = false;
     }
     await this.add([copy]);
     return copy.id;
@@ -109,17 +117,45 @@ export const store = {
 
   cachedArtworkURL(id) { return artworkURLs.get(id) ?? null; },
 
+  /** A small copy of the cover, for the grid and lists; the cover itself until prepareThumbs has made one. */
+  async thumbURL(item) {
+    if (!item.hasArtwork) return null;
+    const { id } = item;
+    if (!thumbURLs.has(id)) {
+      const change = coverChanges.get(id);
+      const blob = await db.getThumb(id).catch(() => null);
+      if (blob && change === coverChanges.get(id)) keepThumb(id, blob);
+    }
+    return thumbURLs.get(id) ?? this.artworkURL(item);
+  },
+
+  cachedThumbURL(id) { return thumbURLs.get(id) ?? null; },
+
+  /** Makes missing small covers one by one, each time waiting for `quiet` first. Calls `made(id)` for each. */
+  prepareThumbs(quiet, made) {
+    prepareAgain = true;
+    return preparing ??= (async () => {
+      while (prepareAgain) {
+        prepareAgain = false;
+        const have = new Set(await db.allThumbKeys());
+        for (const { id, hasArtwork } of [...this.items]) {
+          if (!hasArtwork || have.has(id) || unreadable.has(id)) continue;
+          await quiet();
+          if (await makeThumb(id)) made(id);
+        }
+      }
+    })().catch((e) => console.warn('Crate: small covers', e)).finally(() => { preparing = null; });
+  },
+
   async setArtwork(id, blob) {
-    const old = artworkURLs.get(id);
-    if (old) { URL.revokeObjectURL(old); artworkURLs.delete(id); }
-    if (blob) await db.putArtwork(id, blob); else await db.deleteArtwork(id);
+    await saveArtwork(id, blob);
     this.journal?.coverChanged(id);
     await this.update(id, { hasArtwork: !!blob });
   },
 
   getArtworkBlob: (id) => db.getArtwork(id),
   /** Stores artwork for an item that's about to be added (no item update). */
-  putArtworkBlob: (id, blob) => db.putArtwork(id, blob),
+  putArtworkBlob: (id, blob) => saveArtwork(id, blob),
 
   artworkKeys: () => db.allArtworkKeys(),
 
@@ -145,7 +181,7 @@ export const store = {
       const old = item.id;
       const id = renames.get(old);
       const blob = item.hasArtwork && await db.getArtwork(old);
-      if (blob) await db.putArtwork(id, blob);
+      if (blob) await saveArtwork(id, blob);
       await this.dropArtwork(old);
       item.id = id;
       await db.putItems([item]);
@@ -154,11 +190,7 @@ export const store = {
     emit({ remote: true });
   },
 
-  async dropArtwork(id) {
-    await db.deleteArtwork(id);
-    const url = artworkURLs.get(id);
-    if (url) { URL.revokeObjectURL(url); artworkURLs.delete(id); }
-  },
+  dropArtwork: (id) => saveArtwork(id, null),
 
   coversArrived(ids) { emit({ remote: true, covers: ids }); },
 
@@ -173,6 +205,40 @@ export const store = {
     return entry.label;
   },
 };
+
+/** Every cover change goes through here, so that no old copy of it stays around. */
+async function saveArtwork(id, blob) {
+  forgetCover(id);
+  if (blob) await db.putArtwork(id, blob); else await db.deleteArtwork(id);
+  await db.deleteThumb(id).catch(() => {});
+  forgetCover(id); // again, for anything that read the old cover while this was saving
+}
+
+function forgetCover(id) {
+  for (const urls of [artworkURLs, thumbURLs]) {
+    if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
+    urls.delete(id);
+  }
+  unreadable.delete(id);
+  coverChanges.set(id, (coverChanges.get(id) ?? 0) + 1);
+}
+
+function keepThumb(id, blob) {
+  if (!thumbURLs.has(id)) thumbURLs.set(id, URL.createObjectURL(blob));
+}
+
+async function makeThumb(id) {
+  const change = coverChanges.get(id);
+  const cover = await db.getArtwork(id);
+  if (!cover) return false;
+  const thumb = await downscaleImage(cover, THUMB, cover.type === 'image/png' ? 'image/png' : 'image/jpeg').catch(() => null);
+  if (change !== coverChanges.get(id)) { prepareAgain = true; return false; }
+  if (!thumb) { unreadable.add(id); return false; }
+  await db.putThumb(id, thumb);
+  if (change !== coverChanges.get(id)) { await db.deleteThumb(id); prepareAgain = true; return false; }
+  keepThumb(id, thumb);
+  return true;
+}
 
 function pushUndo(label, undo, finalize) {
   const entry = { label, undo };

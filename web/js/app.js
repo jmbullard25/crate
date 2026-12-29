@@ -47,12 +47,15 @@ let visible = []; // items currently shown, in display order
 
 // The cover sits in a square slot; tall formats (tapes, VHS, DVD) keep their real shape inside it,
 // bottom-aligned like cases on a shelf, so rows and titles still line up.
-function artHTML(item, { small = false, extra = '' } = {}) {
+function artHTML(item, { small = false, full = false, extra = '' } = {}) {
   const f = FORMATS[item.format];
-  const cached = item.hasArtwork ? store.cachedArtworkURL(item.id) : null;
-  const img = item.hasArtwork
-    ? (cached ? `<img src="${cached}" class="loaded" alt="">` : `<img data-art="${item.id}" alt="">`)
-    : '';
+  let img = '';
+  if (item.hasArtwork) {
+    // Whichever size is at hand shows until the right one has loaded (see loadArt).
+    const done = full ? store.cachedArtworkURL(item.id) : store.cachedThumbURL(item.id);
+    const src = done ?? store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id);
+    img = `<img${src ? ` src="${src}" class="loaded"` : ''}${done ? '' : ` data-art="${item.id}"${full ? ' data-full' : ''}`} alt="">`;
+  }
   return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
 }
 
@@ -206,24 +209,55 @@ function emptyHTML() {
   return `<div class="empty"><div>${icon(msg[0])}<h2>${msg[1]}</h2><p>${msg[2]}</p></div></div>`;
 }
 
-// Artwork loads lazily as cards scroll into view.
-const artObserver = new IntersectionObserver((entries) => {
+// Artwork loads lazily, well before cards scroll into view. The margin only works with the scroller itself as root.
+const onArtNear = (entries, observer) => {
   for (const e of entries) {
     if (!e.isIntersecting) continue;
-    artObserver.unobserve(e.target);
-    const img = e.target;
-    const item = store.get(img.dataset.art);
-    if (!item) continue;
-    store.artworkURL(item).then((url) => {
-      if (!url) return;
-      img.onload = () => img.classList.add('loaded');
-      img.src = url;
-    });
+    observer.unobserve(e.target);
+    loadArt(e.target);
   }
-}, { rootMargin: '400px' });
+};
+const collectionArt = new IntersectionObserver(onArtNear, { root: $('collection'), rootMargin: '1500px 0px' });
+const otherArt = new IntersectionObserver(onArtNear);
+
+async function loadArt(img) {
+  const item = store.get(img.dataset.art);
+  if (!item) return;
+  try {
+    const url = await ('full' in img.dataset ? store.artworkURL(item) : store.thumbURL(item));
+    if (!url) return;
+    // Decode before showing it, so that it doesn't hold up a frame or blank out the small copy.
+    const ready = new Image();
+    ready.src = url;
+    await ready.decode();
+    img.src = url;
+    img.removeAttribute('data-art');
+    img.classList.add('loaded');
+  } catch { /* unreadable, or replaced meanwhile: the placeholder or small copy stays */ }
+}
+
+let lastScroll = 0, preparing;
+
+/** Resolves when the browser is idle and nobody is scrolling. */
+async function quiet() {
+  do {
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    if (window.requestIdleCallback) await new Promise((resolve) => { requestIdleCallback(resolve, { timeout: 1000 }); });
+  } while (performance.now() - lastScroll < 500);
+}
+
+/** Makes the small covers that are missing, and swaps them in for the full ones on show. */
+function prepareThumbs() {
+  clearTimeout(preparing);
+  preparing = setTimeout(() => store.prepareThumbs(quiet, (id) => {
+    const img = $('collection').querySelector(`[data-id="${CSS.escape(id)}"] .art img.loaded`);
+    if (img) { img.dataset.art = id; loadArt(img); }
+  }), 1000);
+}
 
 function observeArtwork(root) {
-  for (const img of root.querySelectorAll('img[data-art]')) artObserver.observe(img);
+  const observer = root === $('collection') ? collectionArt : otherArt;
+  for (const img of root.querySelectorAll('img[data-art]')) observer.observe(img);
 }
 
 /** Re-render a single item in place (keeps scroll position and avoids re-sorting while editing). */
@@ -285,7 +319,7 @@ function detailHTML(item) {
   return `<div class="detail" data-detail="${item.id}">
     <div class="detail-side">
     <div class="cover" data-cover>
-      ${artHTML(item)}
+      ${artHTML(item, { full: true })}
       ${item.hasArtwork ? '' : `<span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
       <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`}
     </div>
@@ -412,7 +446,7 @@ function bindDetail(root, id) {
     store.update(id, { [field]: value });
     if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
       const item = store.get(id);
-      detail.querySelector('[data-cover] .slot').outerHTML = artHTML(item);
+      detail.querySelector('[data-cover] .slot').outerHTML = artHTML(item, { full: true });
       detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
       observeArtwork(detail);
       refreshTracks(id);
@@ -494,7 +528,7 @@ async function setArtworkFromFile(id, file) {
 function refreshDetailCover(id) {
   for (const d of document.querySelectorAll(`[data-detail="${CSS.escape(id)}"]`)) {
     const cover = d.querySelector('[data-cover]');
-    cover.innerHTML = artHTML(store.get(id));
+    cover.innerHTML = artHTML(store.get(id), { full: true });
     observeArtwork(cover);
   }
 }
@@ -1069,7 +1103,7 @@ function paintFlipFront() {
   const item = store.get(flip.id);
   if (!item) return;
   // Decode straight away: a blank first frame would show as a flicker.
-  $('flip-front').innerHTML = artHTML(item).replace('<img ', '<img decoding="sync" ');
+  $('flip-front').innerHTML = artHTML(item, { full: true }).replace('<img ', '<img decoding="sync" ');
   observeArtwork($('flip-front'));
 }
 
@@ -1699,6 +1733,7 @@ function bindEvents() {
 
   // Translucent toolbar: only show its edge once content scrolls beneath it.
   $('collection').addEventListener('scroll', () => {
+    lastScroll = performance.now();
     $('toolbar').classList.toggle('scrolled', $('collection').scrollTop > 2);
   }, { passive: true });
   new ResizeObserver(([entry]) => {
@@ -1735,6 +1770,7 @@ function bindEvents() {
 
   store.subscribe((detail) => {
     if (detail.undo) return;
+    prepareThumbs();
     if (detail.remote) { onRemoteChange(detail); return; }
     if (detail.id) {
       refreshItem(detail.id);
@@ -1843,6 +1879,7 @@ async function boot() {
     if (status === 'password') toast('Your server’s password changed', 'Sign In', () => openSync());
   });
   if (store.ready) {
+    prepareThumbs();
     sync.start().then(() => {
       // A new device: offer to connect straight away. Afterwards it's in the ⋯ menu.
       if (sync.status === 'available' && !localStorage.getItem('crate.syncOffered')) {
