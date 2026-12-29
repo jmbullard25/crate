@@ -155,6 +155,12 @@ class FakeDiscogs(BaseHTTPRequestHandler):
             status, headers = 302, {"Location": "musics://x"}
         elif self.path.startswith("/img/"):
             status, body = 200, JPEG
+        elif self.path.startswith("/shop?upc="):
+            code = self.path.removeprefix("/shop?upc=")
+            if code == "883929247318":
+                status, body = 200, json.dumps({"code": "OK", "items": [{"title": "Film (DVD)", "category": "Media", "offers": []}, {"title": ""}]}).encode()
+            elif code == "12345670":
+                status, body = 429, b'{"code": "EXCEED_LIMIT"}'
         elif self.headers.get("Authorization") != f"Discogs token={TOKEN}":
             status = 401
         elif self.path == "/oauth/identity":
@@ -164,6 +170,9 @@ class FakeDiscogs(BaseHTTPRequestHandler):
                       {"type": "primary", "uri": here + "/img/front", "uri150": here + "/img/front150"},
                       {"type": "secondary", "uri": "http://evil.example/x"}]
             status, body = 200, json.dumps({"images": images, "tracklist": TRACKLIST}).encode()
+        elif self.path.startswith("/database/search?type=release&barcode="):
+            found = [{"id": 7, "title": "A - B", "year": "1982", "format": ["CD"], "label": ["L", "M"], "catno": "C1"}, {"title": "no id"}]
+            status, body = 200, json.dumps({"results": found if "=0042100005264&" in self.path else []}).encode()
         elif self.path == "/releases/8":
             status, headers = 302, {"Location": here + "/img/stolen"}
         elif self.path == "/releases/9":
@@ -214,6 +223,28 @@ class DiscogsTest(Base):
         self.assertEqual(self.call("GET", "/api/apple-music?album=x")[0], 400)
         self.assertEqual(self.call("GET", "/api/apple-music?term=phone")[0], 502)
         self.assertEqual(self.call("GET", "/api/apple-music?term=")[0], 400)
+
+    def test_barcode(self):
+        path = "/api/discogs/barcode/042100005264"
+        self.assertEqual(self.call("GET", path, password=None)[0], 401)
+        self.assertEqual(self.call("GET", path)[0], 403)
+        self.call("PUT", "/api/discogs", {"token": TOKEN})
+        self.assertEqual(self.call("GET", path), (200, {"results": [
+            {"id": 7, "title": "A - B", "year": "1982", "country": "", "catno": "C1", "thumb": "", "format": ["CD"], "genre": [], "style": [], "label": "L"}]}))
+        self.assertEqual(self.call("GET", "/api/discogs/barcode/5099902988023"), (200, {"results": []}))
+        self.assertEqual(self.call("GET", "/api/discogs/barcode/12")[0], 404)
+
+    def test_products(self):
+        self.server.RequestHandlerClass.products.URL = self.discogs.API + "/shop"
+        self.assertEqual(self.call("GET", "/api/products/883929247318", password=None)[0], 401)
+        for _ in range(2):
+            self.assertEqual(self.call("GET", "/api/products/883929247318"), (200, {"products": [{"title": "Film (DVD)", "category": "Media"}]}))
+        self.assertEqual(len(FakeDiscogs.seen), 1)  # the second answer was kept
+        self.assertIsNone(FakeDiscogs.seen[0][1])
+        self.assertEqual(self.call("GET", "/api/products/042100005264"), (200, {"products": []}))
+        status, body = self.call("GET", "/api/products/12345670")
+        self.assertEqual(status, 503)
+        self.assertIn("used up", body["error"])
 
     def test_covers(self):
         self.call("PUT", "/api/discogs", {"token": TOKEN})

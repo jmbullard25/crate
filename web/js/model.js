@@ -82,16 +82,29 @@ export function sortKey(s) {
   return lower;
 }
 
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+
+/** `group` names the header an item goes under; sorts without it have no headers. */
 export const SORTS = {
   artist:    { name: 'Artist',     cmp: (a, b) => cmpStr(sortKey(a.artist), sortKey(b.artist)) || cmpStr(sortKey(a.title), sortKey(b.title)) },
-  // Games first, together by console; everything else after them, by format. `group` names the header an item goes under.
+  // Games first, together by console; everything else after them, by format.
   console:   { name: 'Console',    cmp: (a, b) => { const g = !!FORMATS[a.format].game; return !!FORMATS[b.format].game - g || SORTS[g ? 'artist' : 'format'].cmp(a, b); },
                group: (i) => (FORMATS[i.format].game ? i.artist.trim() || 'No Console' : FORMATS[i.format].name) },
+  // The same for music and its genres. Music without a genre follows the rest of the music.
+  genre:     { name: 'Genre',      cmp: (a, b) => {
+                 const m = kindOf(a.format) === 'music';
+                 if (m !== (kindOf(b.format) === 'music')) return m ? -1 : 1;
+                 if (!m) return SORTS.format.cmp(a, b);
+                 return !a.genre.trim() - !b.genre.trim() || cmpStr(a.genre.trim(), b.genre.trim()) || SORTS.artist.cmp(a, b);
+               },
+               group: (i) => (kindOf(i.format) === 'music' ? i.genre.trim() || 'No Genre' : FORMATS[i.format].name) },
   title:     { name: 'Title',      cmp: (a, b) => cmpStr(sortKey(a.title), sortKey(b.title)) },
-  year:      { name: 'Year',       cmp: (a, b) => (a.year || 0) - (b.year || 0) || SORTS.artist.cmp(a, b) },
+  year:      { name: 'Year',       cmp: (a, b) => (a.year || Infinity) - (b.year || Infinity) || SORTS.artist.cmp(a, b),
+               group: (i) => (i.year ? `${Math.floor(i.year / 10) * 10}s` : 'No Year') },
   format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b),
                group: (i) => FORMATS[i.format].name },
-  dateAdded: { name: 'Date Added', cmp: (a, b) => (b.dateAdded > a.dateAdded ? 1 : b.dateAdded < a.dateAdded ? -1 : 0) },
+  dateAdded: { name: 'Date Added', cmp: (a, b) => (b.dateAdded > a.dateAdded ? 1 : b.dateAdded < a.dateAdded ? -1 : 0),
+               group: (i) => monthFmt.format(new Date(i.dateAdded)) },
 };
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function cmpStr(a, b) { return collator.compare(a, b); }
@@ -111,8 +124,40 @@ export const SECTIONS = {
   wishlist:  { name: 'Wishlist',       icon: 'sparkle' },
 };
 
-/** section is 'all' | 'recent' | 'favorites' | 'wishlist' | 'format:<key>' | 'shelf:<name>' */
+/** 'game' | 'video' | 'music' | 'other' */
+export function kindOf(format) {
+  const f = FORMATS[format];
+  return f.game ? 'game' : f.video ? 'video' : format === 'other' ? 'other' : 'music';
+}
+
+/** What a format is divided into in the sidebar: music by genre, games and hardware by console. */
+export const DIVISIONS = {
+  music: { field: 'genre', none: 'No Genre' },
+  game:  { field: 'artist', none: 'No Console' },
+};
+export const divisionOf = (format) => DIVISIONS[kindOf(format)] ?? null;
+export const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** 'in:vinyl:Rock/Pop' → {format: 'vinyl', name: 'Rock/Pop', field, none}. An empty name is everything without one. */
+export function parseDivision(section) {
+  const [, format, name] = section.match(/^in:(\w+):(.*)$/s) ?? [];
+  const division = FORMATS[format] && divisionOf(format);
+  return division ? { format, name, ...division } : null;
+}
+
+/** 'lib:wishlist:vinyl' → {base: 'wishlist', format: 'vinyl'}: one format within a part of the library. */
+export function parseLibrary(section) {
+  const [, base, format] = section.match(/^lib:(\w+):(\w+)$/) ?? [];
+  return SECTIONS[base] && FORMATS[format] ? { base, format } : null;
+}
+
+/** The format a section is limited to, if any. */
+export const formatOf = (section) => (section.startsWith('format:') ? section.slice(7) : (parseDivision(section) ?? parseLibrary(section))?.format ?? null);
+
+/** section is 'all' | 'recent' | 'favorites' | 'wishlist' | 'format:<key>' | 'in:<format>:<genre or console>' | 'lib:<one of the first four>:<format>' | 'shelf:<name>' */
 export function inSection(item, section) {
+  const part = parseLibrary(section);
+  if (part) return item.format === part.format && inSection(item, part.base);
   const cutoff = Date.now() - 30 * 864e5;
   if (section === 'wishlist') return item.isWishlist;
   if (section === 'favorites') return item.isFavorite;
@@ -121,6 +166,10 @@ export function inSection(item, section) {
   if (section === 'recent') return Date.parse(item.dateAdded) >= cutoff;
   if (section.startsWith('format:')) return item.format === section.slice(7);
   if (section.startsWith('shelf:')) return item.location === section.slice(6);
+  if (section.startsWith('in:')) {
+    const d = parseDivision(section);
+    return !!d && item.format === d.format && sameName(item[d.field], d.name);
+  }
   return true;
 }
 
@@ -128,7 +177,22 @@ export function sectionName(section) {
   if (SECTIONS[section]) return SECTIONS[section].name;
   if (section.startsWith('format:')) return FORMATS[section.slice(7)]?.name ?? 'Format';
   if (section.startsWith('shelf:')) return section.slice(6);
+  const d = parseDivision(section);
+  if (d) return d.name || d.none;
+  const part = parseLibrary(section);
+  if (part) return FORMATS[part.format].name;
   return 'All Items';
+}
+
+/**
+ * How a section is laid out: {cmp, group, always}. The library's own lists mix formats, so each format gets a header
+ * there, even a lone one (`always`), with the chosen order inside it. Sorts that are about a grouping keep their own.
+ */
+export function arrangement(section, sort) {
+  const { cmp, group } = SORTS[sort];
+  if (!SECTIONS[section]) return { cmp, group };
+  if (['genre', 'console', 'format'].includes(sort)) return { cmp, group, always: true };
+  return { cmp: (a, b) => FORMAT_KEYS.indexOf(a.format) - FORMAT_KEYS.indexOf(b.format) || cmp(a, b), group: SORTS.format.group, always: true };
 }
 
 export function displayTitle(item) { return item.title || 'Untitled'; }

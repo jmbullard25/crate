@@ -1,11 +1,13 @@
 import { icon } from './icons.js';
-import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, hasTracks, inSection, newItem, SECTIONS, sectionName, SORTS, trackList } from './model.js';
+import { arrangement, CONDITIONS, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, newItem, parseDivision, parseLibrary, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
 import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
+import { barcodeKey, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { readPhoto, startCamera } from './scanner.js';
 
 // ============ State ============
 
@@ -16,6 +18,7 @@ const state = {
   sort: SORTS[prefs.sort] ? prefs.sort : 'artist',
   view: prefs.view === 'list' ? 'list' : 'grid',
   inspector: prefs.summaryPanel === true, // collection summary beside the covers (large screens)
+  expanded: new Set(Array.isArray(prefs.expanded) ? prefs.expanded : []), // formats opened up in the sidebar
   selection: new Set(),
   anchor: null,
   selecting: false, // phone/tablet multi-select mode
@@ -27,7 +30,7 @@ function loadPrefs() {
 function savePrefs() {
   try {
     localStorage.setItem('crate.prefs', JSON.stringify({
-      section: state.section, sort: state.sort, view: state.view, summaryPanel: state.inspector,
+      section: state.section, sort: state.sort, view: state.view, summaryPanel: state.inspector, expanded: [...state.expanded],
     }));
   } catch { /* private mode — fine */ }
 }
@@ -54,7 +57,9 @@ function artHTML(item, { small = false, full = false, extra = '' } = {}) {
     // Whichever size is at hand shows until the right one has loaded (see loadArt).
     const done = full ? store.cachedArtworkURL(item.id) : store.cachedThumbURL(item.id);
     const src = done ?? store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id);
-    img = `<img${src ? ` src="${src}" class="loaded"` : ''}${done ? '' : ` data-art="${item.id}"${full ? ' data-full' : ''}`} alt="">`;
+    // Safari throws away decoded covers once they're off screen, and shows a gap while it decodes them again,
+    // unless told to do that at once. The small ones take about a millisecond.
+    img = `<img${full ? '' : ' decoding="sync"'}${src ? ` src="${src}" class="loaded"` : ''}${done ? '' : ` data-art="${item.id}"${full ? ' data-full' : ''}`} alt="">`;
   }
   return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
 }
@@ -69,15 +74,43 @@ function renderSidebar() {
     <button class="side-item" data-section="${esc(section)}" aria-current="${state.section === section}" style="${tint ? `--tint:${tint}` : ''}">
       ${icon(iconName)}<span class="name">${esc(name)}</span><span class="count">${store.count(section).toLocaleString()}</span>
     </button>`;
+  // A row with more inside: its name opens all of it, the arrow shows or hides the parts.
+  const parentRow = (section, name, iconName, tint, { key, what, parts }) => {
+    if (!parts.length) return row(section, name, iconName, tint);
+    const open = state.expanded.has(key);
+    const label = esc(`${name}: ${what}`);
+    return `<div class="side-parent" data-section="${section}" style="${tint ? `--tint:${tint}` : ''}">
+        <button class="side-item" aria-current="${state.section === section}">${icon(iconName)}<span class="name">${esc(name)}</span></button>
+        <button class="side-toggle" data-expand="${key}" aria-expanded="${open}" aria-controls="side-sub-${key}" aria-label="${label}">${icon('chevronDown')}</button>
+        <span class="count">${store.count(section).toLocaleString()}</span>
+      </div>
+      <div class="side-sub${open ? ' open' : ''}" id="side-sub-${key}" role="group" aria-label="${label}"><div>${parts.map((p) =>
+        `<button class="side-item" data-section="${esc(p.section)}" title="${esc(p.name)}" aria-current="${p.current}">
+          <span class="name">${esc(p.name)}</span><span class="count">${p.count.toLocaleString()}</span></button>`).join('')}</div></div>`;
+  };
+  const libraryRow = (key, tint) => parentRow(key, SECTIONS[key].name, SECTIONS[key].icon, tint, {
+    key, what: 'formats',
+    parts: store.formatsIn(key).map(({ format, count }) => {
+      const section = `lib:${key}:${format}`;
+      return { section, name: FORMATS[format].name, count, current: state.section === section };
+    }),
+  });
+  const here = parseDivision(state.section);
+  const formatRow = (f) => parentRow(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint, {
+    key: f, what: kindOf(f) === 'game' ? 'consoles' : 'genres',
+    parts: store.divisions(f).map(({ name, count }) => ({
+      section: `in:${f}:${name}`, name: name || divisionOf(f).none, count, current: here?.format === f && sameName(here.name, name),
+    })),
+  });
   let html = `<div class="side-heading">Library</div>
-    ${row('all', 'All Items', 'stack')}
-    ${row('recent', 'Recently Added', 'clock')}
-    ${row('favorites', 'Favorites', 'heart', 'var(--pink)')}
-    ${row('wishlist', 'Wishlist', 'sparkle', 'var(--orange)')}`;
+    ${libraryRow('all')}
+    ${libraryRow('recent')}
+    ${libraryRow('favorites', 'var(--pink)')}
+    ${libraryRow('wishlist', 'var(--orange)')}`;
   const formats = store.formatsInUse();
   if (formats.length) {
     html += `<div class="side-heading">Formats</div>` +
-      formats.map((f) => row(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint)).join('');
+      formats.map(formatRow).join('');
   }
   const shelves = store.shelves();
   if (shelves.length) {
@@ -99,7 +132,7 @@ function renderToolbar() {
   $('title').textContent = selecting ? `${state.selection.size} Selected` : sectionName(state.section);
   $('subtitle').textContent = state.selection.size > 1 && !selecting
     ? `${state.selection.size} of ${plural(n, 'item')} selected`
-    : plural(n, 'item');
+    : [FORMATS[parseDivision(state.section)?.format]?.name ?? SECTIONS[parseLibrary(state.section)?.base]?.name, plural(n, 'item')].filter(Boolean).join(' · ');
   document.title = `${sectionName(state.section)} — Crate`;
   for (const b of document.querySelectorAll('.seg')) b.setAttribute('aria-checked', b.dataset.view === state.view);
   $('inspector-btn').setAttribute('aria-pressed', state.inspector);
@@ -127,9 +160,9 @@ function renderCollection() {
   hideFlipSource();
 }
 
-/** Splits sorted items where the sort has headers, such as one for each console. A lone group gets no header. */
+/** Splits sorted items where there are headers, such as one for each console. A lone group usually needs none. */
 function groupsOf(items, sort) {
-  const { group } = SORTS[sort];
+  const { group, always } = arrangement(state.section, sort);
   if (!group) return [{ items }];
   const groups = [];
   let last;
@@ -139,7 +172,7 @@ function groupsOf(items, sort) {
     last = key;
     groups.at(-1).items.push(item);
   }
-  return groups.length > 1 ? groups : [{ items }];
+  return groups.length > 1 || always ? groups : [{ items }];
 }
 
 const groupHeadHTML = (g) => `<span class="name">${esc(g.name)}</span><span class="count">${g.items.length.toLocaleString()}</span>`;
@@ -168,7 +201,8 @@ function rowHTML(item) {
 function sortsHere() {
   const here = store.items.filter((i) => inSection(i, state.section));
   const games = here.filter((i) => FORMATS[i.format].game).length;
-  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'artist' ? !games || games < here.length : true));
+  const music = parseDivision(state.section) ? 0 : here.filter((i) => kindOf(i.format) === 'music').length;
+  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'genre' ? music > 0 : key === 'artist' ? !games || games < here.length : true));
 }
 
 /** The chosen sort, or its counterpart where that one doesn't apply. The choice itself is kept for other sections. */
@@ -229,7 +263,7 @@ function emptyHTML() {
     favorites: ['heart', 'No Favorites Yet', 'Tap the heart on any item to keep it here.'],
     wishlist: ['sparkle', 'Your Wishlist Is Empty', 'Keep track of things you’re hunting for.'],
     recent: ['clock', 'Nothing Added Recently', 'Items you add in the last 30 days appear here.'],
-  }[state.section] ?? ['box', 'Nothing Here', 'Nothing in your collection matches this section.'];
+  }[parseLibrary(state.section)?.base ?? state.section] ?? ['box', 'Nothing Here', 'Nothing in your collection matches this section.'];
   return `<div class="empty"><div>${icon(msg[0])}<h2>${msg[1]}</h2><p>${msg[2]}</p></div></div>`;
 }
 
@@ -254,13 +288,24 @@ async function loadArt(img) {
     const ready = new Image();
     ready.src = url;
     await ready.decode();
-    img.src = url;
-    img.removeAttribute('data-art');
-    img.classList.add('loaded');
+    if (img.dataset.art !== item.id || !img.isConnected) return;
+    if ('full' in img.dataset) {
+      img.src = url;
+      img.removeAttribute('data-art');
+      img.classList.add('loaded');
+      return;
+    }
+    // Put the decoded image itself in: giving its address to the old one would load it all over again.
+    ready.alt = '';
+    ready.decoding = 'sync';
+    const fade = !img.classList.contains('loaded');
+    if (!fade) ready.className = 'loaded';
+    img.replaceWith(ready);
+    if (fade) requestAnimationFrame(() => requestAnimationFrame(() => ready.classList.add('loaded')));
   } catch { /* unreadable, or replaced meanwhile: the placeholder or small copy stays */ }
 }
 
-let lastScroll = 0, preparing;
+let lastScroll = 0, scrolling = 0, preparing;
 
 /** Resolves when the browser is idle and nobody is scrolling. */
 async function quiet() {
@@ -332,8 +377,11 @@ function renderInspector() {
 const options = (map, selected) => Object.entries(map)
   .map(([k, v]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
 
-function datalist(id, field) {
-  return `<datalist id="${id}">${store.suggestions(field).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
+/** Genres are shared by all music, whatever the format, but not with films. */
+const genresFor = (format) => (i) => kindOf(i.format) === kindOf(format);
+
+function datalist(id, field, among) {
+  return `<datalist id="${id}">${store.suggestions(field, among).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
 }
 
 function detailHTML(item) {
@@ -394,7 +442,7 @@ function detailHTML(item) {
       <button class="btn danger" data-action="delete-one">${icon('trash')}Delete</button>
     </div>
     </div>
-    ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre')}${datalist('dl-location', 'location')}
+    ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre', genresFor(item.format))}${datalist('dl-location', 'location')}
   </div>`;
 }
 
@@ -852,6 +900,7 @@ function batchHTML(ids) {
   const allFav = items.every((i) => i.isFavorite);
   const allWish = items.every((i) => i.isWishlist);
   const formats = new Set(items.map((i) => i.format));
+  const kinds = new Set(items.map((i) => kindOf(i.format)));
   return `<div class="detail" data-batch>
     <div class="fan">${fanned}</div>
     <p style="text-align:center;font-weight:700;font-size:17px;margin:8px 0 0">${items.length} Items Selected</p>
@@ -859,9 +908,10 @@ function batchHTML(ids) {
     <div class="group">
       <label class="field"><span>Format</span><select data-batch-field="format">
         ${formats.size > 1 ? '<option value="" selected disabled>Mixed</option>' : ''}${options(FORMATS, formats.size === 1 ? [...formats][0] : '')}</select></label>
+      ${kinds.has('game') ? '' : '<label class="field"><span>Genre</span><input data-batch-field="genre" list="dl-genre-b" placeholder="Set genre for all…" enterkeyhint="done"></label>'}
       <label class="field"><span>Shelf</span><input data-batch-field="location" list="dl-location-b" placeholder="Set shelf for all…" enterkeyhint="done"></label>
     </div>
-    ${datalist('dl-location-b', 'location')}
+    ${datalist('dl-location-b', 'location')}${datalist('dl-genre-b', 'genre', (i) => kinds.has(kindOf(i.format)))}
     <div class="quick" style="margin-top:14px">
       <button class="btn" data-batch-action="covers">${icon('search')}Find Cover Art</button>
       <button class="btn" data-batch-action="fav">${icon('heart')}${allFav ? 'Unfavorite' : 'Favorite'} All</button>
@@ -877,16 +927,20 @@ function bindBatch(root, ids) {
     store.updateMany(ids, (i) => { i.format = e.target.value; });
     toast(`Changed format of ${plural(ids.size, 'item')}`);
   });
-  const shelf = panel.querySelector('[data-batch-field="location"]');
-  const applyShelf = () => {
-    const v = shelf.value.trim();
-    if (!v) return;
-    store.updateMany(ids, (i) => { i.location = v; });
-    shelf.value = '';
-    toast(`Moved ${plural(ids.size, 'item')} to “${v}”`);
+  const setsAll = (field, message) => {
+    const input = panel.querySelector(`[data-batch-field="${field}"]`);
+    const apply = () => {
+      const v = input.value.trim();
+      if (!v) return;
+      input.value = ''; // first: updating redraws the panel
+      store.updateMany(ids, (i) => { i[field] = v; });
+      toast(message(plural(ids.size, 'item'), v));
+    };
+    input?.addEventListener('change', apply);
+    input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
   };
-  shelf.addEventListener('change', applyShelf);
-  shelf.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyShelf(); });
+  setsAll('location', (n, v) => `Moved ${n} to “${v}”`);
+  setsAll('genre', (n, v) => `Set the genre of ${n} to “${v}”`);
   panel.addEventListener('click', (e) => {
     const a = e.target.closest('[data-batch-action]')?.dataset.batchAction;
     if (!a) return;
@@ -1291,7 +1345,8 @@ function applySheet(v) {
   }
 }
 
-function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null, origin, onClose, focus }) {
+function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null, origin, onClose, focus, still = false }) {
+  still &&= sheet.open; // takes over from the sheet that's showing, without moving
   if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
   closeMenu();
   sheet.mode = flipOf ? 'flip' : isNarrow() ? 'sheet' : 'dialog';
@@ -1325,7 +1380,7 @@ function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null
     sheet.height = el.getBoundingClientRect().height;
     sheet.spring.set(sheet.height);
     sheet.spring.onRest = null;
-    sheet.spring.to(0, { damping: 1, response: 0.38 });
+    if (still) sheet.spring.set(0); else sheet.spring.to(0, { damping: 1, response: 0.38 });
   } else {
     // Grow out of the element that opened it.
     if (origin) {
@@ -1335,7 +1390,7 @@ function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null
     } else el.style.transformOrigin = 'center';
     sheet.spring.set(0);
     sheet.spring.onRest = null;
-    sheet.spring.to(100, { damping: 1, response: 0.3 });
+    if (still) sheet.spring.set(100); else sheet.spring.to(100, { damping: 1, response: 0.3 });
   }
   const target = focus ? $('sheet-body').querySelector(focus) : null;
   (target ?? el).focus?.({ preventScroll: true });
@@ -1428,9 +1483,14 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
 
 // ============ Add item ============
 
-function openAdd(origin) {
-  const defaultFormat = state.section.startsWith('format:') ? state.section.slice(7) : 'vinyl';
-  let format = defaultFormat;
+/** `scan` is what a scanned barcode turned up: {code, match, trouble}, see openScan. */
+function openAdd(origin, scan) {
+  const found = scan?.match;
+  const here = parseDivision(state.section); // adding from a genre or console starts with it filled in
+  const defaultFormat = formatOf(state.section) ?? 'vinyl';
+  const toWishlist = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist';
+  let format = found?.fields.format ?? defaultFormat;
+  const start = found?.fields ?? { artist: here?.field === 'artist' ? here.name : '', genre: here?.field === 'genre' ? here.name : '' };
   const tiles = FORMAT_KEYS.map((k) => {
     const f = FORMATS[k];
     return `<button type="button" class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
@@ -1438,22 +1498,27 @@ function openAdd(origin) {
 
   openSheet({
     origin,
-    focus: '[name="title"]',
+    still: !!scan,
+    focus: found ? undefined : '[name="title"]',
     html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
       <form class="add" autocomplete="off">
+        ${scan ? scannedHTML(scan) : `<button type="button" class="btn large scan-open" data-scan>${icon('barcode')}Scan Barcode</button>`}
+        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${FORMATS[format].name}</span>${icon('chevronDown')}</summary>` : ''}
         <div class="formats" role="radiogroup" aria-label="Format">${tiles}</div>
+        ${found?.fields.format ? '</details>' : ''}
         <div class="group-title">Details</div>
         <div class="group">
-          <label class="field"><span>Title</span><input name="title" placeholder="Required" required enterkeyhint="done"></label>
-          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" placeholder="Optional"></label>
-          <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" placeholder="Optional"></label>
+          <label class="field"><span>Title</span><input name="title" value="${esc(start.title)}" placeholder="Required" required enterkeyhint="done"></label>
+          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" value="${esc(start.artist)}" placeholder="Optional"></label>
+          <label class="field" data-add-genre ${kindOf(format) === 'game' ? 'hidden' : ''}><span>Genre</span><input name="genre" list="dl-add-genre" value="${esc(start.genre)}" placeholder="Optional"></label>
+          <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" value="${start.year ?? ''}" placeholder="Optional"></label>
         </div>
-        ${datalist('dl-add-artist', 'artist')}
-        <label class="check-row"><input type="checkbox" name="wishlist" ${state.section === 'wishlist' ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
+        ${datalist('dl-add-artist', 'artist')}<div data-add-genres>${datalist('dl-add-genre', 'genre', genresFor(format))}</div>
+        <label class="check-row"><input type="checkbox" name="wishlist" ${toWishlist ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
         <div class="add-actions">
           <span class="added" aria-live="polite"></span>
-          <button type="button" class="btn" data-another disabled>Add Another</button>
-          <button type="submit" class="btn primary" disabled>Add</button>
+          <button type="button" class="btn" data-another ${start.title ? '' : 'disabled'}>${scan ? 'Add & Scan Next' : 'Add Another'}</button>
+          <button type="submit" class="btn primary" ${start.title ? '' : 'disabled'}>Add</button>
         </div>
       </form>`,
     bind: (body) => {
@@ -1465,35 +1530,50 @@ function openAdd(origin) {
         if (e.target.name === 'year') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
         sync();
       });
+      sync();
+      body.querySelector('[data-scan]')?.addEventListener('click', () => openScan(origin));
+      body.querySelector('[data-open-item]')?.addEventListener('click', (e) => openDetail(e.currentTarget.dataset.openItem, { fly: false }));
+      const thumb = body.querySelector('.scan-found img');
+      if (thumb) { thumb.onload = () => thumb.classList.add('loaded'); thumb.onerror = () => thumb.remove(); }
       body.querySelector('.formats').addEventListener('click', (e) => {
         const t = e.target.closest('[data-format]');
         if (!t) return;
         format = t.dataset.format;
         for (const b of body.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b === t);
+        const picked = body.querySelector('[data-format-name]');
+        if (picked) { picked.textContent = FORMATS[format].name; picked.closest('details').open = false; }
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
+        body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
+        body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
         haptic();
       });
       const add = async (keepOpen) => {
         if (!title.value.trim()) return;
         const item = newItem({
+          ...(scan && { barcode: scan.code, label: found?.fields.label, catalogNumber: found?.fields.catalogNumber, discogsID: found?.fields.discogsID }),
           title: title.value.trim(),
           artist: form.elements.artist.value.trim(),
+          genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
           year: parseInt(form.elements.year.value, 10) || null,
           format,
           isWishlist: form.elements.wishlist.checked,
         });
+        buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice
         await store.add([item]);
         haptic();
-        if (keepOpen) {
+        if (found) addScannedCover(item.id, found);
+        if (scan && keepOpen) {
+          openScan(origin, `Added “${item.title}”`);
+        } else if (keepOpen) {
           body.querySelector('.added').textContent = `✓ Added “${item.title}”`;
           title.value = '';
           form.elements.year.value = '';
-          // Keep artist & format: entering several by one artist is the common case.
+          // Keep artist, genre & format: entering several by one artist is the common case.
           sync();
           title.focus();
         } else {
           closeSheet();
-          if (!state.query && (state.section === 'all' || state.section === 'recent' || state.section === `format:${format}` || (item.isWishlist && state.section === 'wishlist'))) {
+          if (!state.query && inSection(item, state.section)) {
             requestAnimationFrame(() => {
               if (isWide()) select(item.id);
               $('collection').querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
@@ -1510,12 +1590,152 @@ function openAdd(origin) {
   });
 }
 
+// ============ Scan a barcode ============
+
+function scannedHTML({ code, match, trouble }) {
+  const same = store.items.filter((i) => barcodeKey(i.barcode) === barcodeKey(code) || (match?.fields.discogsID && i.discogsID === match.fields.discogsID));
+  const have = same.find((i) => !i.isWishlist) ?? same[0];
+  const f = FORMATS[match?.fields.format] ?? FORMATS.other;
+  return `<div class="scan-found">
+      ${match ? `<span class="scan-thumb" style="--tint:${f.tint}">${icon(f.icon)}${match.thumb ? `<img src="${esc(match.thumb)}" alt="" referrerpolicy="no-referrer">` : ''}</span>` : ''}
+      <div><strong>${match ? `Found on ${esc(match.source)}` : trouble.length ? 'Couldn’t look it up' : 'No match found'}</strong>
+        <span>${match ? esc(match.detail) : `${trouble.length ? `${esc(trouble.join(' '))} ` : ''}Fill in the details and Crate keeps the barcode with them.`}</span>
+        <span class="scan-code">${esc(code)}</span></div>
+    </div>
+    ${have ? `<div class="scan-have" role="status"><span>${have.isWishlist ? 'This is on your wishlist.' : 'You already have this.'}</span><button type="button" class="btn" data-open-item="${esc(have.id)}">Open It</button></div>` : ''}`;
+}
+
+/** The cover of exactly this release. Films and games have several to choose from, so those wait for Find Cover Art. */
+async function addScannedCover(id, { cover, fields }) {
+  try {
+    const url = `https://coverartarchive.org/release/${cover}/front`;
+    const [c] = fields.discogsID ? await discogs.covers(fields.discogsID) : cover ? [{ full: `${url}-1200`, thumb: `${url}-500` }] : [];
+    if (!c) return;
+    const blob = await downscaleImage(await downloadCover(c));
+    if (!store.get(id) || store.get(id).hasArtwork) return; // removed or given a cover meanwhile
+    await store.setArtwork(id, blob);
+    refreshDetailCover(id);
+    refreshItem(id);
+  } catch { /* Find Missing Cover Art… can still get it */ }
+}
+
+const CAMERA_TROUBLE = {
+  NotAllowedError: 'Crate isn’t allowed to use the camera. Allow it in your browser’s settings for this site, or use one of these.',
+  InsecureError: 'The camera only works when Crate is opened with an https address. You can still use one of these.',
+  NotFoundError: 'No camera found. You can still use one of these.',
+};
+
+function openScan(origin, done = '') {
+  let camera = null, open = true, turn = 0, view, status, results, controls;
+  const stop = () => { turn++; camera?.stop(); camera = null; };
+
+  async function start() {
+    stop();
+    const mine = turn;
+    results.innerHTML = '';
+    view.hidden = controls.hidden = false;
+    view.dataset.state = 'starting';
+    status.textContent = done || 'Point the camera at the barcode.';
+    try {
+      const started = await startCamera(view.querySelector('video'), (code) => { haptic(); look(code); });
+      if (mine !== turn || !open) { started.stop(); return; }
+      camera = started;
+      view.dataset.state = 'on';
+    } catch (e) {
+      if (mine !== turn || !open) return;
+      view.hidden = true;
+      status.textContent = [done, CAMERA_TROUBLE[e.name] ?? 'The camera didn’t start. You can still use one of these.'].filter(Boolean).join('. ');
+    }
+  }
+
+  async function look(code) {
+    const mine = ++turn;
+    done = '';
+    view.dataset.state = 'found';
+    view.querySelector('video').pause();
+    status.innerHTML = `<span class="spinner" aria-hidden="true"></span>Looking up ${esc(code)}…`;
+    controls.hidden = true;
+    const { matches, trouble } = await lookUpBarcode(code);
+    if (mine !== turn || !open) return;
+    const add = (match) => openAdd(origin, { code, trouble, match: match && withOwnNames(match) });
+    if (matches.length < 2) { add(matches[0]); return; }
+    camera?.stop();
+    camera = null;
+    view.hidden = true;
+    status.textContent = `${plural(matches.length, 'release')} with this barcode. Which one is yours?`;
+    results.innerHTML = `<div class="group scan-list">${matches.map((m, n) => {
+      const f = FORMATS[m.fields.format] ?? FORMATS.other;
+      return `<button type="button" class="scan-row" data-n="${n}"><span class="scan-thumb" style="--tint:${f.tint}">${icon(f.icon)}${m.thumb ? `<img src="${esc(m.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
+        <span class="txt"><strong>${esc(m.fields.artist ? `${m.fields.artist} – ${m.fields.title}` : m.fields.title)}</strong><span>${esc(m.detail)}</span></span></button>`;
+    }).join('')}</div><button type="button" class="btn scan-again">Scan Again</button>`;
+    for (const img of results.querySelectorAll('img')) { img.onload = () => img.classList.add('loaded'); img.onerror = () => img.remove(); }
+    results.onclick = (e) => {
+      const row = e.target.closest('[data-n]');
+      if (row) add(matches[row.dataset.n]);
+      else if (e.target.closest('.scan-again')) start();
+    };
+  }
+
+  // Leaving the app turns the camera off; coming back turns it on again.
+  const onVisibility = () => {
+    if (view.hidden || view.dataset.state === 'found') return;
+    if (document.hidden) stop(); else start();
+  };
+
+  openSheet({
+    origin,
+    still: true,
+    onClose: () => { open = false; stop(); document.removeEventListener('visibilitychange', onVisibility); },
+    html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">${done ? 'Done' : 'Cancel'}</button><h2>Scan Barcode</h2><span class="spacer"></span></div>
+      <div class="scan">
+        <div class="scan-view" data-state="starting"><video playsinline muted aria-label="Camera"></video><span class="scan-frame" aria-hidden="true">${icon('check')}</span></div>
+        <p class="scan-status" role="status"></p>
+        <div data-results></div>
+        <div data-controls>
+          <form class="group"><label class="field"><span>Number</span><input name="code" inputmode="numeric" autocomplete="off" enterkeyhint="search" placeholder="Type it instead"></label></form>
+          <label class="btn large scan-photo">${icon('photo')}Use a Photo<input type="file" accept="image/*" class="visually-hidden"></label>
+        </div>
+      </div>`,
+    bind: (body) => {
+      [view, status, results, controls] = ['.scan-view', '.scan-status', '[data-results]', '[data-controls]'].map((s) => body.querySelector(s));
+      body.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = tidyBarcode(e.target.elements.code.value.replace(/\D/g, ''));
+        if (!validBarcode(code)) { status.textContent = 'That number doesn’t add up. Check it against the package: it has 8, 12 or 13 digits.'; return; }
+        e.target.elements.code.blur();
+        look(code);
+      });
+      body.querySelector('input[type="file"]').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        status.textContent = 'Reading the photo…';
+        const code = await readPhoto(file).catch(() => null);
+        e.target.value = '';
+        if (!open) return;
+        if (code) look(code); else status.textContent = 'No barcode found in that photo. Try one with the barcode closer and sharp.';
+      });
+      document.addEventListener('visibilitychange', onVisibility);
+      start();
+    },
+  });
+}
+
+/** Fits a match to how this collection names things: its consoles, and its genres when Discogs' match one. */
+function withOwnNames(match) {
+  const fields = { ...match.fields };
+  if (FORMATS[fields.format]?.game && fields.artist) fields.artist = ownConsole(fields.artist, store.items);
+  const mine = store.suggestions('genre', (i) => kindOf(i.format) === 'music');
+  fields.genre = mine.find((g) => match.genres.some((m) => sameName(m, g))) ?? (mine.length ? '' : match.genres[0] ?? '');
+  return { ...match, fields };
+}
+
 // ============ Menus ============
 
 let menuTrigger = null;
 
-function openMenu(trigger, items) {
-  if (menuTrigger === trigger) { closeMenu(); return; }
+/** Opens below the button that was used, or at a point: {x, y}. */
+function openMenu(trigger, items, at) {
+  if (menuTrigger === trigger && !at) { closeMenu(); return; }
   closeMenu();
   const menu = $('menu');
   menu.innerHTML = items.map((it) => {
@@ -1527,12 +1747,13 @@ function openMenu(trigger, items) {
   menu.hidden = false;
   const r = trigger.getBoundingClientRect();
   const w = menu.offsetWidth, h = menu.offsetHeight;
-  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-  const below = r.bottom + 6 + h < innerHeight - 8;
-  const top = below ? r.bottom + 6 : Math.max(8, r.top - h - 6);
+  const bottom = at ? at.y : r.bottom + 6;
+  const left = Math.max(8, Math.min(at ? at.x : r.right - w, innerWidth - w - 8));
+  const below = bottom + h < innerHeight - 8;
+  const top = below ? bottom : Math.max(8, (at ? at.y : r.top - 6) - h);
   Object.assign(menu.style, { left: `${left}px`, top: `${top}px` });
   // Scale out of the button that opened it.
-  menu.style.setProperty('--origin', `${r.left + r.width / 2 - left}px ${below ? 0 : h}px`);
+  menu.style.setProperty('--origin', `${(at ? at.x : r.left + r.width / 2) - left}px ${below ? 0 : h}px`);
   if (!reducedMotion.matches) {
     menu.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }],
       { duration: 180, easing: 'cubic-bezier(.2,.9,.3,1)' });
@@ -1592,6 +1813,67 @@ function moreMenu() {
       { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) },
       ...(sync.connected ? [{ key: 'discogs', text: 'Discogs Covers…', icon: 'search', run: () => openDiscogs($('more-btn')) }] : [])]),
   ];
+}
+
+/** What a right-click or a long press on a shelf offers. Null when there's no music on it to give a genre. */
+function shelfMenu(shelf) {
+  if (!store.shelvedMusic(shelf).length) return null;
+  const others = store.shelvedMusic().some((i) => i.location !== shelf);
+  return [
+    { key: 'genre', text: 'Turn into Genre', icon: 'shelf', run: () => shelvesToGenres(shelf) },
+    ...(others ? [{ key: 'genres', text: 'Turn All Music Shelves into Genres', icon: 'stack', run: () => shelvesToGenres() }] : []),
+  ];
+}
+
+async function shelvesToGenres(shelf) {
+  const items = store.shelvedMusic(shelf);
+  const formats = [...new Set(items.map((i) => i.format))];
+  for (const f of formats) state.expanded.add(f); // so the result is there to see
+  // Viewing a shelf that's about to go: follow it to its genre.
+  const was = state.section, open = was.startsWith('shelf:') ? was.slice(6) : null;
+  if (open != null && items.some((i) => i.location === open)) state.section = formats.length === 1 ? `in:${formats[0]}:${open.trim()}` : 'all';
+  const now = state.section;
+  savePrefs();
+  const n = await store.shelvesToGenres(shelf);
+  toast(shelf == null ? `${plural(n, 'item')} now ${n === 1 ? 'has its' : 'have their'} shelf as genre` : `“${shelf}” is now a genre`, 'Undo', async () => {
+    await undo();
+    if (now !== was && state.section === now) setSection(was);
+  });
+}
+
+/** Right-click, or press and hold on touch screens: iPhones have no event of their own for that. */
+function bindShelfMenu() {
+  const el = $('sidebar');
+  let timer, start = null, held = false;
+  const show = (row, x, y) => {
+    const items = shelfMenu(row.dataset.section.slice(6));
+    if (items) openMenu(row, items, { x, y });
+    return !!items;
+  };
+  const shelfAt = (e) => e.target.closest('[data-section^="shelf:"]');
+  const cancel = () => { clearTimeout(timer); start = null; };
+  el.addEventListener('contextmenu', (e) => {
+    const row = shelfAt(e);
+    if (!row) return;
+    const touch = !!start || held;
+    cancel();
+    if (held) { e.preventDefault(); return; } // the long press below got there first
+    const r = row.getBoundingClientRect();
+    const byKey = !e.clientX && !e.clientY;
+    if (show(row, byKey ? r.left + 20 : e.clientX, byKey ? r.bottom : e.clientY)) { e.preventDefault(); held = touch; }
+  });
+  el.addEventListener('pointerdown', (e) => {
+    cancel();
+    held = false;
+    const row = shelfAt(e);
+    if (!row || e.pointerType === 'mouse' || !e.isPrimary) return;
+    start = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(() => { if (start && show(row, start.x, start.y)) { held = true; haptic(); } start = null; }, 500);
+  });
+  el.addEventListener('pointermove', (e) => { if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel(); });
+  for (const type of ['pointerup', 'pointercancel']) el.addEventListener(type, cancel);
+  // Letting go after a long press isn't a tap on the shelf.
+  el.addEventListener('click', (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 }
 
 /** The desktop summary panel, for screens without room for it. */
@@ -1825,7 +2107,17 @@ const haptic = () => { try { navigator.vibrate?.(8); } catch { /* unsupported */
 // ============ Events ============
 
 function bindEvents() {
+  bindShelfMenu();
   $('sidebar').addEventListener('click', (e) => {
+    const toggle = e.target.closest('[data-expand]');
+    if (toggle) {
+      const f = toggle.dataset.expand, open = !state.expanded.has(f);
+      if (open) state.expanded.add(f); else state.expanded.delete(f);
+      savePrefs();
+      toggle.setAttribute('aria-expanded', open);
+      $(`side-sub-${f}`).classList.toggle('open', open);
+      return;
+    }
     const s = e.target.closest('[data-section]');
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (s || action) closeNav();
@@ -1849,6 +2141,9 @@ function bindEvents() {
   // Translucent toolbar: only show its edge once content scrolls beneath it.
   $('collection').addEventListener('scroll', () => {
     lastScroll = performance.now();
+    if (!scrolling) $('collection').classList.add('scrolling');
+    clearTimeout(scrolling);
+    scrolling = setTimeout(() => { scrolling = 0; $('collection').classList.remove('scrolling'); }, 120);
     $('toolbar').classList.toggle('scrolled', $('collection').scrollTop > 2);
   }, { passive: true });
   new ResizeObserver(([entry]) => {

@@ -60,6 +60,9 @@ const DISCOGS_CONDITION = {
 // any others (price paid, seller…) are the collector's own, and go into the notes by name.
 const DISCOGS_OWN_FIELDS = ['Collection Media Condition', 'Collection Sleeve Condition', 'Collection Genre', 'Collection Notes'];
 
+// Folders usually sort a collection by genre. Ones named after a format say nothing about that, so they stay shelves.
+const FORMAT_FOLDER = /^(records?|vinyls?|lps?|albums?|singles?|7"|10"|12"|45s?|78s?|cds?|cd['’]s|cassettes?|tapes?|8-?tracks?)$/i;
+
 // Same Discogs release added at the same second = same physical copy.
 const importKey = (i) => (i.discogsID ? `${i.discogsID}@${Math.floor(Date.parse(i.dateAdded) / 1000)}` : null);
 
@@ -282,7 +285,9 @@ export function parseDiscogs(text, existing) {
     const catalog = f('Catalog#');
     // Discogs dates are local time "YYYY-MM-DD HH:MM:SS".
     const added = new Date(f('Date Added').replace(' ', 'T'));
-    const folder = f('CollectionFolder');
+    const folder = f('CollectionFolder') === 'Uncategorized' ? '' : f('CollectionFolder'); // Discogs' folder for anything not filed
+    const ownGenre = f('Collection Genre');
+    const folderIsGenre = !ownGenre && !FORMAT_FOLDER.test(folder);
     const notes = [
       f('Collection Notes') || f('Notes'),
       ['No Cover', 'Generic'].includes(sleeve) && `Sleeve: ${sleeve}`,
@@ -296,10 +301,10 @@ export function parseDiscogs(text, existing) {
       year: parseInt(f('Released'), 10) || null,
       label: dedupeList(f('Label')),
       catalogNumber: catalog.toLowerCase() === 'none' ? '' : catalog,
-      genre: f('Collection Genre'),
+      genre: folderIsGenre ? folder : ownGenre,
       condition: DISCOGS_CONDITION[f('Collection Media Condition')] ?? 'unknown',
       sleeveCondition: DISCOGS_CONDITION[sleeve] ?? 'unknown',
-      location: folder === 'Uncategorized' ? '' : folder, // Discogs' folder for anything not filed
+      location: folderIsGenre ? '' : folder,
       rating: parseInt(f('Rating'), 10) || 0,
       discogsID: parseInt(f('release_id'), 10) || null,
       isWishlist: isWantlist,

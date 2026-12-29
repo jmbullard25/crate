@@ -21,8 +21,11 @@ function open() {
 // adding them didn't need an upgrade of the collection's one.
 function openThumbs() {
   return thumbsPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open('crate-thumbs', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('thumbs');
+    const req = indexedDB.open('crate-thumbs-320', 1); // named after their size: another size starts afresh
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('thumbs');
+      indexedDB.deleteDatabase('crate-thumbs'); // the 480px ones of crate-v20 to v24
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -49,6 +52,10 @@ export const db = {
   getThumb: (id) => tx('thumbs', 'readonly', (s) => s.get(id)),
   putThumb: (id, blob) => tx('thumbs', 'readwrite', (s) => s.put(blob, id)),
   deleteThumb: (id) => tx('thumbs', 'readwrite', (s) => s.delete(id)),
+  allThumbs: async () => {
+    const [ids, blobs] = await Promise.all([db.allThumbKeys(), tx('thumbs', 'readonly', (s) => s.getAll())]);
+    return ids.length === blobs.length ? ids.map((id, n) => [id, blobs[n]]) : [];
+  },
   allThumbKeys: () => tx('thumbs', 'readonly', (s) => s.getAllKeys()),
 };
 

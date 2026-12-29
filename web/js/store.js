@@ -1,14 +1,14 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
 import { downscaleImage } from './io.js';
-import { FORMAT_KEYS, inSection, matches, newID, normalize, SORTS } from './model.js';
+import { arrangement, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
 const undoStack = [];
 
 // The grid and lists show small copies of the covers: decoding the full ones makes scrolling stutter.
-const THUMB = 480; // px, enough for the largest card on a 2x screen
+const THUMB = 320; // px, enough for a card on a 2x screen (or a phone's narrower one on 3x)
 const thumbURLs = new Map(); // id -> object URL
 const unreadable = new Set(); // ids whose cover can't be made smaller
 const coverChanges = new Map(); // id -> how often its cover changed, to notice when that happens meanwhile
@@ -21,7 +21,10 @@ export const store = {
   journal: null,
 
   async load() {
-    this.items = (await db.allItems()).map(normalize);
+    const [items, thumbs] = await Promise.all([db.allItems(), db.allThumbs().catch(() => [])]);
+    this.items = items.map(normalize);
+    // All at once and before the first render, so that nothing has to load while scrolling.
+    for (const [id, blob] of thumbs) if (!coverChanges.has(id)) keepThumb(id, blob);
     this.ready = true;
     requestPersistence();
     emit();
@@ -32,7 +35,7 @@ export const store = {
   get(id) { return this.items.find((i) => i.id === id); },
 
   query(section, text, sort) {
-    return this.items.filter((i) => inSection(i, section) && matches(i, text)).sort(SORTS[sort].cmp);
+    return this.items.filter((i) => inSection(i, section) && matches(i, text)).sort(arrangement(section, sort).cmp);
   },
 
   count(section) { return this.items.reduce((n, i) => n + (inSection(i, section) ? 1 : 0), 0); },
@@ -47,9 +50,50 @@ export const store = {
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   },
 
+  /** The formats in a section, as [{format, count}]. */
+  formatsIn(section) {
+    const counts = new Map();
+    for (const i of this.items) if (inSection(i, section)) counts.set(i.format, (counts.get(i.format) ?? 0) + 1);
+    return FORMAT_KEYS.filter((f) => counts.has(f)).map((format) => ({ format, count: counts.get(format) }));
+  },
+
+  /** The genres or consoles in a format, as [{name, count}]; '' (none given) comes last. Empty when nothing has one. */
+  divisions(format) {
+    const field = divisionOf(format)?.field;
+    if (!field) return [];
+    const found = new Map();
+    for (const i of this.items) {
+      if (i.format !== format || i.isWishlist) continue;
+      const name = i[field].trim(), key = name.toLowerCase();
+      if (found.has(key)) found.get(key).count++; else found.set(key, { name, count: 1 });
+    }
+    if (found.size === 1 && found.has('')) return [];
+    return [...found.values()].sort((a, b) => !a.name - !b.name || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+
+  /** Music filed on a shelf (any, or the one named) but without a genre: what shelvesToGenres would change. */
+  shelvedMusic(shelf) {
+    return this.items.filter((i) => kindOf(i.format) === 'music' && !i.genre.trim() && (shelf == null ? i.location.trim() : i.location === shelf));
+  },
+
+  /** Makes the shelf the genre instead, for all of those. Undoable. */
+  async shelvesToGenres(shelf) {
+    const before = new Map(this.shelvedMusic(shelf).map((i) => [i.id, i.location]));
+    await this.updateMany(before, (i) => { i.genre = i.location.trim(); i.location = ''; });
+    pushUndo('Turned shelves into genres', () => this.updateMany(before, (i) => {
+      // Leave alone anything edited since.
+      if (i.location || i.genre !== before.get(i.id).trim()) return;
+      i.location = before.get(i.id);
+      i.genre = '';
+    }));
+    return before.size;
+  },
+
   /** Distinct existing values of a field — used for autocomplete. */
-  suggestions(field) {
-    return [...new Set(this.items.map((i) => i[field]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  suggestions(field, among = () => true) {
+    const names = new Map(); // one spelling of each
+    for (const i of this.items) if (i[field] && among(i) && !names.has(i[field].toLowerCase())) names.set(i[field].toLowerCase(), i[field]);
+    return [...names.values()].sort((a, b) => a.localeCompare(b));
   },
 
   async add(items, { undoLabel } = {}) {
