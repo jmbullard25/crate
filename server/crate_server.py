@@ -1,0 +1,366 @@
+"""Crate server: keeps one shared collection in a SQLite database and serves the web app.
+
+Python standard library only. Meant for a NAS or any always-on computer; see "Host it on your NAS" in the README.
+
+  CRATE_PASSWORD  required; every device signs in with it
+  CRATE_DATA      folder for crate.db and backups/   (default: ./data)
+  CRATE_WEB       folder with the web app            (default: ../web)
+  CRATE_PORT      default 8765
+
+API (JSON; HTTP Basic auth, user "crate"):
+  GET    /api/info                 {"app": "crate-server", "version": 1}   (no password needed)
+  GET    /api/changes?since=REV    {"library", "rev", "more", "items": [...]}
+  POST   /api/changes              {"items": [{"id", "set": {changed fields}} or {"id", "deleted": true}]}
+  GET / PUT / DELETE  /api/artwork/ID
+
+Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
+Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+PAGE = 1000
+MAX_JSON = 32 * 1024 * 1024
+MAX_ARTWORK = 10 * 1024 * 1024
+KEEP_BACKUPS = 14
+UUID_RE = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
+
+TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes")
+DEFAULTS = {**dict.fromkeys(TEXT, ""), "format": "other", "year": None, "condition": "unknown",
+            "sleeveCondition": "unknown", "discogsID": None, "rating": 0, "isFavorite": False, "isWishlist": False}
+
+
+class BadRequest(Exception):
+    pass
+
+
+def whole_second(value):
+    """Dates are kept to the second, which is what the Mac app's library file stores."""
+    try:
+        d = datetime.fromisoformat(value)
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        d = d.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        raise BadRequest("dateAdded isn't a date")
+    return d.strftime("%Y-%m-%dT%H:%M:%S.000Z") if d.year >= 1000 else d.isoformat()[:19] + ".000Z"
+
+
+def clean(fields):
+    """Checks types, so one misbehaving device can't store something the others can't read."""
+    if not isinstance(fields, dict):
+        raise BadRequest("set must be an object")
+    out = {}
+    for key, v in fields.items():
+        if key in TEXT or key in ("format", "condition", "sleeveCondition"):
+            ok = isinstance(v, str)
+        elif key in ("year", "discogsID"):
+            ok = v is None or (type(v) is int and 0 < v < 2**53)
+        elif key == "rating":
+            ok = type(v) is int and 0 <= v <= 5
+        elif key in ("isFavorite", "isWishlist"):
+            ok = isinstance(v, bool)
+        elif key == "dateAdded":
+            v, ok = whole_second(v), True
+        else:
+            continue  # unknown to this version
+        if not ok:
+            raise BadRequest(f"{key} has the wrong type")
+        out[key] = v
+    return out
+
+
+def item_id(value):
+    value = value.upper() if isinstance(value, str) else ""
+    if not UUID_RE.fullmatch(value):
+        raise BadRequest("id must be a UUID")
+    return value
+
+
+class Library:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(self.folder / "crate.db", check_same_thread=False, isolation_level=None)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS items (
+                id TEXT PRIMARY KEY, rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+                data TEXT NOT NULL, artwork TEXT);
+            CREATE INDEX IF NOT EXISTS items_rev ON items (rev);
+            CREATE TABLE IF NOT EXISTS artwork (id TEXT PRIMARY KEY, image BLOB NOT NULL);
+        """)
+        self.db.execute("INSERT OR IGNORE INTO meta VALUES ('library', ?), ('rev', 0)", (str(uuid.uuid4()),))
+        self.library = self.db.execute("SELECT value FROM meta WHERE key = 'library'").fetchone()[0]
+
+    def transaction(self):
+        return _Transaction(self)
+
+    def _rev(self):
+        return self.db.execute("SELECT value FROM meta WHERE key = 'rev'").fetchone()[0]
+
+    def _next_rev(self):
+        return self.db.execute("UPDATE meta SET value = value + 1 WHERE key = 'rev' RETURNING value").fetchone()[0]
+
+    @staticmethod
+    def _public(row):
+        id_, rev, deleted, data, artwork = row
+        if deleted:
+            return {"id": id_, "rev": rev, "deleted": True}
+        return {"id": id_, "rev": rev, "data": json.loads(data), "artwork": artwork}
+
+    def _get(self, id_):
+        return self.db.execute("SELECT id, rev, deleted, data, artwork FROM items WHERE id = ?", (id_,)).fetchone()
+
+    def changes(self, since):
+        with self.transaction():
+            rows = self.db.execute("SELECT id, rev, deleted, data, artwork FROM items WHERE rev > ? ORDER BY rev LIMIT ?",
+                                   (since, PAGE + 1)).fetchall()
+            return {"library": self.library, "rev": self._rev(), "more": len(rows) > PAGE,
+                    "items": [self._public(r) for r in rows[:PAGE]]}
+
+    def apply(self, changes):
+        """All or nothing. Returns each item as it now stands."""
+        if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
+            raise BadRequest("items must be a list of objects")
+        parsed = [(item_id(c.get("id")), None if c.get("deleted") is True else clean(c.get("set"))) for c in changes]
+        out = []
+        with self.transaction():
+            for id_, fields in parsed:
+                row = self._get(id_)
+                if fields is None:
+                    if row and not row[2]:
+                        # The details stay, so an edit still on its way from another device can bring the item back.
+                        self.db.execute("UPDATE items SET deleted = 1, artwork = NULL, rev = ? WHERE id = ?", (self._next_rev(), id_))
+                        self.db.execute("DELETE FROM artwork WHERE id = ?", (id_,))
+                    out.append({"id": id_, "deleted": True})
+                    continue
+                before = json.loads(row[3]) if row else {**DEFAULTS, "dateAdded": whole_second(datetime.now(timezone.utc).isoformat())}
+                after = {**before, **fields}
+                if not row or row[2] or after != before:
+                    self.db.execute("""INSERT INTO items (id, rev, data) VALUES (?, ?, ?)
+                                       ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, data = excluded.data, deleted = 0""",
+                                    (id_, self._next_rev(), json.dumps(after, ensure_ascii=False)))
+                out.append(self._public(self._get(id_)))
+        return {"library": self.library, "items": out}
+
+    def get_artwork(self, id_):
+        with self.transaction():
+            row = self.db.execute("SELECT image FROM artwork WHERE id = ?", (id_,)).fetchone()
+        return row and row[0]
+
+    def set_artwork(self, id_, image):
+        """Returns the new artwork version (None once removed), or False if there's no such item."""
+        version = hashlib.sha256(image).hexdigest()[:16] if image else None
+        with self.transaction():
+            row = self._get(id_)
+            if not row or row[2]:
+                return False
+            if row[4] != version:
+                if image:
+                    self.db.execute("INSERT OR REPLACE INTO artwork VALUES (?, ?)", (id_, image))
+                else:
+                    self.db.execute("DELETE FROM artwork WHERE id = ?", (id_,))
+                self.db.execute("UPDATE items SET artwork = ?, rev = ? WHERE id = ?", (version, self._next_rev(), id_))
+        return version
+
+    def backup(self):
+        """One copy a day, if anything changed since the last one."""
+        folder = self.folder / "backups"
+        folder.mkdir(exist_ok=True)
+        target = folder / f"crate-{datetime.now():%Y-%m-%d}.db"
+        with self.lock:
+            rev = self._rev()
+            last = self.db.execute("SELECT value FROM meta WHERE key = 'backup_rev'").fetchone()
+            if target.exists() or rev == (last[0] if last else 0):
+                return
+            partial = target.with_suffix(".partial")
+            partial.unlink(missing_ok=True)
+            self.db.execute("VACUUM INTO ?", (str(partial),))
+            partial.rename(target)
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('backup_rev', ?)", (rev,))
+        for old in sorted(folder.glob("crate-*.db"))[:-KEEP_BACKUPS]:
+            old.unlink()
+
+
+class _Transaction:
+    def __init__(self, library):
+        self.library = library
+
+    def __enter__(self):
+        self.library.lock.acquire()
+        try:
+            self.library.db.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            self.library.lock.release()
+            raise
+
+    def __exit__(self, kind, *_):
+        try:
+            self.library.db.execute("ROLLBACK" if kind else "COMMIT")
+        finally:
+            self.library.lock.release()
+
+
+def image_type(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Crate"
+    sys_version = ""
+    timeout = 60  # drop idle or stalled connections
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".webmanifest": "application/manifest+json"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=self.web, **kwargs)
+
+    def do_GET(self):
+        self.api("GET") if self.is_api() else super().do_GET()
+
+    def do_HEAD(self):
+        self.reply(405) if self.is_api() else super().do_HEAD()
+
+    def do_POST(self):
+        self.api("POST")
+
+    def do_PUT(self):
+        self.api("PUT")
+
+    def do_DELETE(self):
+        self.api("DELETE")
+
+    def is_api(self):
+        return urlsplit(self.path).path.startswith("/api/")
+
+    def list_directory(self, path):
+        self.send_error(404)
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if not self.is_api():
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def log_request(self, code="-", size="-"):
+        if str(getattr(code, "value", code)) >= "400":
+            super().log_request(code, size)
+
+    def reply(self, status, body=b"", kind="application/json"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        if status >= 400:
+            self.close_connection = True  # the request body may be unread
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def signed_in(self):
+        given = self.headers.get("Authorization", "").encode("latin-1", "replace")
+        if hmac.compare_digest(given, self.credentials):
+            return True
+        time.sleep(1)  # slows down guessing
+        return False
+
+    def body(self, limit):
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            raise BadRequest("Content-Length is required")
+        if not 0 <= length <= limit:
+            raise BadRequest("too large")
+        data = self.rfile.read(length)
+        if len(data) < length:
+            raise BadRequest("incomplete request")
+        return data
+
+    def api(self, method):
+        url = urlsplit(self.path)
+        try:
+            if (method, url.path) == ("GET", "/api/info"):
+                return self.reply(200, {"app": "crate-server", "version": 1})
+            if not self.signed_in():
+                return self.reply(401, {"error": "wrong password"})
+            if url.path == "/api/changes":
+                if method == "GET":
+                    since = parse_qs(url.query).get("since", ["0"])[0]
+                    if not re.fullmatch(r"[0-9]{1,15}", since):
+                        raise BadRequest("since must be a number")
+                    return self.reply(200, self.library.changes(int(since)))
+                if method == "POST":
+                    try:
+                        payload = json.loads(self.body(MAX_JSON))
+                    except (ValueError, RecursionError):
+                        raise BadRequest("not JSON")
+                    return self.reply(200, self.library.apply(payload.get("items") if isinstance(payload, dict) else None))
+            elif url.path.startswith("/api/artwork/"):
+                id_ = item_id(url.path.removeprefix("/api/artwork/"))
+                if method == "GET":
+                    image = self.library.get_artwork(id_)
+                    return self.reply(200, image, image_type(image)) if image else self.reply(404, {"error": "no artwork"})
+                if method in ("PUT", "DELETE"):
+                    image = self.body(MAX_ARTWORK) if method == "PUT" else None
+                    if method == "PUT" and not image_type(image):
+                        return self.reply(415, {"error": "artwork must be a JPEG, PNG or WebP image"})
+                    version = self.library.set_artwork(id_, image)
+                    return self.reply(404, {"error": "no such item"}) if version is False else self.reply(200, {"artwork": version})
+            return self.reply(404, {"error": "not found"})
+        except BadRequest as e:
+            return self.reply(400, {"error": str(e)})
+
+
+def make_server(library, password, web, port, host=""):
+    credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
+    handler = type("CrateHandler", (Handler,), {"library": library, "credentials": credentials, "web": str(web)})
+    return ThreadingHTTPServer((host, port), handler)
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    password = os.environ.get("CRATE_PASSWORD", "")
+    if not password:
+        sys.exit("Set CRATE_PASSWORD to the password your devices will use.")
+    library = Library(os.environ.get("CRATE_DATA", "data"))
+    port = int(os.environ.get("CRATE_PORT", "8765"))
+
+    def backups():
+        while True:
+            try:
+                library.backup()
+            except Exception as e:  # keep serving even if a backup fails (e.g. the disk is full)
+                print(f"Backup failed: {e}", file=sys.stderr, flush=True)
+            time.sleep(3600)
+
+    threading.Thread(target=backups, daemon=True).start()
+    print(f"Crate is running on port {port}", flush=True)
+    make_server(library, password, os.environ.get("CRATE_WEB", here.parent / "web"), port).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

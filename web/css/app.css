@@ -423,6 +423,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .bar > i { display: block; height: 100%; border-radius: 3px; background: var(--tint); transform-origin: left; }
 .fan { position: relative; height: 170px; display: flex; justify-content: center; align-items: center; margin-top: 10px; }
 .fan .art { box-shadow: var(--shadow-lift); }
+.sync-text { margin: 4px 4px 16px; color: var(--text-2); font-size: 15px; line-height: 1.45; }
 .hint { text-align: center; color: var(--text-3); font-size: 13px; padding: 18px 12px; }
 
 /* ============ Sheet / dialog ============ */
@@ -576,3 +577,4 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
   *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; }
   .card:hover .art, .card:active .art { transform: none; }
 }
+.add-actions .sync-error { color: var(--danger); }

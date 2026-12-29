@@ -1,0 +1,17 @@
+services:
+  crate:
+    build: .
+    container_name: crate
+    restart: unless-stopped
+    ports:
+      - "${CRATE_PORT:-8765}:8765"
+    environment:
+      CRATE_PASSWORD: ${CRATE_PASSWORD:?Copy .env.example to .env and choose a password}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data:/data # crate.db and daily backups
+    init: true
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE] # write to ./data whichever NAS user owns it
