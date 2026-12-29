@@ -458,7 +458,7 @@ function openCoverPicker(ids, origin) {
   };
 
   function tilesHTML() {
-    if (loading) return '<div class="cp-status"><span class="spinner"></span>Searching open cover databases…</div>';
+    if (loading) return '<div class="cp-status"><span class="spinner"></span>Searching cover databases…</div>';
     if (!candidates.length) return '<div class="cp-status"><strong>No covers found</strong>Try a shorter search, or a different spelling.</div>';
     return candidates.map((c, n) => `<button class="cp-tile" role="option" data-n="${n}" aria-selected="${c.id === selected}">
       <span class="cp-img"><img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>
@@ -481,7 +481,7 @@ function openCoverPicker(ids, origin) {
       </div>
       <div class="cp-grid" role="listbox" tabindex="0" aria-label="Covers">${tilesHTML()}</div>
       <div class="cp-foot">
-        <span class="cp-credit">Covers from MusicBrainz, Wikipedia, Wikimedia Commons and libretro</span>
+        <span class="cp-credit">Covers from MusicBrainz, Apple Music, Wikipedia, Wikimedia Commons and libretro</span>
         ${queue.length > 1 ? '<button class="btn" data-cp="skip">Skip</button>' : ''}
         <button class="btn primary" data-cp="use" ${selected && !busy ? '' : 'disabled'}>${busy ? 'Saving…' : 'Use Cover'}</button>
       </div>`;

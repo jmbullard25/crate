@@ -82,11 +82,11 @@ Without Docker, any computer with Python 3.11+ works: `CRATE_PASSWORD=… python
 
 ## Cover art
 
-Only open, keyless sources — you choose every cover:
+Only sources that need no account or key — you choose every cover:
 
 | Items | Source |
 |---|---|
-| Records, CDs, tapes | [MusicBrainz](https://musicbrainz.org) + [Cover Art Archive](https://coverartarchive.org) — your exact pressing first when the item came from Discogs |
+| Records, CDs, tapes | [MusicBrainz](https://musicbrainz.org) + [Cover Art Archive](https://coverartarchive.org) — your exact pressing first when the item came from Discogs. The web app also searches [Apple Music](https://performance-partners.apple.com/resources/documentation/itunes-store-web-service-search-api/), showing only albums whose artist and title match |
 | VHS, DVD, Blu-ray | [Wikipedia](https://en.wikipedia.org) (the film's poster) |
 | Video games | [libretro-thumbnails](https://github.com/libretro-thumbnails) box art, then Wikipedia |
 | Consoles & accessories | Wikipedia, then [Wikimedia Commons](https://commons.wikimedia.org) photos |
