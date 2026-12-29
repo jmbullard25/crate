@@ -652,6 +652,44 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .add-actions { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .add-actions .added { flex: 1; color: var(--green); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Scan a barcode */
+.scan-open { width: 100%; margin: 6px 0 12px; }
+.scan { padding: 6px 18px 22px; }
+.scan-view { position: relative; aspect-ratio: 4 / 3; max-height: 46dvh; width: 100%; border-radius: 12px; overflow: hidden; background: #000; }
+.scan-view video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 200ms ease-out; }
+.scan-view:not([data-state="starting"]) video { opacity: 1; }
+.scan-frame {
+  position: absolute; inset: 24% 12%; border-radius: 12px; border: 2px solid rgb(255 255 255 / 0.85); display: grid; place-items: center; color: white;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35); transition: border-color 150ms ease-out;
+}
+.scan-frame .icon { width: 44px; height: 44px; padding: 9px; border-radius: 50%; background: var(--green); stroke-width: 2.4; opacity: 0; scale: .9; transition: opacity 150ms ease-out, scale 150ms ease-out; }
+.scan-view[data-state="found"] .scan-frame { border-color: var(--green); }
+.scan-view[data-state="found"] .scan-frame .icon { opacity: 1; scale: 1; }
+.scan-status { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; margin: 8px 4px; color: var(--text-2); text-align: center; text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.scan-status .spinner { flex: none; width: 18px; height: 18px; }
+.scan-photo { width: 100%; margin-top: 12px; cursor: pointer; }
+.scan-photo:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.scan-again { width: 100%; min-height: 44px; margin-top: 12px; }
+.scan-thumb { position: relative; flex: none; width: 52px; height: 52px; border-radius: 6px; overflow: hidden; display: grid; place-items: center; color: white; background: var(--tint); }
+.scan-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--bg-field); opacity: 0; transition: opacity 200ms ease-out; outline: 1px solid var(--art-edge); outline-offset: -1px; border-radius: inherit; }
+.scan-thumb img.loaded { opacity: 1; }
+.scan-row { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; text-align: left; transition: background-color 120ms ease-out; }
+.scan-row + .scan-row::before { content: ""; position: absolute; top: 0; left: 76px; right: 0; height: 1px; background: var(--separator); }
+.scan-row:hover, .scan-row:active { background: var(--bg-hover); }
+.scan-row:focus-visible { outline-offset: -3px; }
+.scan-row .txt, .scan-found > div { min-width: 0; flex: 1; display: grid; }
+.scan-row .txt span, .scan-found div span { font-size: 13px; color: var(--text-2); text-wrap: pretty; overflow-wrap: anywhere; }
+.scan-found { display: flex; align-items: center; gap: 12px; padding: 6px 4px 12px; }
+.scan-found .scan-code { font-variant-numeric: tabular-nums; }
+.scan-format summary { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--bg-elevated); box-shadow: 0 0 0 1px var(--separator); font-size: 15px; cursor: pointer; list-style: none; }
+.scan-format summary::-webkit-details-marker { display: none; }
+.scan-format summary span:first-child { flex: 1; font-size: 14px; color: var(--text-2); }
+.scan-format summary .icon { width: 16px; height: 16px; color: var(--text-3); transition: rotate 200ms cubic-bezier(.2,0,0,1); }
+.scan-format[open] summary .icon { rotate: 180deg; }
+.scan-format .formats { margin-top: 10px; }
+.scan-have { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding: 6px 6px 6px 12px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 16%, transparent); font-weight: 500; }
+@media (pointer: coarse) { .scan-have .btn, .add-actions .btn { min-height: 44px; } }
+
 /* ============ Menu (popover anchored to its trigger) ============ */
 .menu {
   position: fixed; z-index: 60; min-width: 220px; padding: 5px;
