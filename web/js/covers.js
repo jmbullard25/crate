@@ -3,7 +3,8 @@
 //              or Discogs itself, through your own Crate server, once it has your Discogs token
 //   film     → Wikipedia
 //   games    → libretro-thumbnails box art, then Wikipedia
-//   hardware → Wikipedia, then Wikimedia Commons photos
+//   hardware → Wikimedia Commons photos and Wikipedia, searched several ways at once and ranked together
+import { consoleIn } from './barcode.js';
 import { FORMATS } from './model.js';
 import { sync } from './sync.js';
 
@@ -45,17 +46,9 @@ export function words(s) {
 }
 export const lucene = (s) => String(s).replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, '\\$&');
 const filmTitle = (t) => t.replace(/^\d{3}\s+/, '').replace(/\s*\((VHS|DVD|Blu-ray|Widescreen|Full Screen)\)/gi, '');
-export function hardwareQuery(t) {
-  return t.replace(/\b\d+\s?(GB|TB)\b/gi, '').replace(/\b(Console|System)\b/gi, '')
-    .replace(/^Nintendo\s+(?=S?NES\b)/i, '')
-    .replace(/\bSNES\b/gi, 'Super Nintendo Entertainment System')
-    .replace(/\bNES\b(?!\s+\w+\s*(Controller|Zapper|Advantage|Max))/gi, 'Nintendo Entertainment System')
-    .replace(/\s+/g, ' ').trim();
-}
-
 export function defaultQuery(item) {
   if (item.format === 'videoGame') return item.title.replace(/\s*\[.*?\]/g, '');
-  if (item.format === 'gameHardware') return hardwareQuery(item.title);
+  if (item.format === 'gameHardware') return hardwarePlan(item).text;
   if (isVideo(item.format) || !item.artist) return item.title;
   return `${item.artist} ${item.title}`;
 }
@@ -201,15 +194,27 @@ async function appleMusic(item, custom) {
 }
 
 // ---------- Wikipedia / Commons ----------
+// Wikimedia only serves certain widths, and rounds up what it's asked for.
+const wikiThumb = (url) => url.replace(/\/\d+px-(?=[^/]*$)/, '/330px-');
+
+// Wikimedia also says "too busy" inside a normal answer.
+async function wiki(site, params) {
+  for (let attempt = 0; ; attempt++) {
+    await pace('wiki', 150);
+    const json = await getJSON(`https://${site}/w/api.php?${new URLSearchParams({ action: 'query', format: 'json', origin: '*', ...params })}`, 3);
+    if (!json.error) return Object.values(json.query?.pages ?? {}).sort((a, b) => a.index - b.index);
+    if (attempt) throw new Error(json.error.info);
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
 async function wikipedia(query, { preferFilm = false } = {}) {
-  await pace('wiki', 500);
-  const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'search', gsrsearch: query,
-    gsrlimit: '10', prop: 'pageimages', piprop: 'thumbnail|name', pithumbsize: '1000', pilicense: 'any' });
-  const json = await getJSON(`https://en.wikipedia.org/w/api.php?${q}`);
-  let out = Object.values(json.query?.pages ?? {}).sort((a, b) => a.index - b.index)
+  const pages = await wiki('en.wikipedia.org', { generator: 'search', gsrsearch: query, gsrlimit: '10',
+    prop: 'pageimages', piprop: 'thumbnail|name', pithumbsize: '960', pilicense: 'any' });
+  let out = pages
     .filter((p) => p.thumbnail && !/\.svg$/i.test(p.pageimage ?? ''))
-    .map((p) => ({ id: `wp-${p.title}`, thumb: p.thumbnail.source.replace('/1000px-', '/400px-'), full: p.thumbnail.source,
-      source: 'Wikipedia', detail: p.title }));
+    .map((p) => ({ id: `wp-${p.title}`, thumb: wikiThumb(p.thumbnail.source), full: p.thumbnail.source,
+      source: 'Wikipedia', detail: p.title, _file: p.pageimage }));
   if (preferFilm) {
     const other = /\((soundtrack|album|song|novel|.*TV series|.*video game|musical|book|comics)/i;
     out = [...out.filter((c) => !other.test(c.detail)), ...out.filter((c) => other.test(c.detail))];
@@ -218,17 +223,119 @@ async function wikipedia(query, { preferFilm = false } = {}) {
 }
 
 async function commons(query) {
-  await pace('wiki', 500);
-  const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'search',
-    gsrsearch: `${query} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '12', prop: 'imageinfo', iiprop: 'url', iiurlwidth: '1000' });
-  const json = await getJSON(`https://commons.wikimedia.org/w/api.php?${q}`);
-  return Object.values(json.query?.pages ?? {}).sort((a, b) => a.index - b.index).flatMap((p) => {
+  const pages = await wiki('commons.wikimedia.org', { generator: 'search', gsrsearch: `${query} filetype:bitmap`,
+    gsrnamespace: '6', gsrlimit: '30', prop: 'imageinfo', iiprop: 'url|size', iiurlwidth: '960' });
+  return pages.flatMap((p) => {
     const info = p.imageinfo?.[0];
-    if (!info?.thumburl) return [];
-    const name = p.title.replace(/^File:/, '').replace(/\.[^.]+$/, '').replace(/-/g, ' ');
-    return [{ id: `wc-${p.title}`, thumb: info.thumburl.replace('/1000px-', '/400px-'), full: info.thumburl,
-      source: 'Wikimedia Commons', detail: name }];
+    if (!info?.thumburl || Math.max(info.width, info.height) < 300) return [];
+    const file = p.title.replace(/^File:/, '');
+    return [{ id: `wc-${p.title}`, thumb: wikiThumb(info.thumburl), full: info.thumburl,
+      source: 'Wikimedia Commons', detail: file.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' '), _file: file.replace(/ /g, '_') }];
   });
+}
+
+// ---------- consoles and accessories ----------
+const MAKERS = new Set(['nintendo', 'sony', 'microsoft', 'sega', 'atari', 'famicom']);
+const COLORS = new Set(('black white gray grey silver gold red blue green yellow orange pink purple violet teal turquoise lime '
+  + 'grape indigo crimson cobalt platinum bronze brown clear transparent').split(' '));
+const ACCESSORY = new Set(('controller controllers gamepad joystick remote wiimote nunchuk zapper gun advantage max adapter converter cable cord '
+  + 'charger dock stand pak pack card camera kinect board wheel guitar drums keyboard mouse multitap genie gameshark sensor joycon joycons '
+  + 'dualshock dualsense sixaxis headset microphone mic battery stylus pedal mat fernbedienung manette mando').split(' '));
+// Selling words that describe an item without helping to find a photo of it.
+const FILLER = new Set(('console system video game games special limited edition bundle deluxe digital official original oem genuine '
+  + 'wireless wired full hd 4k 1080p 720p device compatible for to with and of in by new used complete boxed box set version model').split(' '));
+// A different model of the same console: "Wii Mini" isn't a Wii unless the item says so.
+const MODELS = new Set('mini slim lite pocket classic pro oled micro light sp xl portable elite super'.split(' '));
+const OFF_TOPIC = new Set(('motherboard mainboard motherboards pcb circuit internals inside innenleben chip cpu gpu logo screenshot screenshots mockup '
+  + 'cartridge manual teardown disassembled deconstruction repair release event playing player people woman man girl kids store shop museum exhibition '
+  + 'comparison compared comparision vs tattoo cake costume shirt wallet poster').split(' '));
+const NOT_FRONT = new Set('back rear bottom underside side verso hinten trasera br bl'.split(' '));
+
+/** Words of a title or file name, with "N64JungleGreen" and "Quick Shot" written the usual way. */
+const hardwareWords = (s) => words(String(s).replace(/Dual(?=S(hock|ense))/g, 'dual').replace(/([a-z\d])([A-Z][a-z])/g, '$1 $2').replace(/dual (?=s(hock|ense))/gi, 'dual').replace(/joy-?con/gi, 'joycon').replace(/quick\s?shot/gi, 'quickshot')
+  .replace(/wii ?motes?\b/gi, 'wii remote').replace(/\b(controller|console|remote|joycon)s\b/gi, '$1'));
+
+/** What to look for: "Funtastic Jungle Green Nintendo 64 System" is a Nintendo 64, funtastic, jungle and green. */
+export function hardwarePlan({ title, artist = '' }) {
+  // "[Black]" or "[Pokemon Special Edition]" says which one it is, but a long list is only what came in the box.
+  const useful = (s) => hardwareWords(s.replace(/\b\d+\s?(gb|tb)\b/gi, '')).filter((w) => !FILLER.has(w));
+  const inside = [...title.matchAll(/[([]([^)\]]*)[)\]]/g)].map((m) => m[1]).filter((s) => useful(s).length && useful(s).length <= 3);
+  const main = title.replace(/\s*[([][^)\]]*[)\]]/g, ' ').replace(/(\S.*?)\s+(?:for|compatible with)\s.*$/i, '$1');
+  const all = [...new Set([...useful(main), ...inside.flatMap(useful)])];
+  const kind = all.find((w) => ACCESSORY.has(w)) ?? null;
+  const named = consoleIn(hardwareWords(main).join(' '));
+  const platform = (named ?? consoleIn(artist.toLowerCase()))?.[0] ?? null;
+  const own = new Set(hardwareWords(platform ?? ''));
+  const numbers = (w) => /^\d+$/.test(w);
+  const details = all.filter((w) => w !== kind && !own.has(w) && consoleIn(w)?.[0] !== platform && !MAKERS.has(w) && (!numbers(w) || !platform));
+
+  const searches = [];
+  if (kind) {
+    const run = all.filter((w) => !numbers(w) || own.has(w));
+    searches.push(run, run.slice(0, -1), run.slice(1), run.filter((w) => !COLORS.has(w)), platform ? [platform, kind] : []);
+  } else if (platform) {
+    if (details.length) searches.push([platform, ...details]);
+    if (details.length > 1) searches.push(...details.slice(0, 3).map((w) => [platform, w]));
+    searches.push([platform, 'console']);
+  } else {
+    searches.push(all, all.slice(0, -1), all.slice(0, 2));
+  }
+  const clean = (list) => [...new Set(list.map((q) => q.join(' ').toLowerCase()))].filter((q) => q.includes(' ') || q === all.join(' ') || !all.length);
+  const text = `${main} ${inside.join(' ')}`.replace(/\b\d+\s?(GB|TB)\b/gi, '').replace(/\b(Console|System)\b/gi, '').replace(/\s+/g, ' ').trim();
+  if (!all.length) searches.splice(0, Infinity, [title]);
+  return { text: text || title, platform, kind, details, searches: clean(searches).slice(0, 5) };
+}
+
+/** How well a photo's name fits, higher is better; null when it's of something else. */
+export function hardwareScore({ platform, kind, details }, name) {
+  const have = new Set(hardwareWords(name.replace(/\.\w+$/, '')));
+  const hits = details.filter((w) => have.has(w)).length;
+  const samePlatform = platform && consoleIn([...have].join(' '))?.[0] === platform;
+  const sameKind = kind && (have.has(kind) || (kind === 'controller' && have.has('gamepad')));
+  if (platform ? !samePlatform && hits < 2 : hits < Math.min(2, details.length)) return null;
+  if (kind && !sameKind && !hits) return null;
+  let score = hits * 3 + (samePlatform ? 2 : 0) + (sameKind ? 4 : 0);
+  if (!kind && (have.has('console') || have.has('set'))) score += 2;
+  if (have.has('fl') || have.has('front')) score += 1;
+  const asked = new Set([...details, kind, ...hardwareWords(platform ?? '')]);
+  // What came with it isn't what the photo is of: "Wii console (black, with Wii Remote and Nunchuk)".
+  const subject = hardwareWords(name.replace(/\.\w+$/, '').replace(/\bwith\b.*$/i, ''));
+  let others = 0;
+  for (const w of new Set(subject)) {
+    if (asked.has(w)) continue;
+    if (OFF_TOPIC.has(w)) score -= 6;
+    else if (NOT_FRONT.has(w) || MODELS.has(w)) score -= 3;
+    else if (ACCESSORY.has(w)) score -= 2;
+    else if (COLORS.has(w)) score -= details.some((d) => COLORS.has(d)) ? 3 : 1;
+    else if (/^[a-z]{3,}$/.test(w) && !MAKERS.has(w) && !FILLER.has(w) && !'entertainment front'.includes(w)) others++;
+  }
+  return score - Math.min(1.5, others * 0.3);
+}
+
+/** Keeps the photos that fit, best first, without the same shot over and over. */
+export function rankHardware(plan, photos) {
+  const seen = new Set(), alike = new Map();
+  return photos.map((c, i) => ({ c, i, score: hardwareScore(plan, c._file && c.source === 'Wikipedia' ? `${c.detail} ${c._file}` : c.detail) }))
+    .filter((x) => x.score != null && x.score > -3)
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .filter(({ c }) => {
+      const file = (c._file ?? c.id).replace(/\.\w+$/, '').toLowerCase(); // often there as both PNG and JPEG
+      const series = file.replace(/\(.*$/, '').replace(/[^a-z]/g, '');
+      if (seen.has(file) || (alike.get(series) ?? 0) >= 2) return false;
+      seen.add(file); alike.set(series, (alike.get(series) ?? 0) + 1);
+      return true;
+    }).slice(0, 18).map((x) => x.c);
+}
+
+async function hardware(item, custom, safe) {
+  const plan = hardwarePlan(custom != null ? { title: custom } : item);
+  const [article, exact, ...rest] = await Promise.all([
+    safe(wikipedia(plan.kind ? plan.searches[0] : plan.platform ?? plan.text), 'Wikipedia'),
+    ...plan.searches.map((q) => safe(commons(q), 'Wikimedia Commons')),
+  ]);
+  const found = rankHardware(plan, [...(exact ?? []), ...article, ...rest.flat()]);
+  // Your own words are shown what they find, even if it doesn't look like a console.
+  return found.length || custom == null ? found : (exact ?? []).slice(0, 12);
 }
 
 // ---------- libretro ----------
@@ -309,9 +416,7 @@ export async function findCovers(item, query, onUpdate) {
     out.push(...await safe(libretro(item.artist, edited ? custom : item.title), 'libretro'));
     out.push(...await safe(wikipedia(edited ? custom : `${defaultQuery(item)} ${item.artist} video game`), 'Wikipedia'));
   } else if (item.format === 'gameHardware') {
-    const q = edited ? custom : hardwareQuery(item.title);
-    out.push(...await safe(wikipedia(q), 'Wikipedia'));
-    out.push(...await safe(commons(q), 'Wikimedia Commons'));
+    out.push(...await hardware(item, edited ? custom : null, safe));
   } else if (isVideo(item.format)) {
     out.push(...await safe(wikipedia(edited ? custom : `${filmTitle(item.title)}${item.year ? ` ${item.year}` : ''} film`, { preferFilm: true }), 'Wikipedia'));
   } else {
@@ -336,6 +441,7 @@ export async function findCovers(item, query, onUpdate) {
 
 /** Downloads the chosen cover (full size, falling back to the thumbnail). */
 export async function downloadCover(c) {
+  if (c.blob) return c.blob; // pasted
   if (c.path) return (await sync.request(c.path)).blob();
   for (const url of [c.full, c.thumb]) {
     try {

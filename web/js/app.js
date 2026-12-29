@@ -681,6 +681,7 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
         <div class="cp-item">${artHTML(item, { small: true })}<div><strong>${esc(displayTitle(item))}</strong><span>${esc(sub)}</span></div>
           ${queue.length > 1 ? `<span class="cp-count">${index + 1} of ${queue.length.toLocaleString()}</span>` : ''}</div>
         <form class="cp-search"><input type="search" name="q" value="${esc(query)}" aria-label="Search for a cover" enterkeyhint="search"><button class="btn">Search</button></form>
+        <p class="cp-web">Not here? Copy a picture from <a class="link-btn" href="${esc(webSearch(item))}" target="_blank" rel="noopener">Google Images</a>, then <button class="link-btn" data-cp="paste">paste it</button>.</p>
         <div class="cp-fill">${fillButton()}</div>
       </div>
       <div class="cp-grid" role="listbox" tabindex="0" aria-label="Covers">${tilesHTML()}</div>
@@ -690,6 +691,36 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
         <button class="btn primary" data-cp="use" ${selected && !busy ? '' : 'disabled'}>${busy ? 'Saving…' : 'Use Cover'}</button>
       </div>`;
     observeArtwork(root);
+  }
+
+  const webSearch = (item) => `https://www.google.com/search?${new URLSearchParams({ udm: '2', q: query || defaultQuery(item) })}`;
+
+  /** A picture copied from anywhere joins the choices, already picked. */
+  function addPasted(blob) {
+    if (!current() || filling || busy) return;
+    const c = { id: `pasted-${Date.now()}`, thumb: URL.createObjectURL(blob), blob, source: 'Pasted', detail: 'Your picture' };
+    candidates.unshift(c);
+    selected = c.id;
+    pickedByHand();
+    loading = false;
+    renderTiles();
+    $('sheet-body').scrollTop = 0;
+  }
+  async function paste() {
+    try {
+      for (const entry of await navigator.clipboard.read()) {
+        const type = entry.types.find((t) => t.startsWith('image/') && t !== 'image/svg+xml');
+        if (type) { addPasted(await entry.getType(type)); return; }
+      }
+      toast('Copy the picture itself, not its link');
+    } catch {
+      toast(matchMedia('(hover: hover)').matches ? 'Press ⌘V or Ctrl+V to paste it' : 'Paste wasn’t allowed. Try again.');
+    }
+  }
+  function onPaste(e) {
+    if (!root?.isConnected) { document.removeEventListener('paste', onPaste); return; }
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+    if (file) { e.preventDefault(); addPasted(file); }
   }
 
   function creditHTML() {
@@ -714,6 +745,7 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
   async function load(custom) {
     const item = current();
     const my = ++token;
+    for (const c of candidates) if (c.blob) URL.revokeObjectURL(c.thumb);
     candidates = []; selected = null; loading = true; busySites = [];
     if (custom == null) query = item ? defaultQuery(item) : '';
     fillable = item && queue.length > 1 && fillOn ? forDiscogs().length : 0;
@@ -726,7 +758,7 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
       if (my !== token || !found.covers.length) return;
       // New ones go at the end, so nothing moves under your finger.
       const known = new Map(found.covers.map((c) => [c.id, c]));
-      const shown = candidates.filter((c) => known.has(c.id));
+      const shown = candidates.filter((c) => c.blob || known.has(c.id));
       const ids = new Set(shown.map((c) => c.id));
       candidates = [...shown, ...found.covers.filter((c) => !ids.has(c.id) && !gone.has(c.id))];
       if (!chosen) selected = found.covers.find((c) => !gone.has(c.id))?.id ?? null;
@@ -841,6 +873,7 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
     html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Done</button><h2>Find Cover Art</h2><span class="spacer"></span></div><div class="cp" data-cp-root></div>`,
     bind: (body) => {
       root = body.querySelector('[data-cp-root]');
+      document.addEventListener('paste', onPaste);
       root.addEventListener('submit', (e) => {
         e.preventDefault();
         query = e.target.elements.q.value;
@@ -857,6 +890,7 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
         const a = e.target.closest('[data-cp]')?.dataset.cp;
         if (a === 'skip') advance();
         if (a === 'retry') load(query === defaultQuery(current()) ? undefined : query);
+        if (a === 'paste') paste();
         if (a === 'fill') fill();
         if (a === 'stop') { filling = null; skipDone(); load(); }
         if (a === 'use') use();

@@ -54,7 +54,7 @@ const CONSOLES = [
 ];
 
 /** The console a text names, as [usual name, pattern], or null. */
-const consoleIn = (text) => CONSOLES.find(([, re]) => new RegExp(`(?<![a-z0-9])(?:${re.source})(?![a-z0-9])`).test(text.toLowerCase())) ?? null;
+export const consoleIn = (text) => CONSOLES.find(([, re]) => new RegExp(`(?<![a-z0-9])(?:${re.source})(?![a-z0-9])`).test(text.toLowerCase())) ?? null;
 
 /** Your own spelling of a console when you already have games for it: "Gamecube" rather than "GameCube". */
 export function ownConsole(name, items) {
