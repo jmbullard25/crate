@@ -239,6 +239,14 @@ export function inSection(item, section) {
   return true;
 }
 
+/** How much an item adds to a section's total: each copy counts, but on a shelf or among the recent ones only those that belong there. */
+export function countIn(item, section) {
+  if (!inSection(item, section)) return 0;
+  const base = parseLibrary(section)?.base ?? section;
+  if (!item.copies || !(base === 'recent' || base.startsWith('shelf:'))) return quantity(item);
+  return copiesOf(item).filter((c) => inSection({ ...item, ...c, copies: '' }, section)).length;
+}
+
 export function sectionName(section) {
   if (SECTIONS[section]) return SECTIONS[section].name;
   if (section.startsWith('format:')) return FORMATS[section.slice(7)]?.name ?? 'Format';

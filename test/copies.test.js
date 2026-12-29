@@ -1,7 +1,7 @@
 // Run with: node --test test/*.test.js
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { amongCopies, copiesOf, extraCopies, inSection, lastAdded, matches, newItem, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from '../web/js/model.js';
+import { amongCopies, copiesOf, countIn, extraCopies, inSection, lastAdded, matches, newItem, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from '../web/js/model.js';
 import { exportCSV, parseCollectionCSV } from '../web/js/io.js';
 
 const OLD = '2020-01-02T03:04:05.000Z', NEW = '2021-01-02T03:04:05.000Z';
@@ -27,6 +27,14 @@ test('removing the first copy makes the next one the item’s own', () => {
   Object.assign(item, withoutCopy(item, ''));
   assert.deepEqual([quantity(item), item.copies, item.condition, item.notes, item.dateAdded], [1, '', 'good', 'paid $4', NEW]);
   assert.deepEqual(withoutCopy(item, ''), {});
+});
+
+test('every copy counts, on the shelf it is on', () => {
+  const item = two();
+  const now = Object.assign(two(), withCopy(two(), { location: 'Den' }));
+  assert.deepEqual(['all', 'format:vinyl', 'lib:all:vinyl', 'shelf:Den', 'shelf:Attic', 'recent', 'wishlist'].map((s) => countIn(item, s)), [2, 2, 2, 1, 1, 0, 0]);
+  assert.deepEqual(['all', 'shelf:Den', 'recent', 'lib:recent:vinyl', 'lib:recent:cd'].map((s) => countIn(now, s)), [3, 2, 1, 1, 0]);
+  assert.equal(countIn({ ...item, isWishlist: true }, 'wishlist'), 1);
 });
 
 test('older, damaged and wishlist items', () => {
