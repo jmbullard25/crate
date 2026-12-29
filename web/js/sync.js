@@ -43,6 +43,10 @@ export const sync = {
   subscribe(fn) { listeners.add(fn); },
   get lastSync() { return lastSync; },
 
+  /** Asks the server something else, such as a Discogs lookup. Throws with `status` when it says no. */
+  request: (path, options) => api(path, options),
+  get connected() { return !!account; },
+
   /** Items with changes the server doesn't have yet. */
   pending() {
     if (!account) return 0;
@@ -134,7 +138,7 @@ async function serverHere() {
 async function api(path, options = {}) {
   if (!account) throw new Error('disconnected');
   const res = await fetch(`api/${path}`, { ...options, headers: { Authorization: account.credentials } });
-  if (!res.ok) throw Object.assign(new Error(`${path}: ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(`${path}: ${res.status}`), { status: res.status, reason: (await res.json().catch(() => null))?.error });
   return res;
 }
 const send = async (items) => (await api('changes', { method: 'POST', body: JSON.stringify({ items }) })).json();

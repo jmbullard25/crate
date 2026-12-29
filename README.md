@@ -86,10 +86,12 @@ Only sources that need no account or key — you choose every cover:
 
 | Items | Source |
 |---|---|
-| Records, CDs, tapes | [MusicBrainz](https://musicbrainz.org) + [Cover Art Archive](https://coverartarchive.org) — your exact pressing first when the item came from Discogs. The web app also searches [Apple Music](https://performance-partners.apple.com/resources/documentation/itunes-store-web-service-search-api/), showing only albums whose artist and title match |
+| Records, CDs, tapes | [MusicBrainz](https://musicbrainz.org) + [Cover Art Archive](https://coverartarchive.org) — your exact pressing first when the item came from Discogs. The web app also searches [Apple Music](https://performance-partners.apple.com/resources/documentation/itunes-store-web-service-search-api/), showing only albums whose artist and title match. With your own server and a Discogs token, [Discogs](https://www.discogs.com) comes first (see below) |
 | VHS, DVD, Blu-ray | [Wikipedia](https://en.wikipedia.org) (the film's poster) |
 | Video games | [libretro-thumbnails](https://github.com/libretro-thumbnails) box art, then Wikipedia |
 | Consoles & accessories | Wikipedia, then [Wikimedia Commons](https://commons.wikimedia.org) photos |
+
+**Discogs (optional).** Discogs shows images only to signed-in apps. If you [host Crate on your NAS](#host-it-on-your-nas), create a personal access token in Discogs under Settings → Developers and enter it in **⋯ → Discogs Covers…**. Records imported from Discogs then get the cover of your exact pressing, and **Find Missing Cover Art…** can add them all at once. The server keeps the token in `data/discogs-token`, outside the database and its backups. [Discogs' API terms](https://support.discogs.com/hc/en-us/articles/360009334593) restrict how long its images may be kept and rule out commercial use, so check that they fit your use.
 
 Searching sends the item's title and artist/platform to these sites; nothing else leaves your device, apart from syncing with your own server if you set one up.
 

@@ -12,6 +12,9 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/changes?since=REV    {"library", "rev", "more", "items": [...]}
   POST   /api/changes              {"items": [{"id", "set": {changed fields}} or {"id", "deleted": true}]}
   GET / PUT / DELETE  /api/artwork/ID
+  GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
+  GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}]}
+  GET    /api/discogs/release/ID/image/N  the full-size image
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
 Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
@@ -26,6 +29,8 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -197,6 +202,104 @@ class Library:
             old.unlink()
 
 
+class DiscogsError(Exception):
+    """status is what the device gets; never 401, which would mean its own password is wrong."""
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None  # a redirect must not carry the token to another site
+
+
+class Discogs:
+    """Looks up covers of exact pressings. The token lives in its own file: not in the database, so not in backups."""
+    API = "https://api.discogs.com"
+    IMAGES = "https://i.discogs.com/"
+    GAP = 1.1  # seconds between API requests; Discogs allows 60 a minute
+
+    def __init__(self, folder):
+        self.file = Path(folder) / "discogs-token"
+        self.lock = threading.Lock()
+        self.next = 0
+        self.releases = {}  # id -> (time, release), so choosing an image doesn't look the release up again
+        self.opener = urllib.request.build_opener(_NoRedirect)
+
+    def token(self):
+        try:
+            return self.file.read_text().strip()
+        except FileNotFoundError:
+            return ""
+
+    def set_token(self, token):
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9]{20,100}", token):
+            raise BadRequest("That doesn't look like a Discogs token.")
+        self._api("/oauth/identity", token)
+        partial = self.file.with_suffix(".partial")
+        partial.unlink(missing_ok=True)
+        with open(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(token)
+        partial.replace(self.file)
+
+    def forget(self):
+        self.file.unlink(missing_ok=True)
+        self.releases.clear()
+
+    def _get(self, url, headers, limit):
+        request = urllib.request.Request(url, headers={"User-Agent": "CrateApp/1.0", **headers})
+        try:
+            with self.opener.open(request, timeout=20) as res:
+                data = res.read(limit + 1)
+        except urllib.error.HTTPError as e:
+            e.close()
+            if e.code == 401:
+                raise DiscogsError(403, "Discogs didn't accept the token.")
+            if e.code == 404:
+                raise DiscogsError(404, "Not on Discogs.")
+            raise DiscogsError(503 if e.code == 429 else 502, "Discogs is busy." if e.code == 429 else "Discogs had a problem.")
+        except OSError:
+            raise DiscogsError(502, "Couldn't reach Discogs.")
+        if len(data) > limit:
+            raise DiscogsError(502, "Discogs sent too much.")
+        return data
+
+    def _api(self, path, token):
+        with self.lock:
+            wait = self.next - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self.next = time.monotonic() + self.GAP
+        try:
+            return json.loads(self._get(self.API + path, {"Authorization": f"Discogs token={token}"}, 4 * 1024 * 1024))
+        except ValueError:
+            raise DiscogsError(502, "Discogs had a problem.")
+
+    def _images(self, id_):
+        token = self.token()
+        if not token:
+            raise DiscogsError(403, "No Discogs token yet.")
+        at, release = self.releases.get(id_, (0, None))
+        if release is None or time.monotonic() - at > 600:
+            release = self._api(f"/releases/{id_}", token)
+            if len(self.releases) > 200:
+                self.releases.clear()
+            self.releases[id_] = (time.monotonic(), release)
+        images = [i for i in release.get("images") or [] if str(i.get("uri", "")).startswith(self.IMAGES)]
+        return sorted(images, key=lambda i: i.get("type") != "primary")
+
+    def release(self, id_):
+        return {"url": f"https://www.discogs.com/release/{id_}",
+                "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", "")} for i in self._images(id_)[:8]]}
+
+    def image(self, id_, n):
+        images = self._images(id_)
+        if n >= len(images):
+            raise DiscogsError(404, "No such image.")
+        return self._get(images[n]["uri"], {}, MAX_ARTWORK)
+
+
 class _Transaction:
     def __init__(self, library):
         self.library = library
@@ -330,14 +433,34 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.reply(415, {"error": "artwork must be a JPEG, PNG or WebP image"})
                     version = self.library.set_artwork(id_, image)
                     return self.reply(404, {"error": "no such item"}) if version is False else self.reply(200, {"artwork": version})
+            elif url.path == "/api/discogs":
+                if method == "PUT":
+                    try:
+                        payload = json.loads(self.body(10_000))
+                    except (ValueError, RecursionError):
+                        raise BadRequest("not JSON")
+                    self.discogs.set_token(payload.get("token") if isinstance(payload, dict) else None)
+                elif method == "DELETE":
+                    self.discogs.forget()
+                if method != "POST":
+                    return self.reply(200, {"connected": bool(self.discogs.token())})
+            elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})(?:/image/([0-9]))?", url.path)):
+                if m[2] is None:
+                    return self.reply(200, self.discogs.release(int(m[1])))
+                image = self.discogs.image(int(m[1]), int(m[2]))
+                if not image_type(image):
+                    raise DiscogsError(502, "Discogs sent something that isn't an image.")
+                return self.reply(200, image, image_type(image))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
             return self.reply(400, {"error": str(e)})
+        except DiscogsError as e:
+            return self.reply(e.status, {"error": str(e)})
 
 
 def make_server(library, password, web, port, host=""):
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
-    handler = type("CrateHandler", (Handler,), {"library": library, "credentials": credentials, "web": str(web)})
+    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)
 
 
