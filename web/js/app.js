@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, hasTracks, inSection, newItem, SECTIONS, sectionName, SORTS, trackList } from './model.js';
+import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, divisionOf, hasTracks, inSection, kindOf, newItem, parseDivision, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -16,6 +16,7 @@ const state = {
   sort: SORTS[prefs.sort] ? prefs.sort : 'artist',
   view: prefs.view === 'list' ? 'list' : 'grid',
   inspector: prefs.summaryPanel === true, // collection summary beside the covers (large screens)
+  expanded: new Set(Array.isArray(prefs.expanded) ? prefs.expanded : []), // formats opened up in the sidebar
   selection: new Set(),
   anchor: null,
   selecting: false, // phone/tablet multi-select mode
@@ -27,7 +28,7 @@ function loadPrefs() {
 function savePrefs() {
   try {
     localStorage.setItem('crate.prefs', JSON.stringify({
-      section: state.section, sort: state.sort, view: state.view, summaryPanel: state.inspector,
+      section: state.section, sort: state.sort, view: state.view, summaryPanel: state.inspector, expanded: [...state.expanded],
     }));
   } catch { /* private mode — fine */ }
 }
@@ -71,6 +72,25 @@ function renderSidebar() {
     <button class="side-item" data-section="${esc(section)}" aria-current="${state.section === section}" style="${tint ? `--tint:${tint}` : ''}">
       ${icon(iconName)}<span class="name">${esc(name)}</span><span class="count">${store.count(section).toLocaleString()}</span>
     </button>`;
+  // A format with genres or consoles: its name opens all of it, the arrow shows or hides what's inside.
+  const formatRow = (f) => {
+    const { name, icon: iconName, tint } = FORMATS[f];
+    const inside = store.divisions(f);
+    if (!inside.length) return row(`format:${f}`, name, iconName, tint);
+    const open = state.expanded.has(f);
+    const here = parseDivision(state.section);
+    const what = kindOf(f) === 'game' ? 'consoles' : 'genres';
+    return `<div class="side-parent" data-section="format:${f}" style="--tint:${tint}">
+        <button class="side-item" aria-current="${state.section === `format:${f}`}">${icon(iconName)}<span class="name">${esc(name)}</span></button>
+        <button class="side-toggle" data-expand="${f}" aria-expanded="${open}" aria-controls="side-sub-${f}" aria-label="${esc(name)} ${what}">${icon('chevronDown')}</button>
+        <span class="count">${store.count(`format:${f}`).toLocaleString()}</span>
+      </div>
+      <div class="side-sub" id="side-sub-${f}" role="group" aria-label="${esc(name)} ${what}" ${open ? '' : 'hidden'}>${inside.map((d) => {
+        const label = d.name || divisionOf(f).none;
+        return `<button class="side-item" data-section="${esc(`in:${f}:${d.name}`)}" title="${esc(label)}" aria-current="${here?.format === f && sameName(here.name, d.name)}">
+          <span class="name">${esc(label)}</span><span class="count">${d.count.toLocaleString()}</span></button>`;
+      }).join('')}</div>`;
+  };
   let html = `<div class="side-heading">Library</div>
     ${row('all', 'All Items', 'stack')}
     ${row('recent', 'Recently Added', 'clock')}
@@ -79,7 +99,7 @@ function renderSidebar() {
   const formats = store.formatsInUse();
   if (formats.length) {
     html += `<div class="side-heading">Formats</div>` +
-      formats.map((f) => row(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint)).join('');
+      formats.map(formatRow).join('');
   }
   const shelves = store.shelves();
   if (shelves.length) {
@@ -101,7 +121,7 @@ function renderToolbar() {
   $('title').textContent = selecting ? `${state.selection.size} Selected` : sectionName(state.section);
   $('subtitle').textContent = state.selection.size > 1 && !selecting
     ? `${state.selection.size} of ${plural(n, 'item')} selected`
-    : plural(n, 'item');
+    : [FORMATS[parseDivision(state.section)?.format]?.name, plural(n, 'item')].filter(Boolean).join(' · ');
   document.title = `${sectionName(state.section)} — Crate`;
   for (const b of document.querySelectorAll('.seg')) b.setAttribute('aria-checked', b.dataset.view === state.view);
   $('inspector-btn').setAttribute('aria-pressed', state.inspector);
@@ -345,8 +365,11 @@ function renderInspector() {
 const options = (map, selected) => Object.entries(map)
   .map(([k, v]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
 
-function datalist(id, field) {
-  return `<datalist id="${id}">${store.suggestions(field).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
+/** Genres are shared by all music, whatever the format, but not with films. */
+const genresFor = (format) => (i) => kindOf(i.format) === kindOf(format);
+
+function datalist(id, field, among) {
+  return `<datalist id="${id}">${store.suggestions(field, among).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
 }
 
 function detailHTML(item) {
@@ -407,7 +430,7 @@ function detailHTML(item) {
       <button class="btn danger" data-action="delete-one">${icon('trash')}Delete</button>
     </div>
     </div>
-    ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre')}${datalist('dl-location', 'location')}
+    ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre', genresFor(item.format))}${datalist('dl-location', 'location')}
   </div>`;
 }
 
@@ -865,6 +888,7 @@ function batchHTML(ids) {
   const allFav = items.every((i) => i.isFavorite);
   const allWish = items.every((i) => i.isWishlist);
   const formats = new Set(items.map((i) => i.format));
+  const kinds = new Set(items.map((i) => kindOf(i.format)));
   return `<div class="detail" data-batch>
     <div class="fan">${fanned}</div>
     <p style="text-align:center;font-weight:700;font-size:17px;margin:8px 0 0">${items.length} Items Selected</p>
@@ -872,9 +896,10 @@ function batchHTML(ids) {
     <div class="group">
       <label class="field"><span>Format</span><select data-batch-field="format">
         ${formats.size > 1 ? '<option value="" selected disabled>Mixed</option>' : ''}${options(FORMATS, formats.size === 1 ? [...formats][0] : '')}</select></label>
+      ${kinds.has('game') ? '' : '<label class="field"><span>Genre</span><input data-batch-field="genre" list="dl-genre-b" placeholder="Set genre for all…" enterkeyhint="done"></label>'}
       <label class="field"><span>Shelf</span><input data-batch-field="location" list="dl-location-b" placeholder="Set shelf for all…" enterkeyhint="done"></label>
     </div>
-    ${datalist('dl-location-b', 'location')}
+    ${datalist('dl-location-b', 'location')}${datalist('dl-genre-b', 'genre', (i) => kinds.has(kindOf(i.format)))}
     <div class="quick" style="margin-top:14px">
       <button class="btn" data-batch-action="covers">${icon('search')}Find Cover Art</button>
       <button class="btn" data-batch-action="fav">${icon('heart')}${allFav ? 'Unfavorite' : 'Favorite'} All</button>
@@ -890,16 +915,20 @@ function bindBatch(root, ids) {
     store.updateMany(ids, (i) => { i.format = e.target.value; });
     toast(`Changed format of ${plural(ids.size, 'item')}`);
   });
-  const shelf = panel.querySelector('[data-batch-field="location"]');
-  const applyShelf = () => {
-    const v = shelf.value.trim();
-    if (!v) return;
-    store.updateMany(ids, (i) => { i.location = v; });
-    shelf.value = '';
-    toast(`Moved ${plural(ids.size, 'item')} to “${v}”`);
+  const setsAll = (field, message) => {
+    const input = panel.querySelector(`[data-batch-field="${field}"]`);
+    const apply = () => {
+      const v = input.value.trim();
+      if (!v) return;
+      input.value = ''; // first: updating redraws the panel
+      store.updateMany(ids, (i) => { i[field] = v; });
+      toast(message(plural(ids.size, 'item'), v));
+    };
+    input?.addEventListener('change', apply);
+    input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
   };
-  shelf.addEventListener('change', applyShelf);
-  shelf.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyShelf(); });
+  setsAll('location', (n, v) => `Moved ${n} to “${v}”`);
+  setsAll('genre', (n, v) => `Set the genre of ${n} to “${v}”`);
   panel.addEventListener('click', (e) => {
     const a = e.target.closest('[data-batch-action]')?.dataset.batchAction;
     if (!a) return;
@@ -1442,7 +1471,8 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
 // ============ Add item ============
 
 function openAdd(origin) {
-  const defaultFormat = state.section.startsWith('format:') ? state.section.slice(7) : 'vinyl';
+  const here = parseDivision(state.section); // adding from a genre or console starts with it filled in
+  const defaultFormat = here?.format ?? (state.section.startsWith('format:') ? state.section.slice(7) : 'vinyl');
   let format = defaultFormat;
   const tiles = FORMAT_KEYS.map((k) => {
     const f = FORMATS[k];
@@ -1458,10 +1488,11 @@ function openAdd(origin) {
         <div class="group-title">Details</div>
         <div class="group">
           <label class="field"><span>Title</span><input name="title" placeholder="Required" required enterkeyhint="done"></label>
-          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" placeholder="Optional"></label>
+          <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="dl-add-artist" value="${esc(here?.field === 'artist' ? here.name : '')}" placeholder="Optional"></label>
+          <label class="field" data-add-genre ${kindOf(format) === 'game' ? 'hidden' : ''}><span>Genre</span><input name="genre" list="dl-add-genre" value="${esc(here?.field === 'genre' ? here.name : '')}" placeholder="Optional"></label>
           <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" placeholder="Optional"></label>
         </div>
-        ${datalist('dl-add-artist', 'artist')}
+        ${datalist('dl-add-artist', 'artist')}<div data-add-genres>${datalist('dl-add-genre', 'genre', genresFor(format))}</div>
         <label class="check-row"><input type="checkbox" name="wishlist" ${state.section === 'wishlist' ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
         <div class="add-actions">
           <span class="added" aria-live="polite"></span>
@@ -1484,6 +1515,8 @@ function openAdd(origin) {
         format = t.dataset.format;
         for (const b of body.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b === t);
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
+        body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
+        body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
         haptic();
       });
       const add = async (keepOpen) => {
@@ -1491,6 +1524,7 @@ function openAdd(origin) {
         const item = newItem({
           title: title.value.trim(),
           artist: form.elements.artist.value.trim(),
+          genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
           year: parseInt(form.elements.year.value, 10) || null,
           format,
           isWishlist: form.elements.wishlist.checked,
@@ -1501,12 +1535,12 @@ function openAdd(origin) {
           body.querySelector('.added').textContent = `✓ Added “${item.title}”`;
           title.value = '';
           form.elements.year.value = '';
-          // Keep artist & format: entering several by one artist is the common case.
+          // Keep artist, genre & format: entering several by one artist is the common case.
           sync();
           title.focus();
         } else {
           closeSheet();
-          if (!state.query && (state.section === 'all' || state.section === 'recent' || state.section === `format:${format}` || (item.isWishlist && state.section === 'wishlist'))) {
+          if (!state.query && inSection(item, state.section)) {
             requestAnimationFrame(() => {
               if (isWide()) select(item.id);
               $('collection').querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
@@ -1596,6 +1630,7 @@ function moreMenu() {
       if (missing.size) openCoverPicker(missing, $('more-btn')); else toast('Every item already has cover art');
     } },
     '-',
+    ...(store.shelvedMusic().length ? [{ key: 'shelves-to-genres', text: 'Turn Music Shelves into Genres', icon: 'shelf', run: shelvesToGenres }] : []),
     { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
     { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
     '-',
@@ -1605,6 +1640,15 @@ function moreMenu() {
       { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) },
       ...(sync.connected ? [{ key: 'discogs', text: 'Discogs Covers…', icon: 'search', run: () => openDiscogs($('more-btn')) }] : [])]),
   ];
+}
+
+async function shelvesToGenres() {
+  const formats = new Set(store.shelvedMusic().map((i) => i.format));
+  for (const f of formats) state.expanded.add(f); // so the result is there to see
+  if (state.section.startsWith('shelf:')) state.section = formats.size === 1 ? `format:${[...formats][0]}` : 'all';
+  savePrefs();
+  const n = await store.shelvesToGenres();
+  toast(`${plural(n, 'item')} now ${n === 1 ? 'has its' : 'have their'} shelf as genre`, 'Undo', undo);
 }
 
 /** The desktop summary panel, for screens without room for it. */
@@ -1839,6 +1883,15 @@ const haptic = () => { try { navigator.vibrate?.(8); } catch { /* unsupported */
 
 function bindEvents() {
   $('sidebar').addEventListener('click', (e) => {
+    const toggle = e.target.closest('[data-expand]');
+    if (toggle) {
+      const f = toggle.dataset.expand, open = !state.expanded.has(f);
+      if (open) state.expanded.add(f); else state.expanded.delete(f);
+      savePrefs();
+      toggle.setAttribute('aria-expanded', open);
+      $(`side-sub-${f}`).hidden = !open;
+      return;
+    }
     const s = e.target.closest('[data-section]');
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (s || action) closeNav();

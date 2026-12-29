@@ -45,12 +45,13 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
-| Filter | The sidebar; on phones, open it with the button at the top left |
+| Filter | The sidebar; on phones, open it with the button at the top left. The arrow beside a format shows what's inside: genres for music, consoles for games and hardware |
+| Genres | Set one on an item, or select several and set it for all of them. Every music format shares the same genres. **⋯ → Turn Music Shelves into Genres** moves shelf names over to music that has no genre yet, and can be undone |
 | Refresh | On phones and tablets, pull the collection down from the top: it syncs with your server, if you have one, and picks up a new version of Crate |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
 | Keyboard | `/` search · `N` new · arrows move · `Enter` open · `F` favorite · Esc close |
-| Import | **⋯ → Import Collection…** with a CSV exported from Discogs (music), iCollect Everything (movies), PriceCharting or GAMEYE (games), or with Crate's own spreadsheet export from either app (cover art isn't included). Discogs folders become shelves, and your own Discogs fields (price paid, seller…) go into the notes. A Discogs wantlist export goes to your wishlist, and so do the wishlist games in a GAMEYE export. Re-importing skips items already there |
+| Import | **⋯ → Import Collection…** with a CSV exported from Discogs (music), iCollect Everything (movies), PriceCharting or GAMEYE (games), or with Crate's own spreadsheet export from either app (cover art isn't included). Discogs folders become genres (except ones named after a format, such as "CDs", which become shelves), and your own Discogs fields (price paid, seller…) go into the notes. A Discogs wantlist export goes to your wishlist, and so do the wishlist games in a GAMEYE export. Re-importing skips items already there |
 
 ### Your data
 
