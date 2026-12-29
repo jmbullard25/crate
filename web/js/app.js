@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { amongCopies, arrangement, CONDITIONS, copiesOf, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, lastAdded, newItem, parseDivision, parseLibrary, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, withCopyChanged } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, lastAdded, newItem, parseDivision, parseLibrary, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -140,7 +140,7 @@ function renderToolbar() {
   $('title').textContent = selecting ? `${state.selection.size} Selected` : sectionName(state.section);
   $('subtitle').textContent = state.selection.size > 1 && !selecting
     ? `${state.selection.size} of ${plural(n, 'item')} selected`
-    : [FORMATS[parseDivision(state.section)?.format]?.name ?? SECTIONS[parseLibrary(state.section)?.base]?.name, plural(n, 'item')].filter(Boolean).join(' · ');
+    : [FORMATS[parseDivision(state.section)?.format]?.name ?? SECTIONS[parseLibrary(state.section)?.base]?.name, plural(total(visible), 'item')].filter(Boolean).join(' · ');
   document.title = `${sectionName(state.section)} — Crate`;
   for (const b of document.querySelectorAll('.seg')) b.setAttribute('aria-checked', b.dataset.view === state.view);
   $('inspector-btn').setAttribute('aria-pressed', state.inspector);
@@ -168,6 +168,9 @@ function renderCollection() {
   hideFlipSource();
 }
 
+/** How many things these are, counting every copy that belongs in the section on show. */
+const total = (items) => items.reduce((n, i) => n + countIn(i, state.section), 0);
+
 /** Splits sorted items where there are headers, such as one for each console. A lone group usually needs none. */
 function groupsOf(items, sort) {
   const { group, always } = arrangement(state.section, sort);
@@ -183,7 +186,7 @@ function groupsOf(items, sort) {
   return groups.length > 1 || always ? groups : [{ items }];
 }
 
-const groupHeadHTML = (g) => `<span class="name">${esc(g.name)}</span><span class="count">${g.items.length.toLocaleString()}</span>`;
+const groupHeadHTML = (g) => `<span class="name">${esc(g.name)}</span><span class="count">${total(g.items).toLocaleString()}</span>`;
 
 const groupedHTML = (groups, itemHTML) => groups.map((g) => (g.name == null ? g.items.map(itemHTML).join('')
   : `<div class="group" role="group" aria-label="${esc(g.name)}"><div class="group-head" aria-hidden="true">${groupHeadHTML(g)}</div>${g.items.map(itemHTML).join('')}</div>`)).join('');
@@ -980,17 +983,17 @@ const sortKey = (s) => String(s ?? '').toLowerCase().replace(/^(the|a|an)\s+/, '
 
 function summaryHTML() {
   const owned = store.items.filter((i) => !i.isWishlist);
-  const total = Math.max(owned.length, 1);
-  const copies = owned.reduce((n, i) => n + quantity(i), 0);
+  const every = (items) => items.reduce((n, i) => n + quantity(i), 0);
+  const all = every(owned);
   const bars = store.formatsInUse().map((f) => {
-    const n = owned.filter((i) => i.format === f).length;
+    const n = every(owned.filter((i) => i.format === f));
     const F = FORMATS[f];
     return `<div class="bar-row" style="--tint:${F.tint}">
       <div class="top">${icon(F.icon)}${F.name}<span class="n">${n.toLocaleString()}</span></div>
-      <div class="bar"><i style="width:${Math.max(2, (n / total) * 100)}%"></i></div></div>`;
+      <div class="bar"><i style="width:${Math.max(2, (n / Math.max(all, 1)) * 100)}%"></i></div></div>`;
   }).join('');
   return `<div class="detail">
-    <div class="summary-big"><div class="n">${owned.length.toLocaleString()}</div><div class="l">${owned.length === 1 ? 'item' : 'items'} in your collection${copies > owned.length ? `, ${copies.toLocaleString()} counting every copy` : ''}</div></div>
+    <div class="summary-big"><div class="n">${all.toLocaleString()}</div><div class="l">${all === 1 ? 'item' : 'items'} in your collection${all > owned.length ? ` (${owned.length.toLocaleString()} different)` : ''}</div></div>
     ${bars ? `<div class="group-title">By Format</div><div class="group">${bars}</div>` : ''}
     ${isWide() ? '<p class="hint">Click an item to see and edit its details.</p>' : ''}</div>`;
 }
