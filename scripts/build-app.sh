@@ -18,9 +18,9 @@ if (( SHARE )); then
   # One build per kind of Mac, joined below: a single build for both needs Xcode.
   BINARIES=()
   for arch in arm64 x86_64; do
-    options=(-c release --triple $arch-apple-macosx15.0 --scratch-path .build/share-$arch)
-    swift build $options
-    BINARIES+=("$(swift build $options --show-bin-path)/Crate")
+    build_args=(-c release --triple $arch-apple-macosx15.0 --scratch-path .build/share-$arch)
+    swift build $build_args
+    BINARIES+=("$(swift build $build_args --show-bin-path)/Crate")
   done
 else
   swift build -c release
