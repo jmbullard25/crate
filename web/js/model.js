@@ -67,12 +67,71 @@ export function normalize(raw) {
     location: s(raw.location),
     notes: s(raw.notes),
     tracks: s(raw.tracks),
+    copies: s(raw.copies),
     rating: rating >= 0 && rating <= 5 ? rating : 0,
     isFavorite: !!raw.isFavorite,
     isWishlist: !!raw.isWishlist,
     hasArtwork: !!raw.hasArtwork,
     dateAdded: isNaN(date) ? new Date().toISOString() : date.toISOString(),
   };
+}
+
+// ---------- Several copies of one item ----------
+// The item's own condition, shelf, notes and date are its first copy's. Any others are in `copies`: JSON kept as text,
+// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, location, notes, dateAdded}]
+
+const copyFields = (raw) => {
+  const { condition, sleeveCondition, location, notes, dateAdded } = normalize(raw);
+  return { condition, sleeveCondition, location, notes, dateAdded };
+};
+
+/** The copies after the first one, also for something that's on the wishlist for now. */
+export function extraCopies(item) {
+  if (!item.copies) return [];
+  try {
+    const list = JSON.parse(item.copies);
+    return Array.isArray(list) ? list.filter((c) => c && typeof c === 'object').map((c, n) => ({ id: String(c.id ?? n + 2), ...copyFields(c) })) : [];
+  } catch { return []; }
+}
+
+/** Every copy you own, the first one with '' as its id. Something on the wishlist counts as one. */
+export function copiesOf(item) {
+  const first = { id: '', ...copyFields(item) };
+  return item.isWishlist ? [first] : [first, ...extraCopies(item)];
+}
+
+export const quantity = (item) => (item.copies && !item.isWishlist ? 1 + extraCopies(item).length : 1);
+
+const packCopies = (extras) => (extras.length ? JSON.stringify(extras) : '');
+
+/** The changes to an item that give it one more copy. */
+export function withCopy(item, fields = {}) {
+  const extras = extraCopies(item);
+  const id = String(Math.max(1, ...extras.map((c) => Number(c.id) || 1)) + 1);
+  return { copies: packCopies([...extras, { id, ...copyFields(fields) }]) };
+}
+
+/** The changes that edit one copy, or all of them when `id` is null. */
+export function withCopyChanged(item, id, changes) {
+  if (id === '') return changes;
+  const extras = extraCopies(item).map((c) => (id == null || c.id === id ? { ...c, ...changes } : c));
+  return { ...(id == null && changes), copies: packCopies(extras) };
+}
+
+/** The changes that take one copy away. When that's the first, the next one becomes the item's own. */
+export function withoutCopy(item, id) {
+  const extras = extraCopies(item);
+  if (id !== '') return { copies: packCopies(extras.filter((c) => c.id !== id)) };
+  const [next, ...rest] = extras;
+  return next ? { ...copyFields(next), copies: packCopies(rest) } : {};
+}
+
+/** When you last got a copy of this. */
+export const lastAdded = (item) => (item.copies ? copiesOf(item).reduce((d, c) => (c.dateAdded > d ? c.dateAdded : d), '') : item.dateAdded);
+
+/** The different values its copies have, such as 'NM, VG+'. */
+export function amongCopies(item, read) {
+  return item.copies ? [...new Set(copiesOf(item).map(read).filter(Boolean))].join(', ') : read(item);
 }
 
 /** "The Beatles" files under B, like a record-store bin. */
@@ -103,8 +162,8 @@ export const SORTS = {
                group: (i) => (i.year ? `${Math.floor(i.year / 10) * 10}s` : 'No Year') },
   format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b),
                group: (i) => FORMATS[i.format].name },
-  dateAdded: { name: 'Date Added', cmp: (a, b) => (b.dateAdded > a.dateAdded ? 1 : b.dateAdded < a.dateAdded ? -1 : 0),
-               group: (i) => monthFmt.format(new Date(i.dateAdded)) },
+  dateAdded: { name: 'Date Added', cmp: (a, b) => { const x = lastAdded(a), y = lastAdded(b); return y > x ? 1 : y < x ? -1 : 0; },
+               group: (i) => monthFmt.format(new Date(lastAdded(i))) },
 };
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function cmpStr(a, b) { return collator.compare(a, b); }
@@ -112,7 +171,7 @@ function cmpStr(a, b) { return collator.compare(a, b); }
 export function matches(item, query) {
   if (!query) return true;
   const q = query.toLowerCase();
-  return [item.title, item.artist, item.label, item.catalogNumber, item.barcode, item.genre, item.location, item.notes,
+  return [item.title, item.artist, item.label, item.catalogNumber, item.barcode, item.genre, ...copiesOf(item).flatMap((c) => [c.location, c.notes]),
           FORMATS[item.format].name, item.year ? String(item.year) : '']
     .some((f) => f.toLowerCase().includes(q));
 }
@@ -163,9 +222,9 @@ export function inSection(item, section) {
   if (section === 'favorites') return item.isFavorite;
   if (item.isWishlist) return false;
   if (section === 'all') return true;
-  if (section === 'recent') return Date.parse(item.dateAdded) >= cutoff;
+  if (section === 'recent') return Date.parse(lastAdded(item)) >= cutoff;
   if (section.startsWith('format:')) return item.format === section.slice(7);
-  if (section.startsWith('shelf:')) return item.location === section.slice(6);
+  if (section.startsWith('shelf:')) return copiesOf(item).some((c) => c.location === section.slice(6));
   if (section.startsWith('in:')) {
     const d = parseDivision(section);
     return !!d && item.format === d.format && sameName(item[d.field], d.name);

@@ -65,6 +65,11 @@ class ServerTest(Base):
         self.assertEqual(data["dateAdded"], "2026-01-02T03:04:05.000Z")
         self.assertEqual(self.pull(changes["rev"])["items"], [])
 
+    def test_copies_are_kept(self):
+        copies = json.dumps([{"id": "2", "condition": "good", "notes": "from the fair"}])
+        self.push({"id": A, "set": {"title": "One", "copies": copies}}, {"id": B, "set": {"title": "Two"}})
+        self.assertEqual([i["data"]["copies"] for i in self.pull()["items"]], [copies, ""])
+
     def test_repeating_a_change_is_harmless(self):
         self.push({"id": A, "set": {"title": "One"}})
         rev = self.pull()["rev"]

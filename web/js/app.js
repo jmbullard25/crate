@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { arrangement, CONDITIONS, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, newItem, parseDivision, parseLibrary, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, lastAdded, newItem, parseDivision, parseLibrary, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -68,6 +68,14 @@ function subtitleFor(item) {
   const parts = [item.artist, item.year].filter(Boolean);
   return parts.length ? parts.join(' · ') : FORMATS[item.format].name;
 }
+
+/** '×2' when you have more than one; nothing otherwise. */
+function countHTML(item, cls) {
+  const n = quantity(item);
+  return n > 1 ? `<span class="${cls}"><span aria-hidden="true">×${n}</span><span class="visually-hidden">, ${n} copies</span></span>` : '';
+}
+
+const conditionsOf = (item) => amongCopies(item, (c) => CONDITIONS[c.condition].short);
 
 function renderSidebar() {
   const row = (section, name, iconName, tint) => `
@@ -182,16 +190,16 @@ const groupedHTML = (groups, itemHTML) => groups.map((g) => (g.name == null ? g.
 
 function cardHTML(item) {
   return `<div class="card" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}" tabindex="-1">
-    ${artHTML(item, { extra: `${item.isFavorite ? `<span class="fav" aria-label="Favorite">${icon('heartFill')}</span>` : ''}<span class="check">${icon('check')}</span>` })}
+    ${artHTML(item, { extra: `${item.isFavorite ? `<span class="fav" aria-label="Favorite">${icon('heartFill')}</span>` : ''}${countHTML(item, 'qty')}<span class="check">${icon('check')}</span>` })}
     <div class="meta"><div class="t">${esc(displayTitle(item))}</div><div class="s">${esc(subtitleFor(item))}</div></div>
   </div>`;
 }
 
 function rowHTML(item) {
-  const cond = CONDITIONS[item.condition].short;
+  const cond = conditionsOf(item);
   return `<div class="row" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}">
     ${artHTML(item, { small: true })}
-    <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}</div>
+    <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(item, 'qty-inline')}</div>
     <div class="s">${esc([item.artist, FORMATS[item.format].name, item.year].filter(Boolean).join(' · '))}</div></div>
     ${cond ? `<span class="badge">${cond}</span>` : ''}
   </div>`;
@@ -231,14 +239,14 @@ function tableHTML(groups) {
     const f = FORMATS[i.format];
     return `<tr data-id="${i.id}" aria-selected="${state.selection.has(i.id)}">
       <td>${artHTML(i, { small: true })}</td>
-      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}</td>
+      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(i, 'qty-inline')}</td>
       <td>${esc(i.artist)}</td>
       <td><span class="fmt-cell" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</span></td>
       <td>${i.year ?? ''}</td>
       <td class="muted c-label">${esc(i.label)}</td>
-      <td class="c-condition">${CONDITIONS[i.condition].short}</td>
-      <td class="muted c-shelf">${esc(i.location)}</td>
-      <td class="muted c-added">${dateFmt.format(new Date(i.dateAdded))}</td>
+      <td class="c-condition">${conditionsOf(i)}</td>
+      <td class="muted c-shelf">${esc(amongCopies(i, (c) => c.location))}</td>
+      <td class="muted c-added">${dateFmt.format(new Date(lastAdded(i)))}</td>
     </tr>`;
   };
   // Five columns are always there; the rest hide on smaller windows, and spanning those would leave a gap.
@@ -384,10 +392,55 @@ function datalist(id, field, among) {
   return `<datalist id="${id}">${store.suggestions(field, among).slice(0, 400).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
 }
 
+/** What can differ between copies. */
+function copyFieldsHTML(copy, n) {
+  return `<label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, copy.condition)}</select></label>
+      <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, copy.sleeveCondition)}</select></label>
+      <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(copy.location)}" placeholder="e.g. Living room"></label>
+      <div class="field"><span>Added</span><span class="value" data-added>${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(copy.dateAdded))}</span></div>
+      ${n ? notesHTML(copy, `Notes on copy ${n}`, 'What you paid, where you found it…') : ''}`;
+}
+
+const notesHTML = (copy, label, placeholder) => `<label class="field notes"><textarea data-field="notes" aria-label="${label}" placeholder="${placeholder}">${esc(copy.notes)}</textarea></label>`;
+
+/** One copy is shown as part of the item; several each get a block of their own. */
+function copiesHTML(item) {
+  const copies = copiesOf(item), n = copies.length, many = n > 1;
+  const shared = `${item.isWishlist ? '' : `<div class="field"><span>Quantity</span><div class="stepper" role="group" aria-label="Quantity">
+        <button data-action="fewer" aria-label="Remove the last copy" ${many ? '' : 'disabled'}>${icon('minus')}</button>
+        <output aria-live="polite">${n}</output>
+        <button data-action="more-copies" aria-label="Add a copy">${icon('plus')}</button></div></div>`}
+      <div class="field"><span>Rating</span><div class="stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((s) =>
+        `<button data-star="${s}" class="${s <= item.rating ? 'on' : ''}" role="radio" aria-checked="${s === item.rating}" aria-label="${s} star${s > 1 ? 's' : ''}">${icon(s <= item.rating ? 'starFill' : 'star')}</button>`).join('')}</div></div>`;
+  if (!many) {
+    return `<div class="group-title">Your Copy</div>
+    <div class="group" data-copy="">${shared}${copyFieldsHTML(copies[0])}</div>
+    <div class="group-title">Notes</div>
+    <div class="group" data-copy="">${notesHTML(copies[0], 'Notes', 'Pressing details, where you found it, memories…')}</div>`;
+  }
+  return `<div class="group-title">Your Copies</div>
+    <div class="group">${shared}</div>
+    ${copies.map((c, i) => `<div class="group-title copy-title"><span>Copy ${i + 1}</span><button class="btn link-btn" data-action="remove-copy" aria-label="Remove copy ${i + 1}" data-id-of-copy="${esc(c.id)}">Remove</button></div>
+    <div class="group" role="group" aria-label="Copy ${i + 1}" data-copy="${esc(c.id)}">${copyFieldsHTML(c, i + 1)}</div>`).join('')}`;
+}
+
+/** Redraws the open item's copies when there are more or fewer; edits to them leave the form alone. */
+function refreshCopies(force = false) {
+  const section = document.querySelector('[data-detail] [data-copies]');
+  const item = section && store.get(section.closest('[data-detail]').dataset.detail);
+  if (!item) return;
+  const now = copiesKey(item);
+  if (!force && section.dataset.copies === now) return;
+  const focused = section.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+  section.dataset.copies = now;
+  section.innerHTML = copiesHTML(item);
+  if (focused) (section.querySelector(`[data-action="${focused}"]:not(:disabled)`) ?? section.querySelector('[data-action="more-copies"]'))?.focus({ preventScroll: true });
+}
+const copiesKey = (item) => `${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
+
 function detailHTML(item) {
   const f = FORMATS[item.format];
   const isVideo = f.video;
-  const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   return `<div class="detail" data-detail="${item.id}">
     <div class="detail-side">
     <div class="cover" data-cover>
@@ -421,21 +474,10 @@ function detailHTML(item) {
       <label class="field"><span>Catalog #</span><input data-field="catalogNumber" value="${esc(item.catalogNumber)}" placeholder="—"></label>
       <label class="field"><span>Barcode</span><input data-field="barcode" inputmode="numeric" value="${esc(item.barcode)}" placeholder="—"></label>
       <label class="field"><span>Genre</span><input data-field="genre" list="dl-genre" value="${esc(item.genre)}" placeholder="—"></label>
-    </div>
-
-    <div class="group-title">Your Copy</div>
-    <div class="group">
-      <label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, item.condition)}</select></label>
-      <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, item.sleeveCondition)}</select></label>
-      <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(item.location)}" placeholder="e.g. Living room"></label>
-      <div class="field"><span>Rating</span><div class="stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) =>
-        `<button data-star="${n}" class="${n <= item.rating ? 'on' : ''}" role="radio" aria-checked="${n === item.rating}" aria-label="${n} star${n > 1 ? 's' : ''}">${icon(n <= item.rating ? 'starFill' : 'star')}</button>`).join('')}</div></div>
-      <div class="field"><span>Added</span><span class="value" data-added>${dateFmt.format(new Date(item.dateAdded))}</span></div>
       ${item.discogsID ? `<div class="field"><span>Discogs</span><span class="value"><a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">View Release</a></span></div>` : ''}
     </div>
 
-    <div class="group-title">Notes</div>
-    <div class="group"><label class="field notes"><textarea data-field="notes" aria-label="Notes" placeholder="Pressing details, where you found it, memories…">${esc(item.notes)}</textarea></label></div>
+    <section data-copies="${copiesKey(item)}">${copiesHTML(item)}</section>
 
     <div class="danger-zone">
       <button class="btn" data-action="duplicate">Duplicate</button>
@@ -530,7 +572,8 @@ function bindDetail(root, id) {
       e.target.value = value;
       value = parseInt(value, 10) || null;
     }
-    store.update(id, { [field]: value });
+    const copy = e.target.closest('[data-copy]');
+    if (copy) store.updateCopy(id, copy.dataset.copy, { [field]: value }); else store.update(id, { [field]: value });
     if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
       const item = store.get(id);
       detail.querySelector('[data-cover] .slot').outerHTML = artHTML(item, { full: true });
@@ -563,6 +606,13 @@ function bindDetail(root, id) {
       }
     } else if (t.dataset.action === 'own') {
       moveItems(new Set([id]), false, id);
+    } else if (t.dataset.action === 'more-copies') {
+      store.addCopy(id, { open: true });
+      haptic();
+    } else if (t.dataset.action === 'fewer' || t.dataset.action === 'remove-copy') {
+      const copies = copiesOf(item);
+      const n = t.dataset.action === 'fewer' ? copies.length - 1 : copies.findIndex((c) => c.id === t.dataset.idOfCopy);
+      if (await store.removeCopy(id, copies[n]?.id)) toast(`Removed copy ${n + 1}`, 'Undo', undo);
     } else if (t.dataset.action === 'find-tracks') {
       lookUpTracks(id);
     } else if (t.dataset.action === 'find-cover') {
@@ -931,6 +981,7 @@ const sortKey = (s) => String(s ?? '').toLowerCase().replace(/^(the|a|an)\s+/, '
 function summaryHTML() {
   const owned = store.items.filter((i) => !i.isWishlist);
   const total = Math.max(owned.length, 1);
+  const copies = owned.reduce((n, i) => n + quantity(i), 0);
   const bars = store.formatsInUse().map((f) => {
     const n = owned.filter((i) => i.format === f).length;
     const F = FORMATS[f];
@@ -939,7 +990,7 @@ function summaryHTML() {
       <div class="bar"><i style="width:${Math.max(2, (n / total) * 100)}%"></i></div></div>`;
   }).join('');
   return `<div class="detail">
-    <div class="summary-big"><div class="n">${owned.length.toLocaleString()}</div><div class="l">${owned.length === 1 ? 'item' : 'items'} in your collection</div></div>
+    <div class="summary-big"><div class="n">${owned.length.toLocaleString()}</div><div class="l">${owned.length === 1 ? 'item' : 'items'} in your collection${copies > owned.length ? `, ${copies.toLocaleString()} counting every copy` : ''}</div></div>
     ${bars ? `<div class="group-title">By Format</div><div class="group">${bars}</div>` : ''}
     ${isWide() ? '<p class="hint">Click an item to see and edit its details.</p>' : ''}</div>`;
 }
@@ -985,7 +1036,7 @@ function bindBatch(root, ids) {
       const v = input.value.trim();
       if (!v) return;
       input.value = ''; // first: updating redraws the panel
-      store.updateMany(ids, (i) => { i[field] = v; });
+      store.updateMany(ids, (i) => { Object.assign(i, field === 'location' ? withCopyChanged(i, null, { location: v }) : { [field]: v }); });
       toast(message(plural(ids.size, 'item'), v));
     };
     input?.addEventListener('change', apply);
@@ -1605,6 +1656,14 @@ function openAdd(origin, scan) {
       sync();
       body.querySelector('[data-scan]')?.addEventListener('click', () => openScan(origin));
       body.querySelector('[data-open-item]')?.addEventListener('click', (e) => openDetail(e.currentTarget.dataset.openItem, { fly: false }));
+      body.querySelector('[data-add-copy]')?.addEventListener('click', (e) => {
+        const id = e.currentTarget.dataset.addCopy;
+        e.currentTarget.disabled = true; // a second tap mustn't add another
+        store.addCopy(id);
+        haptic();
+        openDetail(id, { fly: false });
+        toast(`You now have ${quantity(store.get(id))} copies`);
+      });
       const thumb = body.querySelector('.scan-found img');
       if (thumb) { thumb.onload = () => thumb.classList.add('loaded'); thumb.onerror = () => thumb.remove(); }
       body.querySelector('.formats').addEventListener('click', (e) => {
@@ -1674,7 +1733,7 @@ function scannedHTML({ code, match, trouble }) {
         <span>${match ? esc(match.detail) : `${trouble.length ? `${esc(trouble.join(' '))} ` : ''}Fill in the details and Crate keeps the barcode with them.`}</span>
         <span class="scan-code">${esc(code)}</span></div>
     </div>
-    ${have ? `<div class="scan-have" role="status"><span>${have.isWishlist ? 'This is on your wishlist.' : 'You already have this.'}</span><button type="button" class="btn" data-open-item="${esc(have.id)}">Open It</button></div>` : ''}`;
+    ${have ? `<div class="scan-have" role="status"><span>${have.isWishlist ? 'This is on your wishlist.' : quantity(have) > 1 ? `You already have ${quantity(have)} of these.` : 'You already have this.'}</span><span class="scan-have-actions"><button type="button" class="btn" data-open-item="${esc(have.id)}">Open It</button>${have.isWishlist ? '' : `<button type="button" class="btn" data-add-copy="${esc(have.id)}">Add a Copy</button>`}</span></div>` : ''}`;
 }
 
 /** The cover of exactly this release. Films and games have several to choose from, so those wait for Find Cover Art. */
@@ -2060,8 +2119,11 @@ function refreshForms() {
   for (const d of document.querySelectorAll('[data-detail]')) {
     const item = store.get(d.dataset.detail);
     if (!item) continue;
+    refreshCopies();
+    const copies = new Map(copiesOf(item).map((c) => [c.id, c]));
     for (const el of d.querySelectorAll('[data-field]')) {
-      const value = String(item[el.dataset.field] ?? '');
+      const copy = el.closest('[data-copy]');
+      const value = String((copy ? copies.get(copy.dataset.copy) : item)?.[el.dataset.field] ?? '');
       if (el !== document.activeElement && el.value !== value) el.value = value;
     }
     d.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
@@ -2252,6 +2314,7 @@ function bindEvents() {
 
   store.subscribe((detail) => {
     if (detail.undo) return;
+    refreshCopies(detail.copies);
     refreshOwn();
     prepareThumbs();
     if (detail.remote) { onRemoteChange(detail); return; }
