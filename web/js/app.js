@@ -90,20 +90,6 @@ function footerHTML() {
     : `<button class="link-btn" data-action="sync">${esc(syncText())}</button>`;
 }
 
-function renderChips() {
-  const chip = (section, name, iconName, tint) =>
-    `<button class="chip" data-section="${esc(section)}" aria-current="${state.section === section}" style="${tint ? `--tint:${tint}` : ''}">${iconName ? icon(iconName) : ''}${esc(name)}</button>`;
-  $('chips').innerHTML = [
-    chip('all', 'All'),
-    ...store.formatsInUse().map((f) => chip(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint)),
-    chip('favorites', 'Favorites', 'heart', 'var(--pink)'),
-    chip('wishlist', 'Wishlist', 'sparkle', 'var(--orange)'),
-    chip('recent', 'Recent', 'clock'),
-    ...store.shelves().map((s) => chip(`shelf:${s}`, s, 'shelf')),
-  ].join('');
-  $('chips').querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-}
-
 function renderToolbar() {
   const n = visible.length;
   const selecting = state.selecting || (!isWide() && state.selection.size > 1);
@@ -253,7 +239,6 @@ function renderSelection() {
 
 function renderAll() {
   renderSidebar();
-  renderChips();
   renderCollection();
   renderToolbar();
   renderSelectBar();
@@ -784,7 +769,7 @@ function summaryHTML() {
   return `<div class="detail">
     <div class="summary-big"><div class="n">${owned.length.toLocaleString()}</div><div class="l">${owned.length === 1 ? 'item' : 'items'} in your collection</div></div>
     ${bars ? `<div class="group-title">By Format</div><div class="group">${bars}</div>` : ''}
-    <p class="hint">Click an item to see and edit its details.</p></div>`;
+    ${isWide() ? '<p class="hint">Click an item to see and edit its details.</p>' : ''}</div>`;
 }
 
 function batchHTML(ids) {
@@ -875,7 +860,6 @@ function openDetail(id, { fly = true } = {}) {
       // Re-sort/filter now that editing is finished.
       renderCollection();
       renderSidebar();
-      renderChips();
       renderToolbar();
       renderInspector();
     },
@@ -917,6 +901,63 @@ async function deleteItems(ids) {
 async function undo() {
   const label = await store.undo();
   if (label) toast(`Undid: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+}
+
+// ============ Library drawer (phones) ============
+
+const navOpen = () => $('app').classList.contains('nav-open');
+
+function setNav(open) {
+  if (open === navOpen()) return;
+  $('app').classList.toggle('nav-open', open);
+  $('main').inert = open;
+  $('nav-btn').setAttribute('aria-expanded', open);
+  (open ? $('sidebar') : $('nav-btn')).focus({ preventScroll: true });
+}
+const closeNav = () => setNav(false);
+
+function bindNav() {
+  $('nav-btn').addEventListener('click', () => { closeMenu(); setNav(true); });
+  $('nav-scrim').addEventListener('click', closeNav);
+
+  // Swipe it back to the left: follows the finger, then a flick or a third of the way closes it.
+  const el = $('sidebar');
+  const tracker = new VelocityTracker();
+  let start = null, dragging = false, x = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (!navOpen() || !e.isPrimary) return;
+    start = { x: e.clientX, id: e.pointerId };
+    x = 0;
+    tracker.reset();
+    tracker.add(e.clientX);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x;
+    if (!dragging) {
+      if (dx > -8) return;
+      dragging = true;
+      el.classList.add('dragging');
+      el.setPointerCapture(e.pointerId); // also keeps the row underneath from being tapped
+    }
+    tracker.add(e.clientX);
+    x = Math.min(0, dx);
+    el.style.transform = `translateX(${x}px)`;
+    $('nav-scrim').style.opacity = String(1 + x / el.offsetWidth);
+  });
+  // Otherwise the browser may treat the flick as a scroll and swallow the next tap.
+  el.addEventListener('touchmove', (e) => { if (dragging && e.cancelable) e.preventDefault(); }, { passive: false });
+  const end = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    start = null;
+    if (!dragging) return;
+    dragging = false;
+    el.classList.remove('dragging');
+    el.style.transform = $('nav-scrim').style.opacity = '';
+    if (e.type === 'pointerup' && x + project(tracker.velocity()) < -el.offsetWidth / 3) closeNav();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
 }
 
 // ============ Phone/tablet selection bar ============
@@ -1352,17 +1393,13 @@ function sortMenu() {
     key, text: s.name, checked: state.sort === key,
     run: () => { state.sort = key; savePrefs(); renderCollection(); },
   }));
-  if (!isNarrow()) return [{ label: 'Sort By' }, ...sortItems];
-  // Phones have no segmented control, so the view switch lives here too.
-  return [{ label: 'View' },
-    { key: 'v-grid', text: 'Covers', icon: 'grid', checked: state.view === 'grid', run: () => setView('grid') },
-    { key: 'v-list', text: 'List', icon: 'list', checked: state.view === 'list', run: () => setView('list') },
-    '-', { label: 'Sort By' }, ...sortItems];
+  return [{ label: 'Sort By' }, ...sortItems];
 }
 
 function moreMenu() {
   return [
-    ...(!isWide() ? [{ key: 'select', text: 'Select Items', icon: 'select', run: () => { state.selecting = true; state.selection.clear(); renderCollection(); renderSelection(); } }, '-'] : []),
+    ...(!isWide() ? [{ key: 'select', text: 'Select Items', icon: 'select', run: () => { state.selecting = true; state.selection.clear(); renderCollection(); renderSelection(); } },
+      { key: 'summary', text: 'Collection Summary', icon: 'stack', run: openSummary }, '-'] : []),
     { key: 'find-covers', text: 'Find Missing Cover Art…', icon: 'search', run: () => {
       const missing = new Set(store.items.filter((i) => !i.hasArtwork).map((i) => i.id));
       if (missing.size) openCoverPicker(missing, $('more-btn')); else toast('Every item already has cover art');
@@ -1377,6 +1414,14 @@ function moreMenu() {
       { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) },
       ...(sync.connected ? [{ key: 'discogs', text: 'Discogs Covers…', icon: 'search', run: () => openDiscogs($('more-btn')) }] : [])]),
   ];
+}
+
+/** The desktop summary panel, for screens without room for it. */
+function openSummary() {
+  openSheet({
+    origin: $('more-btn'),
+    html: `<div class="sheet-head"><span class="spacer"></span><h2>Collection Summary</h2><button class="btn link-btn" data-close>Done</button></div>${summaryHTML()}`,
+  });
 }
 
 function setView(view) {
@@ -1512,7 +1557,6 @@ function onRemoteChange({ covers }) {
   const open = $('sheet-body').querySelector('[data-detail]');
   if (sheet.open && open && !store.get(open.dataset.detail)) { closeSheet(); toast('Deleted on another device'); }
   renderSidebar();
-  renderChips();
   renderCollection();
   renderToolbar();
   renderSelectBar();
@@ -1605,14 +1649,13 @@ const haptic = () => { try { navigator.vibrate?.(8); } catch { /* unsupported */
 function bindEvents() {
   $('sidebar').addEventListener('click', (e) => {
     const s = e.target.closest('[data-section]');
+    const action = e.target.closest('[data-action]')?.dataset.action;
+    if (s || action) closeNav();
     if (s) setSection(s.dataset.section);
-    if (e.target.closest('[data-action="backup"]')) backup();
-    if (e.target.closest('[data-action="sync"]')) openSync();
+    if (action === 'backup') backup();
+    if (action === 'sync') openSync();
   });
-  $('chips').addEventListener('click', (e) => {
-    const s = e.target.closest('[data-section]');
-    if (s) { setSection(s.dataset.section); haptic(); }
-  });
+  bindNav();
 
   $('collection').addEventListener('click', (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;
@@ -1656,7 +1699,7 @@ function bindEvents() {
   document.addEventListener('keydown', onKey);
 
   // Layout changes (rotate, resize) switch between dialog and sheet presentations.
-  const relayout = () => { closeSheet({ immediate: true }); renderAll(); };
+  const relayout = () => { closeNav(); closeSheet({ immediate: true }); renderAll(); };
   wideMQ.addEventListener('change', relayout);
   narrowMQ.addEventListener('change', relayout);
 
@@ -1668,7 +1711,6 @@ function bindEvents() {
       return;
     }
     renderSidebar();
-    renderChips();
     renderCollection();
     renderToolbar();
     renderSelectBar();
@@ -1682,6 +1724,7 @@ function onKey(e) {
 
   if (e.key === 'Escape') {
     if (menuTrigger) { closeMenu(); return; }
+    if (navOpen()) { closeNav(); return; }
     if (sheet.open) { closeSheet(); return; }
     if (typing) { e.target.blur(); return; }
     if (state.selecting) { exitSelecting(); return; }
@@ -1693,7 +1736,7 @@ function onKey(e) {
     undo();
     return;
   }
-  if (typing || sheet.open || menuTrigger) return;
+  if (typing || sheet.open || menuTrigger || navOpen()) return;
 
   if (e.key === '/' || (mod && e.key.toLowerCase() === 'f')) {
     e.preventDefault();
@@ -1743,8 +1786,8 @@ function moveSelection(key, extend) {
 function paintIcons() {
   document.querySelector('#search-wide .search-icon').outerHTML = icon('search');
   document.querySelector('#search-narrow .search-icon').outerHTML = icon('search');
-  document.querySelector('.seg[data-view="grid"]').innerHTML = icon('grid');
-  document.querySelector('.seg[data-view="list"]').innerHTML = icon('list');
+  for (const b of document.querySelectorAll('.seg')) b.innerHTML = icon(b.dataset.view);
+  $('nav-btn').innerHTML = icon('menu');
   $('sort-btn').innerHTML = icon('sort');
   $('inspector-btn').innerHTML = icon('sidebar');
   $('more-btn').innerHTML = icon('more');
