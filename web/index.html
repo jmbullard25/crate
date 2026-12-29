@@ -19,11 +19,13 @@
 </head>
 <body>
   <div class="app" id="app">
-    <aside class="sidebar" id="sidebar" aria-label="Library"></aside>
+    <aside class="sidebar" id="sidebar" aria-label="Library" tabindex="-1"></aside>
+    <div class="nav-scrim" id="nav-scrim"></div>
 
     <main class="main" id="main">
       <header class="toolbar" id="toolbar">
         <div class="toolbar-row">
+          <button class="icon-btn narrow-only" id="nav-btn" title="Library" aria-label="Library" aria-expanded="false" aria-controls="sidebar"></button>
           <div class="titles">
             <h1 id="title">All Items</h1>
             <p id="subtitle" class="subtitle"></p>
@@ -43,11 +45,16 @@
             <button class="icon-btn primary" id="add-btn" title="Add item (N)"></button>
           </div>
         </div>
-        <label class="search narrow-only" id="search-narrow">
-          <span class="search-icon"></span>
-          <input type="search" id="search-mobile" placeholder="Search" autocomplete="off" aria-label="Search collection">
-        </label>
-        <nav class="chips narrow-only" id="chips" aria-label="Sections"></nav>
+        <div class="toolbar-row narrow-only">
+          <label class="search" id="search-narrow">
+            <span class="search-icon"></span>
+            <input type="search" id="search-mobile" placeholder="Search title, artist, label…" autocomplete="off" enterkeyhint="search" aria-label="Search collection">
+          </label>
+          <div class="segmented" role="radiogroup" aria-label="View">
+            <button class="seg" data-view="grid" role="radio" title="Covers"></button>
+            <button class="seg" data-view="list" role="radio" title="List"></button>
+          </div>
+        </div>
       </header>
 
       <div class="collection" id="collection" tabindex="0" aria-label="Collection"></div>

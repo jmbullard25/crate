@@ -43,7 +43,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
-| Filter | Sidebar on larger screens, chips under the search on phones |
+| Filter | The sidebar; on phones, open it with the button at the top left |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |
 | Keyboard | `/` search · `N` new · arrows move · `Enter` open · `F` favorite · Esc close |
