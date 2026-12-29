@@ -140,7 +140,11 @@ class FakeDiscogs(BaseHTTPRequestHandler):
         self.seen.append((self.path, self.headers.get("Authorization")))
         here = f"http://127.0.0.1:{self.server.server_port}"
         status, body, headers = 404, b"{}", {}
-        if self.path.startswith("/img/"):
+        if self.path.startswith("/search?term=caf%C3%A9+%26+co&"):
+            status, body = 200, b'{"results": [{"collectionName": "One"}]}'
+        elif self.path.startswith("/search?term=phone"):
+            status, headers = 302, {"Location": "musics://x"}
+        elif self.path.startswith("/img/"):
             status, body = 200, JPEG
         elif self.headers.get("Authorization") != f"Discogs token={TOKEN}":
             status = 401
@@ -191,6 +195,14 @@ class DiscogsTest(Base):
         self.assertEqual(self.discogs.file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.call("DELETE", "/api/discogs"), (200, {"connected": False}))
         self.assertFalse(self.discogs.file.exists())
+
+    def test_apple_music(self):
+        self.addCleanup(setattr, crate_server, "APPLE_MUSIC", crate_server.APPLE_MUSIC)
+        crate_server.APPLE_MUSIC = self.discogs.API + "/search"
+        self.assertEqual(self.call("GET", "/api/apple-music?term=x", password=None)[0], 401)
+        self.assertEqual(self.call("GET", "/api/apple-music?term=caf%C3%A9%20%26%20co"), (200, {"results": [{"collectionName": "One"}]}))
+        self.assertEqual(self.call("GET", "/api/apple-music?term=phone")[0], 502)
+        self.assertEqual(self.call("GET", "/api/apple-music?term=")[0], 400)
 
     def test_covers(self):
         self.call("PUT", "/api/discogs", {"token": TOKEN})
