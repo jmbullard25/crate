@@ -50,6 +50,13 @@ export const store = {
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   },
 
+  /** The formats in a section, as [{format, count}]. */
+  formatsIn(section) {
+    const counts = new Map();
+    for (const i of this.items) if (inSection(i, section)) counts.set(i.format, (counts.get(i.format) ?? 0) + 1);
+    return FORMAT_KEYS.filter((f) => counts.has(f)).map((format) => ({ format, count: counts.get(format) }));
+  },
+
   /** The genres or consoles in a format, as [{name, count}]; '' (none given) comes last. Empty when nothing has one. */
   divisions(format) {
     const field = divisionOf(format)?.field;

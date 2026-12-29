@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { CONDITIONS, creatorLabel, displayTitle, FORMAT_KEYS, FORMATS, divisionOf, hasTracks, inSection, kindOf, newItem, parseDivision, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
+import { CONDITIONS, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, newItem, parseDivision, parseLibrary, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -72,30 +72,39 @@ function renderSidebar() {
     <button class="side-item" data-section="${esc(section)}" aria-current="${state.section === section}" style="${tint ? `--tint:${tint}` : ''}">
       ${icon(iconName)}<span class="name">${esc(name)}</span><span class="count">${store.count(section).toLocaleString()}</span>
     </button>`;
-  // A format with genres or consoles: its name opens all of it, the arrow shows or hides what's inside.
-  const formatRow = (f) => {
-    const { name, icon: iconName, tint } = FORMATS[f];
-    const inside = store.divisions(f);
-    if (!inside.length) return row(`format:${f}`, name, iconName, tint);
-    const open = state.expanded.has(f);
-    const here = parseDivision(state.section);
-    const what = kindOf(f) === 'game' ? 'consoles' : 'genres';
-    return `<div class="side-parent" data-section="format:${f}" style="--tint:${tint}">
-        <button class="side-item" aria-current="${state.section === `format:${f}`}">${icon(iconName)}<span class="name">${esc(name)}</span></button>
-        <button class="side-toggle" data-expand="${f}" aria-expanded="${open}" aria-controls="side-sub-${f}" aria-label="${esc(name)} ${what}">${icon('chevronDown')}</button>
-        <span class="count">${store.count(`format:${f}`).toLocaleString()}</span>
+  // A row with more inside: its name opens all of it, the arrow shows or hides the parts.
+  const parentRow = (section, name, iconName, tint, { key, what, parts }) => {
+    if (!parts.length) return row(section, name, iconName, tint);
+    const open = state.expanded.has(key);
+    const label = esc(`${name}: ${what}`);
+    return `<div class="side-parent" data-section="${section}" style="${tint ? `--tint:${tint}` : ''}">
+        <button class="side-item" aria-current="${state.section === section}">${icon(iconName)}<span class="name">${esc(name)}</span></button>
+        <button class="side-toggle" data-expand="${key}" aria-expanded="${open}" aria-controls="side-sub-${key}" aria-label="${label}">${icon('chevronDown')}</button>
+        <span class="count">${store.count(section).toLocaleString()}</span>
       </div>
-      <div class="side-sub${open ? ' open' : ''}" id="side-sub-${f}" role="group" aria-label="${esc(name)} ${what}"><div>${inside.map((d) => {
-        const label = d.name || divisionOf(f).none;
-        return `<button class="side-item" data-section="${esc(`in:${f}:${d.name}`)}" title="${esc(label)}" aria-current="${here?.format === f && sameName(here.name, d.name)}">
-          <span class="name">${esc(label)}</span><span class="count">${d.count.toLocaleString()}</span></button>`;
-      }).join('')}</div></div>`;
+      <div class="side-sub${open ? ' open' : ''}" id="side-sub-${key}" role="group" aria-label="${label}"><div>${parts.map((p) =>
+        `<button class="side-item" data-section="${esc(p.section)}" title="${esc(p.name)}" aria-current="${p.current}">
+          <span class="name">${esc(p.name)}</span><span class="count">${p.count.toLocaleString()}</span></button>`).join('')}</div></div>`;
   };
+  const libraryRow = (key, tint) => parentRow(key, SECTIONS[key].name, SECTIONS[key].icon, tint, {
+    key, what: 'formats',
+    parts: store.formatsIn(key).map(({ format, count }) => {
+      const section = `lib:${key}:${format}`;
+      return { section, name: FORMATS[format].name, count, current: state.section === section };
+    }),
+  });
+  const here = parseDivision(state.section);
+  const formatRow = (f) => parentRow(`format:${f}`, FORMATS[f].name, FORMATS[f].icon, FORMATS[f].tint, {
+    key: f, what: kindOf(f) === 'game' ? 'consoles' : 'genres',
+    parts: store.divisions(f).map(({ name, count }) => ({
+      section: `in:${f}:${name}`, name: name || divisionOf(f).none, count, current: here?.format === f && sameName(here.name, name),
+    })),
+  });
   let html = `<div class="side-heading">Library</div>
-    ${row('all', 'All Items', 'stack')}
-    ${row('recent', 'Recently Added', 'clock')}
-    ${row('favorites', 'Favorites', 'heart', 'var(--pink)')}
-    ${row('wishlist', 'Wishlist', 'sparkle', 'var(--orange)')}`;
+    ${libraryRow('all')}
+    ${libraryRow('recent')}
+    ${libraryRow('favorites', 'var(--pink)')}
+    ${libraryRow('wishlist', 'var(--orange)')}`;
   const formats = store.formatsInUse();
   if (formats.length) {
     html += `<div class="side-heading">Formats</div>` +
@@ -121,7 +130,7 @@ function renderToolbar() {
   $('title').textContent = selecting ? `${state.selection.size} Selected` : sectionName(state.section);
   $('subtitle').textContent = state.selection.size > 1 && !selecting
     ? `${state.selection.size} of ${plural(n, 'item')} selected`
-    : [FORMATS[parseDivision(state.section)?.format]?.name, plural(n, 'item')].filter(Boolean).join(' · ');
+    : [FORMATS[parseDivision(state.section)?.format]?.name ?? SECTIONS[parseLibrary(state.section)?.base]?.name, plural(n, 'item')].filter(Boolean).join(' · ');
   document.title = `${sectionName(state.section)} — Crate`;
   for (const b of document.querySelectorAll('.seg')) b.setAttribute('aria-checked', b.dataset.view === state.view);
   $('inspector-btn').setAttribute('aria-pressed', state.inspector);
@@ -190,7 +199,8 @@ function rowHTML(item) {
 function sortsHere() {
   const here = store.items.filter((i) => inSection(i, state.section));
   const games = here.filter((i) => FORMATS[i.format].game).length;
-  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'artist' ? !games || games < here.length : true));
+  const music = parseDivision(state.section) ? 0 : here.filter((i) => kindOf(i.format) === 'music').length;
+  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'genre' ? music > 0 : key === 'artist' ? !games || games < here.length : true));
 }
 
 /** The chosen sort, or its counterpart where that one doesn't apply. The choice itself is kept for other sections. */
@@ -251,7 +261,7 @@ function emptyHTML() {
     favorites: ['heart', 'No Favorites Yet', 'Tap the heart on any item to keep it here.'],
     wishlist: ['sparkle', 'Your Wishlist Is Empty', 'Keep track of things you’re hunting for.'],
     recent: ['clock', 'Nothing Added Recently', 'Items you add in the last 30 days appear here.'],
-  }[state.section] ?? ['box', 'Nothing Here', 'Nothing in your collection matches this section.'];
+  }[parseLibrary(state.section)?.base ?? state.section] ?? ['box', 'Nothing Here', 'Nothing in your collection matches this section.'];
   return `<div class="empty"><div>${icon(msg[0])}<h2>${msg[1]}</h2><p>${msg[2]}</p></div></div>`;
 }
 
@@ -1472,7 +1482,8 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
 
 function openAdd(origin) {
   const here = parseDivision(state.section); // adding from a genre or console starts with it filled in
-  const defaultFormat = here?.format ?? (state.section.startsWith('format:') ? state.section.slice(7) : 'vinyl');
+  const defaultFormat = formatOf(state.section) ?? 'vinyl';
+  const toWishlist = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist';
   let format = defaultFormat;
   const tiles = FORMAT_KEYS.map((k) => {
     const f = FORMATS[k];
@@ -1493,7 +1504,7 @@ function openAdd(origin) {
           <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" placeholder="Optional"></label>
         </div>
         ${datalist('dl-add-artist', 'artist')}<div data-add-genres>${datalist('dl-add-genre', 'genre', genresFor(format))}</div>
-        <label class="check-row"><input type="checkbox" name="wishlist" ${state.section === 'wishlist' ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
+        <label class="check-row"><input type="checkbox" name="wishlist" ${toWishlist ? 'checked' : ''}> Wishlist — I don’t own this yet</label>
         <div class="add-actions">
           <span class="added" aria-live="polite"></span>
           <button type="button" class="btn" data-another disabled>Add Another</button>

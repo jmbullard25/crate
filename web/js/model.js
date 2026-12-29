@@ -82,16 +82,29 @@ export function sortKey(s) {
   return lower;
 }
 
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+
+/** `group` names the header an item goes under; sorts without it have no headers. */
 export const SORTS = {
   artist:    { name: 'Artist',     cmp: (a, b) => cmpStr(sortKey(a.artist), sortKey(b.artist)) || cmpStr(sortKey(a.title), sortKey(b.title)) },
-  // Games first, together by console; everything else after them, by format. `group` names the header an item goes under.
+  // Games first, together by console; everything else after them, by format.
   console:   { name: 'Console',    cmp: (a, b) => { const g = !!FORMATS[a.format].game; return !!FORMATS[b.format].game - g || SORTS[g ? 'artist' : 'format'].cmp(a, b); },
                group: (i) => (FORMATS[i.format].game ? i.artist.trim() || 'No Console' : FORMATS[i.format].name) },
+  // The same for music and its genres. Music without a genre follows the rest of the music.
+  genre:     { name: 'Genre',      cmp: (a, b) => {
+                 const m = kindOf(a.format) === 'music';
+                 if (m !== (kindOf(b.format) === 'music')) return m ? -1 : 1;
+                 if (!m) return SORTS.format.cmp(a, b);
+                 return !a.genre.trim() - !b.genre.trim() || cmpStr(a.genre.trim(), b.genre.trim()) || SORTS.artist.cmp(a, b);
+               },
+               group: (i) => (kindOf(i.format) === 'music' ? i.genre.trim() || 'No Genre' : FORMATS[i.format].name) },
   title:     { name: 'Title',      cmp: (a, b) => cmpStr(sortKey(a.title), sortKey(b.title)) },
-  year:      { name: 'Year',       cmp: (a, b) => (a.year || 0) - (b.year || 0) || SORTS.artist.cmp(a, b) },
+  year:      { name: 'Year',       cmp: (a, b) => (a.year || Infinity) - (b.year || Infinity) || SORTS.artist.cmp(a, b),
+               group: (i) => (i.year ? `${Math.floor(i.year / 10) * 10}s` : 'No Year') },
   format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b),
                group: (i) => FORMATS[i.format].name },
-  dateAdded: { name: 'Date Added', cmp: (a, b) => (b.dateAdded > a.dateAdded ? 1 : b.dateAdded < a.dateAdded ? -1 : 0) },
+  dateAdded: { name: 'Date Added', cmp: (a, b) => (b.dateAdded > a.dateAdded ? 1 : b.dateAdded < a.dateAdded ? -1 : 0),
+               group: (i) => monthFmt.format(new Date(i.dateAdded)) },
 };
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function cmpStr(a, b) { return collator.compare(a, b); }
@@ -132,8 +145,19 @@ export function parseDivision(section) {
   return division ? { format, name, ...division } : null;
 }
 
-/** section is 'all' | 'recent' | 'favorites' | 'wishlist' | 'format:<key>' | 'in:<format>:<genre or console>' | 'shelf:<name>' */
+/** 'lib:wishlist:vinyl' → {base: 'wishlist', format: 'vinyl'}: one format within a part of the library. */
+export function parseLibrary(section) {
+  const [, base, format] = section.match(/^lib:(\w+):(\w+)$/) ?? [];
+  return SECTIONS[base] && FORMATS[format] ? { base, format } : null;
+}
+
+/** The format a section is limited to, if any. */
+export const formatOf = (section) => (section.startsWith('format:') ? section.slice(7) : (parseDivision(section) ?? parseLibrary(section))?.format ?? null);
+
+/** section is 'all' | 'recent' | 'favorites' | 'wishlist' | 'format:<key>' | 'in:<format>:<genre or console>' | 'lib:<one of the first four>:<format>' | 'shelf:<name>' */
 export function inSection(item, section) {
+  const part = parseLibrary(section);
+  if (part) return item.format === part.format && inSection(item, part.base);
   const cutoff = Date.now() - 30 * 864e5;
   if (section === 'wishlist') return item.isWishlist;
   if (section === 'favorites') return item.isFavorite;
@@ -155,6 +179,8 @@ export function sectionName(section) {
   if (section.startsWith('shelf:')) return section.slice(6);
   const d = parseDivision(section);
   if (d) return d.name || d.none;
+  const part = parseLibrary(section);
+  if (part) return FORMATS[part.format].name;
   return 'All Items';
 }
 
