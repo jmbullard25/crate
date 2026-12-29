@@ -1,5 +1,6 @@
 #!/bin/zsh
 # Builds Crate.app into ./build. Works with just the Command Line Tools (no Xcode needed).
+# With --share, builds for both Apple silicon and Intel and also makes build/Crate.zip, to give to someone else.
 set -euo pipefail
 cd "${0:A:h}/.."
 
@@ -10,11 +11,28 @@ if ! xcode-select -p | grep -q Xcode.app && [[ -d $SDK_DIR/MacOSX26.sdk ]]; then
   export SDKROOT=$SDK_DIR/MacOSX26.sdk
 fi
 
-swift build -c release
+SHARE=0
+[[ ${1:-} == --share ]] && SHARE=1
+
+if (( SHARE )); then
+  # One build per kind of Mac, joined below: a single build for both needs Xcode.
+  BINARIES=()
+  for arch in arm64 x86_64; do
+    options=(-c release --triple $arch-apple-macosx15.0 --scratch-path .build/share-$arch)
+    swift build $options
+    BINARIES+=("$(swift build $options --show-bin-path)/Crate")
+  done
+else
+  swift build -c release
+fi
 APP=build/Crate.app
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
-cp .build/release/Crate $APP/Contents/MacOS/Crate
+if (( SHARE )); then
+  lipo -create $BINARIES -output $APP/Contents/MacOS/Crate
+else
+  cp .build/release/Crate $APP/Contents/MacOS/Crate
+fi
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns $APP/Contents/Resources/
 
 cat > $APP/Contents/Info.plist <<PLIST
@@ -48,3 +66,10 @@ PLIST
 
 codesign --force --sign - $APP >/dev/null 2>&1 || true
 echo "Built $APP"
+
+if (( SHARE )); then
+  codesign --verify --strict $APP
+  rm -f build/Crate.zip
+  ditto -c -k --keepParent $APP build/Crate.zip
+  echo "Built build/Crate.zip"
+fi
