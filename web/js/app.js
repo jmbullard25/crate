@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { CONDITIONS, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, newItem, parseDivision, parseLibrary, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
+import { arrangement, CONDITIONS, creatorLabel, displayTitle, divisionOf, FORMAT_KEYS, formatOf, FORMATS, hasTracks, inSection, kindOf, newItem, parseDivision, parseLibrary, sameName, SECTIONS, sectionName, SORTS, trackList } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -158,9 +158,9 @@ function renderCollection() {
   hideFlipSource();
 }
 
-/** Splits sorted items where the sort has headers, such as one for each console. A lone group gets no header. */
+/** Splits sorted items where there are headers, such as one for each console. A lone group usually needs none. */
 function groupsOf(items, sort) {
-  const { group } = SORTS[sort];
+  const { group, always } = arrangement(state.section, sort);
   if (!group) return [{ items }];
   const groups = [];
   let last;
@@ -170,7 +170,7 @@ function groupsOf(items, sort) {
     last = key;
     groups.at(-1).items.push(item);
   }
-  return groups.length > 1 ? groups : [{ items }];
+  return groups.length > 1 || always ? groups : [{ items }];
 }
 
 const groupHeadHTML = (g) => `<span class="name">${esc(g.name)}</span><span class="count">${g.items.length.toLocaleString()}</span>`;
