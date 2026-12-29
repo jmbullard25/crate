@@ -111,7 +111,28 @@ export const SECTIONS = {
   wishlist:  { name: 'Wishlist',       icon: 'sparkle' },
 };
 
-/** section is 'all' | 'recent' | 'favorites' | 'wishlist' | 'format:<key>' | 'shelf:<name>' */
+/** 'game' | 'video' | 'music' | 'other' */
+export function kindOf(format) {
+  const f = FORMATS[format];
+  return f.game ? 'game' : f.video ? 'video' : format === 'other' ? 'other' : 'music';
+}
+
+/** What a format is divided into in the sidebar: music by genre, games and hardware by console. */
+export const DIVISIONS = {
+  music: { field: 'genre', none: 'No Genre' },
+  game:  { field: 'artist', none: 'No Console' },
+};
+export const divisionOf = (format) => DIVISIONS[kindOf(format)] ?? null;
+export const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** 'in:vinyl:Rock/Pop' → {format: 'vinyl', name: 'Rock/Pop', field, none}. An empty name is everything without one. */
+export function parseDivision(section) {
+  const [, format, name] = section.match(/^in:(\w+):(.*)$/s) ?? [];
+  const division = FORMATS[format] && divisionOf(format);
+  return division ? { format, name, ...division } : null;
+}
+
+/** section is 'all' | 'recent' | 'favorites' | 'wishlist' | 'format:<key>' | 'in:<format>:<genre or console>' | 'shelf:<name>' */
 export function inSection(item, section) {
   const cutoff = Date.now() - 30 * 864e5;
   if (section === 'wishlist') return item.isWishlist;
@@ -121,6 +142,10 @@ export function inSection(item, section) {
   if (section === 'recent') return Date.parse(item.dateAdded) >= cutoff;
   if (section.startsWith('format:')) return item.format === section.slice(7);
   if (section.startsWith('shelf:')) return item.location === section.slice(6);
+  if (section.startsWith('in:')) {
+    const d = parseDivision(section);
+    return !!d && item.format === d.format && sameName(item[d.field], d.name);
+  }
   return true;
 }
 
@@ -128,6 +153,8 @@ export function sectionName(section) {
   if (SECTIONS[section]) return SECTIONS[section].name;
   if (section.startsWith('format:')) return FORMATS[section.slice(7)]?.name ?? 'Format';
   if (section.startsWith('shelf:')) return section.slice(6);
+  const d = parseDivision(section);
+  if (d) return d.name || d.none;
   return 'All Items';
 }
 

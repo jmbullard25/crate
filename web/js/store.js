@@ -1,7 +1,7 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
 import { downscaleImage } from './io.js';
-import { FORMAT_KEYS, inSection, matches, newID, normalize, SORTS } from './model.js';
+import { divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, SORTS } from './model.js';
 
 const listeners = new Set();
 const artworkURLs = new Map(); // id -> object URL
@@ -47,9 +47,41 @@ export const store = {
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   },
 
+  /** The genres or consoles in a format, as [{name, count}]; '' (none given) comes last. Empty when nothing has one. */
+  divisions(format) {
+    const field = divisionOf(format)?.field;
+    if (!field) return [];
+    const found = new Map();
+    for (const i of this.items) {
+      if (i.format !== format || i.isWishlist) continue;
+      const name = i[field].trim(), key = name.toLowerCase();
+      if (found.has(key)) found.get(key).count++; else found.set(key, { name, count: 1 });
+    }
+    if (found.size === 1 && found.has('')) return [];
+    return [...found.values()].sort((a, b) => !a.name - !b.name || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+
+  /** Music filed on a shelf but without a genre: what shelvesToGenres would change. */
+  shelvedMusic() { return this.items.filter((i) => kindOf(i.format) === 'music' && i.location.trim() && !i.genre.trim()); },
+
+  /** Makes each of those shelves the genre instead. Undoable. */
+  async shelvesToGenres() {
+    const before = new Map(this.shelvedMusic().map((i) => [i.id, i.location]));
+    await this.updateMany(before, (i) => { i.genre = i.location.trim(); i.location = ''; });
+    pushUndo('Turned shelves into genres', () => this.updateMany(before, (i) => {
+      // Leave alone anything edited since.
+      if (i.location || i.genre !== before.get(i.id).trim()) return;
+      i.location = before.get(i.id);
+      i.genre = '';
+    }));
+    return before.size;
+  },
+
   /** Distinct existing values of a field — used for autocomplete. */
-  suggestions(field) {
-    return [...new Set(this.items.map((i) => i[field]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  suggestions(field, among = () => true) {
+    const names = new Map(); // one spelling of each
+    for (const i of this.items) if (i[field] && among(i) && !names.has(i[field].toLowerCase())) names.set(i[field].toLowerCase(), i[field]);
+    return [...names.values()].sort((a, b) => a.localeCompare(b));
   },
 
   async add(items, { undoLabel } = {}) {
