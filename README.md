@@ -46,7 +46,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
 | Filter | The sidebar; on phones, open it with the button at the top left. The arrow beside a format shows what's inside: genres for music, consoles for games and hardware |
-| Genres | Set one on an item, or select several and set it for all of them. Every music format shares the same genres. **⋯ → Turn Music Shelves into Genres** moves shelf names over to music that has no genre yet, and can be undone |
+| Genres | Set one on an item, or select several and set it for all of them. Every music format shares the same genres. To turn a shelf of music into a genre, right-click it in the sidebar (press and hold on a phone); that can be undone |
 | Refresh | On phones and tablets, pull the collection down from the top: it syncs with your server, if you have one, and picks up a new version of Crate |
 | Several at once | ⌘/Ctrl- or Shift-click on desktop, then use the bar at the bottom; **⋯ → Select Items** on phones |
 | Delete | ⌫ or the Delete button — then **Undo** in the message that appears (or ⌘/Ctrl-Z) |

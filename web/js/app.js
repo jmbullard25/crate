@@ -85,11 +85,11 @@ function renderSidebar() {
         <button class="side-toggle" data-expand="${f}" aria-expanded="${open}" aria-controls="side-sub-${f}" aria-label="${esc(name)} ${what}">${icon('chevronDown')}</button>
         <span class="count">${store.count(`format:${f}`).toLocaleString()}</span>
       </div>
-      <div class="side-sub" id="side-sub-${f}" role="group" aria-label="${esc(name)} ${what}" ${open ? '' : 'hidden'}>${inside.map((d) => {
+      <div class="side-sub${open ? ' open' : ''}" id="side-sub-${f}" role="group" aria-label="${esc(name)} ${what}"><div>${inside.map((d) => {
         const label = d.name || divisionOf(f).none;
         return `<button class="side-item" data-section="${esc(`in:${f}:${d.name}`)}" title="${esc(label)}" aria-current="${here?.format === f && sameName(here.name, d.name)}">
           <span class="name">${esc(label)}</span><span class="count">${d.count.toLocaleString()}</span></button>`;
-      }).join('')}</div>`;
+      }).join('')}</div></div>`;
   };
   let html = `<div class="side-heading">Library</div>
     ${row('all', 'All Items', 'stack')}
@@ -1561,8 +1561,9 @@ function openAdd(origin) {
 
 let menuTrigger = null;
 
-function openMenu(trigger, items) {
-  if (menuTrigger === trigger) { closeMenu(); return; }
+/** Opens below the button that was used, or at a point: {x, y}. */
+function openMenu(trigger, items, at) {
+  if (menuTrigger === trigger && !at) { closeMenu(); return; }
   closeMenu();
   const menu = $('menu');
   menu.innerHTML = items.map((it) => {
@@ -1574,12 +1575,13 @@ function openMenu(trigger, items) {
   menu.hidden = false;
   const r = trigger.getBoundingClientRect();
   const w = menu.offsetWidth, h = menu.offsetHeight;
-  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-  const below = r.bottom + 6 + h < innerHeight - 8;
-  const top = below ? r.bottom + 6 : Math.max(8, r.top - h - 6);
+  const bottom = at ? at.y : r.bottom + 6;
+  const left = Math.max(8, Math.min(at ? at.x : r.right - w, innerWidth - w - 8));
+  const below = bottom + h < innerHeight - 8;
+  const top = below ? bottom : Math.max(8, (at ? at.y : r.top - 6) - h);
   Object.assign(menu.style, { left: `${left}px`, top: `${top}px` });
   // Scale out of the button that opened it.
-  menu.style.setProperty('--origin', `${r.left + r.width / 2 - left}px ${below ? 0 : h}px`);
+  menu.style.setProperty('--origin', `${(at ? at.x : r.left + r.width / 2) - left}px ${below ? 0 : h}px`);
   if (!reducedMotion.matches) {
     menu.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }],
       { duration: 180, easing: 'cubic-bezier(.2,.9,.3,1)' });
@@ -1630,7 +1632,6 @@ function moreMenu() {
       if (missing.size) openCoverPicker(missing, $('more-btn')); else toast('Every item already has cover art');
     } },
     '-',
-    ...(store.shelvedMusic().length ? [{ key: 'shelves-to-genres', text: 'Turn Music Shelves into Genres', icon: 'shelf', run: shelvesToGenres }] : []),
     { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
     { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
     '-',
@@ -1642,13 +1643,65 @@ function moreMenu() {
   ];
 }
 
-async function shelvesToGenres() {
-  const formats = new Set(store.shelvedMusic().map((i) => i.format));
+/** What a right-click or a long press on a shelf offers. Null when there's no music on it to give a genre. */
+function shelfMenu(shelf) {
+  if (!store.shelvedMusic(shelf).length) return null;
+  const others = store.shelvedMusic().some((i) => i.location !== shelf);
+  return [
+    { key: 'genre', text: 'Turn into Genre', icon: 'shelf', run: () => shelvesToGenres(shelf) },
+    ...(others ? [{ key: 'genres', text: 'Turn All Music Shelves into Genres', icon: 'stack', run: () => shelvesToGenres() }] : []),
+  ];
+}
+
+async function shelvesToGenres(shelf) {
+  const items = store.shelvedMusic(shelf);
+  const formats = [...new Set(items.map((i) => i.format))];
   for (const f of formats) state.expanded.add(f); // so the result is there to see
-  if (state.section.startsWith('shelf:')) state.section = formats.size === 1 ? `format:${[...formats][0]}` : 'all';
+  // Viewing a shelf that's about to go: follow it to its genre.
+  const was = state.section, open = was.startsWith('shelf:') ? was.slice(6) : null;
+  if (open != null && items.some((i) => i.location === open)) state.section = formats.length === 1 ? `in:${formats[0]}:${open.trim()}` : 'all';
+  const now = state.section;
   savePrefs();
-  const n = await store.shelvesToGenres();
-  toast(`${plural(n, 'item')} now ${n === 1 ? 'has its' : 'have their'} shelf as genre`, 'Undo', undo);
+  const n = await store.shelvesToGenres(shelf);
+  toast(shelf == null ? `${plural(n, 'item')} now ${n === 1 ? 'has its' : 'have their'} shelf as genre` : `“${shelf}” is now a genre`, 'Undo', async () => {
+    await undo();
+    if (now !== was && state.section === now) setSection(was);
+  });
+}
+
+/** Right-click, or press and hold on touch screens: iPhones have no event of their own for that. */
+function bindShelfMenu() {
+  const el = $('sidebar');
+  let timer, start = null, held = false;
+  const show = (row, x, y) => {
+    const items = shelfMenu(row.dataset.section.slice(6));
+    if (items) openMenu(row, items, { x, y });
+    return !!items;
+  };
+  const shelfAt = (e) => e.target.closest('[data-section^="shelf:"]');
+  const cancel = () => { clearTimeout(timer); start = null; };
+  el.addEventListener('contextmenu', (e) => {
+    const row = shelfAt(e);
+    if (!row) return;
+    const touch = !!start || held;
+    cancel();
+    if (held) { e.preventDefault(); return; } // the long press below got there first
+    const r = row.getBoundingClientRect();
+    const byKey = !e.clientX && !e.clientY;
+    if (show(row, byKey ? r.left + 20 : e.clientX, byKey ? r.bottom : e.clientY)) { e.preventDefault(); held = touch; }
+  });
+  el.addEventListener('pointerdown', (e) => {
+    cancel();
+    held = false;
+    const row = shelfAt(e);
+    if (!row || e.pointerType === 'mouse' || !e.isPrimary) return;
+    start = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(() => { if (start && show(row, start.x, start.y)) { held = true; haptic(); } start = null; }, 500);
+  });
+  el.addEventListener('pointermove', (e) => { if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel(); });
+  for (const type of ['pointerup', 'pointercancel']) el.addEventListener(type, cancel);
+  // Letting go after a long press isn't a tap on the shelf.
+  el.addEventListener('click', (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 }
 
 /** The desktop summary panel, for screens without room for it. */
@@ -1882,6 +1935,7 @@ const haptic = () => { try { navigator.vibrate?.(8); } catch { /* unsupported */
 // ============ Events ============
 
 function bindEvents() {
+  bindShelfMenu();
   $('sidebar').addEventListener('click', (e) => {
     const toggle = e.target.closest('[data-expand]');
     if (toggle) {
@@ -1889,7 +1943,7 @@ function bindEvents() {
       if (open) state.expanded.add(f); else state.expanded.delete(f);
       savePrefs();
       toggle.setAttribute('aria-expanded', open);
-      $(`side-sub-${f}`).hidden = !open;
+      $(`side-sub-${f}`).classList.toggle('open', open);
       return;
     }
     const s = e.target.closest('[data-section]');
