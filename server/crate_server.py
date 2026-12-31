@@ -30,12 +30,15 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/steam/cover/ID           the game's box art
   GET    /api/box-backs?title=TEXT&console=TEXT  {"ready", "backs": [{"file", "region", "redrawn"}]}  scans of the back of a game's box; the
                                        console by LaunchBox's name. Not ready while the list is on its way, which takes a minute the first time
-  GET    /api/box-backs/image/FILE     one of those scans
+  GET    /api/box-backs/image/FILE     one of those scans, or the front of a box
+  GET    /api/games?q=TEXT&console=TEXT  {"ready", "games": [{"title", "console", "year", "maker", "front", "fit"}]}  games by name, best first; the
+                                       console is optional. See LaunchBox.search for what fit says
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
 Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
 """
 import base64
+import difflib
 import hashlib
 import hmac
 import json
@@ -611,34 +614,48 @@ class Products:
             raise LookupFailed(502, "Couldn't reach UPCitemdb.")
 
 
-class BoxBacks:
-    """Backs of game boxes, from the LaunchBox Games Database. It has no way to search, only one large file with everything (115 MB, 600 unpacked),
-    so what's needed from it is kept in a small database of its own: not in crate.db, so not in backups. Nothing is fetched until a game asks."""
+class LaunchBox:
+    """Games and the pictures of their boxes, from the LaunchBox Games Database. It has no way to search, only one large file with everything (115 MB,
+    600 unpacked), so what's needed from it is kept in a small database of its own: not in crate.db, so not in backups. Nothing is fetched until it's needed."""
     LIST = "https://gamesdb.launchbox-app.com/Metadata.zip"
     IMAGES = "https://images.launchbox-app.com/"
-    FILE = re.compile(r"[0-9a-fA-F-]{36}\.(?:jpe?g|png|webp)")
-    KEEP = 90 * 86400  # seconds until the list is fetched again
+    FILE = re.compile(r"(?:r2_)?[0-9a-fA-F-]{36}\.(?:jpe?g|png|webp)")
+    KEEP = 30 * 86400  # seconds until the list is fetched again
     MAX_LIST = 1024 * 1024 * 1024
-    KINDS = {"Box - Back": 0, "Box - Back - Reconstructed": 1}
+    BACKS = {"Box - Back": 0, "Box - Back - Reconstructed": 1}
+    FRONTS = {"Box - Front": 0, "Box - Front - Reconstructed": 1, "Fanart - Box - Front": 1000}
+    REGIONS = ("North America", "United States", "Canada", "World", "", "United Kingdom", "Europe", "Australia", "Oceania")  # whose box is shown, best first
+    NOT_GAMES = ("ROM Hack", "DLC")
+    SHORT = {"Nintendo Entertainment System": "nes famicom", "Super Nintendo Entertainment System": "snes super famicom", "Nintendo 64": "n64", "Nintendo GameCube": "game cube gc",
+             "Nintendo Game Boy": "gameboy gb", "Nintendo Game Boy Color": "gameboy gbc", "Nintendo Game Boy Advance": "gameboy gba", "Sony Playstation": "ps1 psx psone",
+             "Sony Playstation 2": "ps2", "Sony Playstation 3": "ps3", "Sony Playstation 4": "ps4", "Sony Playstation 5": "ps5", "Sony Playstation Vita": "ps vita",
+             "Sega Genesis": "mega drive megadrive", "Commodore 64": "c64", "Windows": "pc"}  # what else people call them
+    NUMERALS = ("ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi")
+    MOST = 60
 
     def __init__(self, folder):
-        self.file = Path(folder) / "box-backs.db"
+        self.file = Path(folder) / "launchbox.db"
         self.lock = threading.Lock()
         self.working = False
         self.failed = None  # when that last went wrong
 
     @staticmethod
-    def key(title):
+    def words(title):
         """"The Legend of Zelda: A Link to the Past / Four Swords" is also written "... and Four Swords"."""
         plain = "".join(c for c in unicodedata.normalize("NFD", title.lower()) if not unicodedata.combining(c))
-        return "".join(w for w in re.split(r"[^a-z0-9]+", plain) if w not in ("the", "a", "an", "and"))
+        return [w for w in re.split(r"[^a-z0-9]+", re.sub("['\u2019]", "", plain)) if w not in ("", "the", "a", "an", "and")]
+
+    @classmethod
+    def key(cls, title):
+        return "".join(cls.words(title))
 
     @staticmethod
     def bare(title):
         """Without what's in brackets: "Airwolf (Acclaim)"."""
         return re.sub(r"\s*\([^)]*\)", "", title)
 
-    def find(self, title, console):
+    def _open(self):
+        """The list, or None while it's still being fetched."""
         try:
             age = time.time() - self.file.stat().st_mtime
         except FileNotFoundError:
@@ -652,8 +669,63 @@ class BoxBacks:
                 elif age is None and not self.working:
                     raise LookupFailed(502, "Couldn't get the list of games from LaunchBox.")
             if age is None:
-                return {"ready": False, "backs": []}
-        db = sqlite3.connect(f"{self.file.resolve().as_uri()}?mode=ro", uri=True)
+                return None
+        return sqlite3.connect(f"{self.file.resolve().as_uri()}?mode=ro", uri=True)
+
+    def search(self, text, console=""):
+        """The games that go by this, the best known first: `fit` is 0 for those called exactly that, 1 for others with it in their name, 2 when a word
+        is the console: "tetris nes", and 3 when it's only spelled much like that: "mario cart"."""
+        words = self.words(text)[:12]
+        db = self._open()
+        if not db:
+            return {"ready": False, "games": []}
+        try:
+            if len("".join(words)) < 2:
+                return {"ready": True, "games": []}
+            consoles = db.execute("SELECT console, name, words FROM consoles").fetchall()
+            in_title, anywhere, named, rest, values = [], [], [], [], {"key": self._number(words), "run": "".join(words), "most": self.MOST}
+            for n, w in enumerate(words):
+                values[f"w{n}"] = f" {w}"
+                there = f"(instr(search.words, :w{n}) OR instr(also, :w{n}))"
+                in_title.append(there)
+                on = [str(c) for c, _, called in consoles if f" {w} " in called]
+                anywhere.append(f"({there} OR search.console IN ({','.join(on)}))" if on else there)
+                if on:
+                    named.append(f"search.console IN ({','.join(on)})")
+                else:
+                    rest.append(w)
+            # "megaman" is Mega Man too.
+            title = f"(({' AND '.join(in_title)}) OR instr(replace(search.words, ' ', ''), :run))"
+            where = f"{title} OR ({' AND '.join(anywhere)})"
+            if named and rest:
+                where += f" OR (instr(replace(search.words, ' ', ''), :rest) AND {' AND '.join(named)})"
+                values["rest"] = "".join(rest)
+            only = ""
+            if console:
+                only = "AND search.console = :console"
+                values["console"] = next((c for c, name, _ in consoles if name == console), -1)
+            tables = "FROM search JOIN games USING (game) JOIN consoles ON consoles.console = search.console"
+            rows = db.execute(f"""SELECT title, consoles.name, year, maker, front, min(CASE WHEN key = :key OR replace(search.words, ' ', '') = :run THEN how
+                    WHEN {title} THEN 1 ELSE 2 END) AS fit, game
+                {tables} WHERE ({where}) {only} GROUP BY game ORDER BY released DESC, fit, fame DESC, title LIMIT :most""", values).fetchall()
+            if len(rows) < 5:
+                # All words but one, or how a single one starts, and then what's spelled most like it.
+                near = f"{' + '.join(f'({a})' for a in anywhere)} >= {len(words) - 1}" if len(words) > 1 else "instr(search.words, :start)"
+                values["start"] = f" {words[0][:3]}"
+                have, alike = {row[-1] for row in rows}, {}
+                for *row, game, key in db.execute(f"SELECT title, consoles.name, year, maker, front, 3, game, key {tables} WHERE {near} {only} AND released ORDER BY fame DESC LIMIT 1500", values):
+                    score = max(difflib.SequenceMatcher(None, key, q).ratio() for q in {values["key"], self._number(rest) or values["key"]})
+                    if game not in have and score >= 0.75 and score > alike.get(game, (0,))[0]:
+                        alike[game] = (score, (*row, game))
+                rows += [row for _, row in sorted(alike.values(), key=lambda a: -round(a[0], 1))[:20]]  # of those about as close, the best known first
+        finally:
+            db.close()
+        return {"ready": True, "games": [dict(zip(("title", "console", "year", "maker", "front", "fit"), row[:6])) for row in rows]}
+
+    def backs(self, title, console):
+        db = self._open()
+        if not db:
+            return {"ready": False, "backs": []}
         try:
             for name in dict.fromkeys((self.key(title), self.key(self.bare(title)))):
                 # Games really called that, before those that are also known by it.
@@ -672,6 +744,7 @@ class BoxBacks:
             partial.unlink(missing_ok=True)
             self._build(archive, partial)
             partial.replace(self.file)
+            self.file.with_name("box-backs.db").unlink(missing_ok=True)  # what this was before it had more than backs
             self.failed = None
         except Exception as e:  # the old list, if there is one, stays
             self.failed = time.monotonic()
@@ -697,7 +770,10 @@ class BoxBacks:
             db.executescript("""PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY; BEGIN;
                 CREATE TABLE games (game INTEGER PRIMARY KEY, console TEXT);
                 CREATE TABLE called (game INTEGER, name TEXT, how INTEGER);
-                CREATE TABLE backs (game INTEGER, file TEXT, region TEXT, kind INTEGER);""")
+                CREATE TABLE backs (game INTEGER, file TEXT, region TEXT, kind INTEGER);
+                CREATE TABLE about (game INTEGER PRIMARY KEY, title TEXT, year INTEGER, maker TEXT, fame INTEGER, released INTEGER);
+                CREATE TABLE fronts (game INTEGER, file TEXT, place INTEGER);
+                CREATE TABLE typed (game INTEGER, words TEXT, also TEXT, key TEXT, how INTEGER);""")
             with zipfile.ZipFile(archive) as z, z.open("Metadata.xml") as xml:
                 for entry in self._entries(xml):
                     self._keep(db, entry)
@@ -706,9 +782,20 @@ class BoxBacks:
                 CREATE TABLE names (console TEXT, name TEXT, how INTEGER, game INTEGER, PRIMARY KEY (console, name, how, game)) WITHOUT ROWID;
                 INSERT OR IGNORE INTO names SELECT console, name, how, game FROM called JOIN games USING (game)
                     WHERE name != '' AND game IN (SELECT game FROM backs);
-                DROP TABLE called; DROP TABLE games;
                 CREATE INDEX backs_game ON backs (game);
-                COMMIT; VACUUM;""")
+                CREATE TABLE consoles (console INTEGER PRIMARY KEY, name TEXT UNIQUE, words TEXT);
+                INSERT INTO consoles (name) SELECT DISTINCT console FROM games ORDER BY console;
+                CREATE TABLE search (game INTEGER, console INTEGER, words TEXT, also TEXT, key TEXT, how INTEGER);
+                INSERT INTO search SELECT DISTINCT game, consoles.console, typed.words, also, key, how FROM typed JOIN about USING (game) JOIN games USING (game)
+                    JOIN consoles ON name = games.console WHERE key != '';
+                ALTER TABLE games RENAME TO old;
+                CREATE TABLE games (game INTEGER PRIMARY KEY, title TEXT, year INTEGER, maker TEXT, fame INTEGER, released INTEGER, front TEXT);
+                INSERT INTO games SELECT about.*, file FROM about LEFT JOIN (SELECT game, file, min(place) FROM fronts GROUP BY game) USING (game);
+                DROP TABLE called; DROP TABLE old; DROP TABLE about; DROP TABLE fronts; DROP TABLE typed;""")
+            db.executemany("UPDATE consoles SET words = ? WHERE console = ?", [
+                (f" {' '.join(self.words(name))} {self.SHORT.get(name, '')} ", console) for console, name in db.execute("SELECT console, name FROM consoles").fetchall()])
+            db.execute("COMMIT")
+            db.execute("VACUUM")
             if not db.execute("SELECT 1 FROM names LIMIT 1").fetchone():
                 raise ValueError("nothing in it")
         finally:
@@ -735,10 +822,39 @@ class BoxBacks:
             name = text("Name")
             db.execute("INSERT OR IGNORE INTO games VALUES (?, ?)", (game, text("Platform")))
             db.executemany("INSERT INTO called VALUES (?, ?, ?)", [(game, self.key(name), 0), (game, self.key(self.bare(name)), 2)])
+            if name and text("ReleaseType") not in self.NOT_GAMES and text("Platform") != "Pinball":
+                year = re.match(r"(?:19|20)[0-9]{2}", text("ReleaseYear") or text("ReleaseDate"))
+                fame = text("CommunityRatingCount")
+                db.execute("INSERT OR IGNORE INTO about VALUES (?, ?, ?, ?, ?, ?)", (game, name, int(year[0]) if year else None, text("Publisher") or text("Developer"),
+                                                                                    int(fame) if re.fullmatch(r"[0-9]{1,9}", fame) else 0, text("ReleaseType") in ("Released", "")))
+                db.execute("INSERT INTO typed VALUES (?, ?, ?, ?, 0)", (game, *self._typed(name)))
         elif entry.tag == "GameAlternateName":
-            db.execute("INSERT INTO called VALUES (?, ?, 1)", (game, self.key(text("AlternateName"))))
-        elif text("Type") in self.KINDS and self.FILE.fullmatch(text("FileName")):
-            db.execute("INSERT INTO backs VALUES (?, ?, ?, ?)", (game, text("FileName"), text("Region"), self.KINDS[text("Type")]))
+            name = text("AlternateName")
+            db.execute("INSERT INTO called VALUES (?, ?, 1)", (game, self.key(name)))
+            db.execute("INSERT INTO typed VALUES (?, ?, ?, ?, 1)", (game, *self._typed(name)))
+        elif self.FILE.fullmatch(file := text("FileName")):
+            kind, region = text("Type"), text("Region")
+            if kind in self.BACKS:
+                db.execute("INSERT INTO backs VALUES (?, ?, ?, ?)", (game, file, region, self.BACKS[kind]))
+            elif kind in self.FRONTS:
+                place = self.REGIONS.index(region) if region in self.REGIONS else len(self.REGIONS)
+                db.execute("INSERT INTO fronts VALUES (?, ?, ?)", (game, file, place * 10 + self.FRONTS[kind]))
+
+    @classmethod
+    def _number(cls, words):
+        """All in one, with a 7 for the VII in "Final Fantasy VII"."""
+        return "".join(str(cls.NUMERALS.index(w) + 2) if n and w in cls.NUMERALS else w for n, w in enumerate(words))
+
+    @classmethod
+    def _typed(cls, name):
+        """What a name is searched by: its words with a space before each, its numbers written the other way, and all in one."""
+        words, also = cls.words(name), []
+        for w in words[1:]:
+            if w in cls.NUMERALS:
+                also.append(str(cls.NUMERALS.index(w) + 2))
+            elif w in map(str, range(2, len(cls.NUMERALS) + 2)):
+                also.append(cls.NUMERALS[int(w) - 2])
+        return f" {' '.join(words)} ", f" {' '.join(also)} " if also else "", cls._number(words)
 
     def image(self, file):
         request = urllib.request.Request(self.IMAGES + file, headers={"User-Agent": "CrateApp/1.0"})
@@ -962,12 +1078,18 @@ class Handler(SimpleHTTPRequestHandler):
                 title, console = (query.get(k, [""])[0].strip() for k in ("title", "console"))
                 if not (0 < len(title) <= 300 and 0 < len(console) <= 100):
                     raise BadRequest("title or console is missing or too long")
-                return self.reply(200, self.box_backs.find(title, console))
+                return self.reply(200, self.launchbox.backs(title, console))
+            elif url.path == "/api/games" and method == "GET":
+                query = parse_qs(url.query)
+                text, console = (query.get(k, [""])[0].strip() for k in ("q", "console"))
+                if not (0 < len(text) <= 300 and len(console) <= 100):
+                    raise BadRequest("q is missing or too long")
+                return self.reply(200, self.launchbox.search(text, console))
             elif method == "GET" and url.path.startswith("/api/box-backs/image/"):
                 file = url.path.removeprefix("/api/box-backs/image/")
-                if not BoxBacks.FILE.fullmatch(file):
+                if not LaunchBox.FILE.fullmatch(file):
                     raise BadRequest("not a picture's name")
-                image = self.box_backs.image(file)
+                image = self.launchbox.image(file)
                 return self.reply(200, image, image_type(image))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
@@ -981,7 +1103,7 @@ def make_server(library, password, web, port, host=""):
     # before it notices. With this much it raises RecursionError, which is answered like any other bad request.
     threading.stack_size(16 * 1024 * 1024)
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
-    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "box_backs": BoxBacks(library.folder), "credentials": credentials, "web": str(web)})
+    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "launchbox": LaunchBox(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)
 
 

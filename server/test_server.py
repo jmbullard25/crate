@@ -477,12 +477,17 @@ class FakeLaunchBox(BaseHTTPRequestHandler):
 
 
 def launchbox_list():
-    game = lambda n, name, console="Nintendo Entertainment System": f"<Game><Name>{name}</Name><DatabaseID>{n}</DatabaseID><Platform>{console}</Platform></Game>"
+    game = lambda n, name, console="Nintendo Entertainment System", more="": f"<Game><Name>{name}</Name><DatabaseID>{n}</DatabaseID><Platform>{console}</Platform>{more}</Game>"
     also = lambda n, name: f"<GameAlternateName><AlternateName>{name}</AlternateName><DatabaseID>{n}</DatabaseID></GameAlternateName>"
     image = lambda n, scan, region="North America", kind="Box - Back", file=None: (f"<GameImage><DatabaseID>{n}</DatabaseID><FileName>{file or SCAN.format(scan)}</FileName>"
                                                                                   f"<Type>{kind}</Type><Region>{region}</Region></GameImage>")
     xml = "<LaunchBox>" + "".join([
         game(1, "Pok\u00e9mon &amp; Friends"), game(2, "Airwolf (Acclaim)"), game(3, "Tetris"), game(4, "Tetris", "Nintendo Game Boy"), game(5, "Blocks"), game(6, "No Back"),
+        game(7, "Mega Man VII", "Super Nintendo Entertainment System", "<ReleaseDate>1995-03-24T00:00:00</ReleaseDate><Publisher>Capcom</Publisher><CommunityRatingCount>9</CommunityRatingCount>"),
+        game(8, "Mega Man 2", more="<ReleaseYear>1988</ReleaseYear><Developer>Capcom</Developer><CommunityRatingCount>50</CommunityRatingCount>"),
+        game(9, "Mega Man 2 Hack", more="<ReleaseType>ROM Hack</ReleaseType>"), game(10, "Mega Man 2 Again", more="<ReleaseType>Homebrew</ReleaseType><CommunityRatingCount>99</CommunityRatingCount>"),
+        image(7, 1, "Japan", "Box - Front"), image(7, 2, "Europe", "Box - Front"), image(7, 3, "North America", "Fanart - Box - Front"),
+        image(8, 0, "North America", "Box - Front", "r2_" + SCAN.format(8)),
         also(5, "Tetris"), also(5, "Bricks"),
         image(1, 1, kind="Box - Back - Reconstructed"), image(1, 2, "Japan"), image(1, 3, kind="Box - Front"), image(1, 0, file="../../secret.jpg"),
         image(2, 4), image(3, 5), image(4, 6), image(5, 7)]) + "</LaunchBox>"
@@ -501,7 +506,7 @@ class BoxBacksTest(Base):
         self.addCleanup(fake.shutdown)
         FakeLaunchBox.seen.clear()
         FakeLaunchBox.list = launchbox_list()
-        self.boxes = self.server.RequestHandlerClass.box_backs
+        self.boxes = self.server.RequestHandlerClass.launchbox
         self.boxes.LIST = f"http://127.0.0.1:{fake.server_port}/Metadata.zip"
         self.boxes.IMAGES = f"http://127.0.0.1:{fake.server_port}/img/"
 
@@ -521,6 +526,7 @@ class BoxBacksTest(Base):
     def test_finding(self):
         self.assertEqual(self.call("GET", "/api/box-backs?title=x&console=y", password=None)[0], 401)
         self.assertEqual(FakeLaunchBox.seen, [])  # nothing is fetched until a game asks
+        (self.library.folder / "box-backs.db").touch()  # from an older version
         self.assertEqual(self.find("Tetris"), (200, {"ready": False, "backs": []}))
         self.settle()
         self.assertEqual(self.find("pokemon and friends!")[1], {"ready": True, "backs": [
@@ -532,9 +538,31 @@ class BoxBacksTest(Base):
         for nothing in ("No Back", "Tetri", "???"):
             self.assertEqual(self.find(nothing), (200, {"ready": True, "backs": []}))
         self.assertEqual(FakeLaunchBox.seen, ["/Metadata.zip"])
-        self.assertEqual([p.name for p in self.library.folder.glob("box-backs*")], ["box-backs.db"])
+        self.assertEqual([p.name for p in self.library.folder.glob("*box*")], ["launchbox.db"])
         for bad in ("", "title=x", "console=x", "title=%20&console=x", "console=x&title=" + "x" * 301):
             self.assertEqual(self.call("GET", "/api/box-backs?" + bad)[0], 400)
+
+    def test_search(self):
+        search = lambda q, console="": self.call("GET", "/api/games?" + urlencode({"q": q, "console": console}))
+        titles = lambda *args: [(g["title"], g["fit"]) for g in search(*args)[1]["games"]]
+        self.assertEqual(self.call("GET", "/api/games?q=x", password=None)[0], 401)
+        self.assertEqual(search("Tetris"), (200, {"ready": False, "games": []}))
+        self.settle()
+        self.assertEqual(search("mega man 7")[1]["games"][0], {
+            "title": "Mega Man VII", "console": "Super Nintendo Entertainment System", "year": 1995, "maker": "Capcom", "front": SCAN.format(2), "fit": 0})
+        two, again, *_ = search("megaman 2")[1]["games"]
+        self.assertEqual((two["title"], two["year"], two["maker"], two["front"], two["fit"]), ("Mega Man 2", 1988, "Capcom", "r2_" + SCAN.format(8), 0))
+        self.assertNotIn("Mega Man 2 Hack", [t for t, _ in titles("mega man 2")])
+        self.assertEqual(titles("mega man")[:3], [("Mega Man 2", 1), ("Mega Man VII", 1), ("Mega Man 2 Again", 1)])  # the best known first, and what fans made last
+        self.assertEqual(titles("megaman snes")[0], ("Mega Man VII", 2))
+        self.assertEqual(titles("mega man", "Super Nintendo Entertainment System"), [("Mega Man VII", 1)])
+        self.assertEqual(titles("tetris")[:3], [("Tetris", 0), ("Tetris", 0), ("Blocks", 1)])  # also known by that name
+        self.assertEqual(titles("mega men 2")[0], ("Mega Man 2", 3))
+        self.assertEqual(titles("tetrsi")[0], ("Tetris", 3))
+        for nothing in (("x",), ("the",), ("???",), ("zzzzz qqqq",), ("tetris", "Nintendo 64")):
+            self.assertEqual(titles(*nothing), [])
+        for bad in ("", "q=", "q=%20", "q=" + "x" * 301, "q=x&console=" + "x" * 101):
+            self.assertEqual(self.call("GET", "/api/games?" + bad)[0], 400)
 
     def test_no_list(self):
         FakeLaunchBox.list = b"not a zip"
@@ -542,7 +570,7 @@ class BoxBacksTest(Base):
         self.settle()
         self.assertEqual(self.find("Tetris")[0], 502)
         self.assertEqual(len(FakeLaunchBox.seen), 1)  # it isn't asked again right away
-        self.assertEqual(list(self.library.folder.glob("box-backs*")), [])
+        self.assertEqual(list(self.library.folder.glob("*box*")), [])
 
     def test_old_list(self):
         self.find("Tetris")

@@ -2,9 +2,11 @@
 //   music    → MusicBrainz + Cover Art Archive (exact pressing via the Discogs ID when known), and Apple Music
 //              or Discogs itself, through your own Crate server, once it has your Discogs token
 //   film     → Wikipedia
-//   games    → Steam for games imported from there (through your own server), libretro-thumbnails box art, then Wikipedia
+//   games    → Steam for games imported from there (through your own server), libretro-thumbnails box art, LaunchBox (also through
+//              your server), then Wikipedia
 //   hardware → Wikimedia Commons photos and Wikipedia, searched several ways at once and ranked together
 import { consoleIn } from './barcode.js';
+import { frontCover, searchGames } from './boxes.js';
 import { FORMATS, isPlayed } from './model.js';
 import { sync } from './sync.js';
 
@@ -420,6 +422,14 @@ async function libretro(platform, title) {
   });
 }
 
+/** Only the closest few: these are large scans. It also knows games that are spelled a little differently. */
+async function launchBox(platform, title) {
+  const games = await searchGames(title, platform);
+  if (games === 'later') return [];
+  const best = Math.min(...games.map((g) => g.fit));
+  return games.filter((g) => g.front && g.fit === best).slice(0, best === 3 ? 1 : 3).map(frontCover);
+}
+
 // ---------- public ----------
 /** Returns {covers, busy}. `onUpdate` gets the same as soon as each music site answers. */
 export async function findCovers(item, query, onUpdate) {
@@ -435,6 +445,7 @@ export async function findCovers(item, query, onUpdate) {
   if (isPlayed(item.format)) {
     if (item.steamID && !edited && sync.connected) out.push({ id: `st-${item.steamID}`, thumb: steamArt(item.steamID), path: `steam/cover/${item.steamID}`, source: 'Steam', detail: item.title });
     out.push(...await safe(libretro(item.artist, edited ? custom : item.title), 'libretro'));
+    if (sync.connected) out.push(...await safe(launchBox(item.artist, edited ? custom : defaultQuery(item)), 'LaunchBox'));
     out.push(...await safe(wikipedia(edited ? custom : `${defaultQuery(item)} ${item.artist} video game`), 'Wikipedia'));
   } else if (item.format === 'gameHardware') {
     out.push(...await hardware(item, edited ? custom : null, safe));

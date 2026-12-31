@@ -1,6 +1,7 @@
-// The back of a game's box, from the LaunchBox Games Database: people's own scans, free and without an account. Its list of
-// games is far too large to look through here, so your own Crate server keeps the part that matters, see BoxBacks there.
-import { consoleIn, consoleNamed } from './barcode.js';
+// Games by name with the fronts and backs of their boxes, from the LaunchBox Games Database: people's own scans, free and without an account.
+// Its list of games is far too large to look through here, so your own Crate server keeps the part that matters, see LaunchBox there.
+import { consoleIn, consoleNamed, ownConsole } from './barcode.js';
+import { FORMATS } from './model.js';
 import { sync } from './sync.js';
 
 /** What LaunchBox calls a console, where that isn't what Crate does. */
@@ -16,6 +17,36 @@ const NAMES = {
 };
 const usualName = (text) => (/^\s*(pc|windows)\s*$/i.test(text) ? 'PC' : consoleNamed(text) ?? consoleIn(text)?.[0] ?? text.trim());
 export const launchBoxConsole = (text) => NAMES[usualName(text)] ?? usualName(text);
+/** The other way around: what Crate calls one of theirs. */
+export const consoleFrom = (name) => Object.keys(NAMES).find((own) => NAMES[own] === name) ?? consoleNamed(name) ?? name;
+
+/**
+ * Games that go by this, best first, as [{title, artist: the console as you spell it, year, maker, front: a picture's name or null, fit}],
+ * or 'later' while the server is still getting the list. With `artist` only those for that console. A small misspelling is fine.
+ */
+export async function searchGames(text, artist = '', items = []) {
+  const query = new URLSearchParams({ q: text.slice(0, 300), ...(artist.trim() && { console: launchBoxConsole(artist) }) });
+  const { ready, games } = await (await sync.request(`games?${query}`)).json();
+  if (!ready) return 'later';
+  const spelled = new Map();
+  const own = (name) => { if (!spelled.has(name)) spelled.set(name, artist.trim() || ownConsole(consoleFrom(name), items)); return spelled.get(name); };
+  return yoursFirst(games.map(({ console, ...game }) => ({ ...game, artist: own(console) })), items);
+}
+
+/** Of games that fit equally well, those for the consoles you have games for come first. */
+export function yoursFirst(games, items) {
+  const yours = new Set(items.filter((i) => FORMATS[i.format].game).map((i) => i.artist.trim()));
+  const out = [];
+  for (let from = 0, to; from < games.length; from = to) {
+    for (to = from + 1; to < games.length && games[to].fit === games[from].fit;) to++;
+    const alike = games.slice(from, to);
+    out.push(...alike.filter((g) => yours.has(g.artist)), ...alike.filter((g) => !yours.has(g.artist)));
+  }
+  return out;
+}
+
+/** The front of a box, for downloadCover. */
+export const frontCover = ({ title, artist, front }) => ({ id: `lb-${front}`, thumb: `https://images.launchbox-app.com/${front}`, path: `box-backs/image/${front}`, source: 'LaunchBox', detail: [title, artist].filter(Boolean).join(' · ') });
 
 const REGIONS = ['North America', 'United States', 'Canada', 'World', '', 'United Kingdom', 'Europe', 'Australia', 'Oceania'];
 /** The American box, or the one that's most like it; the Japanese one for a console by its Japanese name. */

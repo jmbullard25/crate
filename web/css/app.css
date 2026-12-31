@@ -920,6 +920,27 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .gear-now .swatches { margin: 0; padding: 4px 6px; border-top: 1px solid var(--separator); }
 @media (pointer: coarse) { .gear-none .btn { min-height: 44px; } }
 
+/* Find a game */
+.game-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border-radius: 12px; text-align: left; transition: background-color 120ms ease-out; }
+.game-row:active { background: var(--bg-field); }
+@media (hover: hover) { .game-row:hover { background: var(--bg-field); } }
+.game-row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.game-box { flex: none; display: grid; place-items: center; width: 56px; height: 68px; border-radius: 6px; color: var(--text-3); }
+.game-box .icon { width: 24px; height: 24px; }
+.game-box:not(:has(img)) { background: var(--bg-field); }
+.game-box img { max-width: 100%; max-height: 68px; border-radius: 3px; outline: 1px solid rgb(0 0 0 / 0.1); outline-offset: -1px; animation: game-box 200ms ease-out; }
+@keyframes game-box { from { opacity: 0; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .game-box img { outline-color: rgb(255 255 255 / 0.1); } }
+:root[data-theme="dark"] .game-box img { outline-color: rgb(255 255 255 / 0.1); }
+.game-row .txt { flex: 1; min-width: 0; display: grid; gap: 1px; font-size: 13px; line-height: 1.35; color: var(--text-2); }
+.game-row strong { font-size: 15px; font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
+.game-row .own { font-weight: 500; color: var(--text); }
+.game-console { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 18px -6px; padding: 0 4px; font-size: 14px; color: var(--text-2); }
+.game-console select { min-width: 0; min-height: 40px; border: 0; background: none; color: var(--accent); font: inherit; text-align-last: right; cursor: pointer; }
+.gear-open .icon { width: 18px; height: 18px; }
+@media (max-width: 759px) { .game-console select { min-height: 44px; font-size: 16px; } }
+@media (min-width: 760px) { .sheet:has(.games:not([hidden])) { height: min(680px, calc(100dvh - 80px)); } }
+
 /* Scan a barcode */
 .scan-open { width: 100%; margin: 6px 0 12px; }
 .scan { padding: 6px 18px 22px; }
