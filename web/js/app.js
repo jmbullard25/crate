@@ -17,10 +17,8 @@ import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
-import { cutOut } from './cutout.js';
 import { countOf, findGear, gearFor, likeIt, partOf } from './gear.js';
-import { linkIn, productConsole, productName, readShop, shopPhoto } from './shop.js';
-import { AS_CUTOUT, AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, swapsGames, turnsFor } from './hardware.js';
+import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, swapsGames, turnsFor } from './hardware.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -68,8 +66,7 @@ let visible = []; // items currently shown, in display order
 // bottom-aligned like cases on a shelf, so rows and titles still line up.
 function artHTML(item, { small = false, full = false, extra = '' } = {}) {
   const f = FORMATS[item.format], drawn = drawingOf(item);
-  const onTile = (picture) => `<div class="slot${small ? ' small' : ''}"><div class="art drawn${small ? ' small' : ''}">${picture}${extra}</div></div>`;
-  if (drawn && drawn.kind !== 'cutout') return onTile(`<img class="drawing" src="${hardwarePicture(drawn)}" alt="">`);
+  if (drawn) return `<div class="slot${small ? ' small' : ''}"><div class="art drawn${small ? ' small' : ''}"><img class="drawing" src="${hardwarePicture(drawn)}" alt="">${extra}</div></div>`;
   let img = '';
   if (item.hasArtwork) {
     // Whichever size is at hand shows until the right one has loaded (see loadArt).
@@ -79,8 +76,7 @@ function artHTML(item, { small = false, full = false, extra = '' } = {}) {
     // unless told to do that at once. The small ones take about a millisecond.
     img = `<img${full ? '' : ' decoding="sync"'}${src ? ` src="${src}" class="loaded"` : ''}${done ? '' : ` data-art="${item.id}"${full ? ' data-full' : ''}`} alt="">`;
   }
-  if (drawn) return onTile(img);
-  return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}${item.format === 'gameHardware' ? ' white' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
+  return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
 }
 
 /** Sorted by value, the lists say what that is. */
@@ -608,9 +604,9 @@ function cartHTML(item) {
 
 /** What hardware looks like: its color, and the drawing or your photo. */
 function hardwareHTML(item) {
-  const drawn = drawnAs(item), what = drawingOf(item);
-  if (!drawn && !item.hasArtwork) return '';
-  const cutout = what?.kind === 'cutout', shown = !!what && !cutout, colors = shown ? hardwareColors(drawn) : [], now = colors[drawn?.color];
+  const drawn = drawnAs(item);
+  if (!drawn) return '';
+  const shown = !!drawingOf(item), colors = shown ? hardwareColors(drawn) : [], now = colors[drawn.color];
   const chip = ({ css }) => `<i class="swatch" style="--c:${css}"></i>`;
   const color = now ? `<details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${chip(now)}${esc(now.name)}</span>${icon('chevronDown')}</summary>
         <div class="pick"><div class="swatches" role="group" aria-label="Color">${colors.map((c) => `<button data-vinyl-color="${esc(c.name)}" aria-label="${esc(c.name)}" title="${esc(c.name)}" aria-pressed="${c === now}">${chip(c)}</button>`).join('')}</div></div>
@@ -621,7 +617,7 @@ function hardwareHTML(item) {
   return `<div class="group-title">Look</div>
     <div class="group">${color}
       <div class="field look"><span class="look-photo"><img alt="Your photo" ${src ? `class="loaded" src="${src}"` : `data-art="${item.id}"`}></span>
-        <span class="looks" role="group" aria-label="What to show">${[...(drawn ? [['drawing', 'Drawing', shown]] : []), ['cutout', 'Cut Out', cutout], ['photo', 'Your Photo', !what]].map(([key, name, on]) => `<button class="btn toggle" data-hardware="${key}" aria-pressed="${on}">${name}</button>`).join('')}</span></div>
+        <span class="looks" role="group" aria-label="What to show">${[['drawing', 'Drawing', shown], ['photo', 'Your Photo', !shown]].map(([key, name, on]) => `<button class="btn toggle" data-hardware="${key}" aria-pressed="${on}">${name}</button>`).join('')}</span></div>
     </div>`;
 }
 
@@ -684,7 +680,6 @@ function refreshVinyl() {
 function changeVinyl(item, data) {
   if (item.format === 'gameHardware') {
     if (!data.vinylColor && !data.hardware) return false;
-    if (data.hardware === 'cutout') { cutOutPhoto(item.id); return true; }
     store.update(item.id, { vinylColor: data.vinylColor ?? (data.hardware === 'photo' ? AS_PHOTO : '') });
     if (data.hardware) refreshDetailCover(item.id);
     return true;
@@ -1090,33 +1085,14 @@ $('file-image').addEventListener('change', async (e) => {
 
 async function setArtworkFromFile(id, file) {
   try {
-    await saveCover(id, file);
+    const blob = await downscaleImage(file);
+    await store.setArtwork(id, blob);
     refreshDetailCover(id);
     refreshItem(id);
-    if ((drawingOf(store.get(id))?.kind ?? 'cutout') !== 'cutout') toast('Photo saved. The drawing stays on the shelf.');
+    if (drawingOf(store.get(id))) toast('Photo saved. The drawing stays on the shelf.');
   } catch {
     toast('That image couldn’t be read.');
   }
-}
-
-/** Keeps a picture as the item's cover, without its background if the one before had none either. */
-async function saveCover(id, file) {
-  const cut = drawingOf(store.get(id))?.kind === 'cutout', blob = cut ? await cutOut(file) : null;
-  if (cut && !blob) await store.update(id, { vinylColor: AS_PHOTO });
-  await store.setArtwork(id, blob ?? await downscaleImage(file));
-}
-
-/** Takes the background off the photo an item has. */
-async function cutOutPhoto(id) {
-  try {
-    const blob = await cutOut(await store.getArtworkBlob(id));
-    if (!store.get(id)) return;
-    if (!blob) { toast('This photo’s background isn’t plain enough to remove.'); return; }
-    await store.setArtwork(id, blob);
-    await store.update(id, { vinylColor: AS_CUTOUT });
-    refreshDetailCover(id);
-    refreshItem(id);
-  } catch { toast('The photo couldn’t be read. Try again.'); }
 }
 
 function refreshDetailCover(id) {
@@ -1568,7 +1544,8 @@ function openCoverPicker(ids, origin, { returnTo } = {}) {
     if (!c || !item || busy) return;
     busy = true; syncUse();
     try {
-      await saveCover(item.id, await downloadCover(c));
+      const blob = await downscaleImage(await downloadCover(c));
+      await store.setArtwork(item.id, blob);
       refreshDetailCover(item.id);
       refreshItem(item.id);
       applied++;
@@ -2167,13 +2144,13 @@ function buildKit() {
     height: at.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom),
   };
   // Decode straight away: a blank first frame would show as a flicker.
-  lift.kit = drawn ? makeHardwareKit(item, drawn, { ...room, tile: lift.from ? lift.from.w / lift.from.h : 1, photo: drawn.kind === 'cutout' && { src: store.cachedArtworkURL(item.id) ?? store.cachedThumbURL(item.id), ar: lift.ar } }) : makeKit(item, {
+  lift.kit = drawn ? makeHardwareKit(item, drawn, { ...room, tile: lift.from ? lift.from.w / lift.from.h : 1 }) : makeKit(item, {
     cover: artHTML(item, { full: true }).replace('<img ', '<img decoding="sync" '),
     src: item.hasArtwork ? store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id) : null,
     ar: lift.ar,
     ...room,
   });
-  if (drawn?.kind === 'cutout') showCutout(); else if (drawn) insertGame();
+  if (drawn) insertGame();
   lift.key = kitKey(item);
   lift.fold = null;
   refreshFold();
@@ -2185,18 +2162,6 @@ function buildKit() {
   if (lift.kit.el.parentElement === at) land();
   applySheet(sheet.spring.value);
   if (item.hasArtwork && !lift.kit.src) store.thumbURL(item).then((url) => { if (url && lift.kit?.item === item) { lift.kit.src = url; lift.kit.paint(); } }).catch(() => {});
-}
-
-/** Gives a photo without background its full size, and its own shape if that wasn't known yet. */
-async function showCutout() {
-  const { kit } = lift;
-  try {
-    const src = await store.artworkURL(kit.item), img = Object.assign(new Image(), { src });
-    await img.decode();
-    if (lift.kit !== kit) return;
-    const ar = img.naturalWidth / img.naturalHeight;
-    if (Math.abs(ar / lift.ar - 1) > 0.01) { lift.ar = ar; buildKit(); } else kit.el.querySelector('image').setAttribute('href', src);
-  } catch { /* the small one stays */ }
 }
 
 /** Which of your own games is in the console, or goes in `later` turns from now. */
@@ -2797,9 +2762,7 @@ function openAdd(origin, scan) {
       /** Under the formats: how the console or accessory will look, or the way to pick one. */
       const showGear = () => {
         let html = '';
-        if (own && format === 'gameHardware') {
-          html = `<div class="group"><button type="button" class="gear-picked" data-pick-gear><span class="gear-pic ${own.cut ? '' : 'whole'}"><img src="${own.url}" alt=""></span><span class="txt"><strong>${own.cut ? 'Photo without background' : 'Photo'}</strong></span><span class="gear-change">Change</span></button></div>`;
-        } else if (isPlayed(format) && searchable) {
+        if (isPlayed(format) && searchable) {
           const game = pickedGame();
           html = game ? `<div class="group"><button type="button" class="gear-picked" data-pick-game>${boxHTML(game)}<span class="txt"><strong>${esc(game.title)}</strong><span>${esc(aboutGame(game))}</span></span><span class="gear-change">Change</span></button></div>`
             : `<button type="button" class="btn large gear-open" data-pick-game>${icon('search')}Find a Game…</button>`;
@@ -2819,26 +2782,10 @@ function openAdd(origin, scan) {
         loadBoxes(now);
         if (at) now.querySelector(`[data-gear-color="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
       };
-      let own = null; // a photo of its own instead of a drawing: {blob, url, cut}
       let filled = ''; // the console that came with a pick
       const pickGear = () => openGear(body, part, {
-        named: (name) => { own = null; title.value = name; color = ''; sync(); title.focus(); },
-        made: (photo) => {
-          own = photo;
-          if (photo.name) title.value = photo.name;
-          const { artist } = form.elements;
-          if (photo.console) artist.value = filled = ownConsole(photo.console, store.items);
-          else if (artist.value === filled) artist.value = '';
-          part = 'accessory';
-          color = '';
-          showTiles();
-          sync();
-          haptic();
-          (title.value ? form.querySelector('[type="submit"]') : title).focus({ preventScroll: true });
-          body.scrollTop += now.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
-        },
+        named: (name) => { title.value = name; color = ''; sync(); title.focus(); },
         picked: (entry) => {
-          own = null;
           title.value = entry.title;
           const { artist } = form.elements;
           if (entry.console) artist.value = filled = ownConsole(entry.console, store.items);
@@ -2928,14 +2875,12 @@ function openAdd(origin, scan) {
           genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
           year: parseInt(form.elements.year.value, 10) || null,
           format,
-          ...(format === 'gameHardware' && own && { vinylColor: own.cut ? AS_CUTOUT : AS_PHOTO }),
-          ...(format === 'gameHardware' && !own && color && hardwareColors(chosenGear(title.value, form.elements.artist.value, '')).some((c) => c.name === color) && { vinylColor: color }),
+          ...(format === 'gameHardware' && color && hardwareColors(chosenGear(title.value, form.elements.artist.value, '')).some((c) => c.name === color) && { vinylColor: color }),
           isWishlist: form.elements.wishlist.checked,
         });
         buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice
-        const front = pickedGame()?.front && frontCover(game), photo = format === 'gameHardware' && own?.blob;
+        const front = pickedGame()?.front && frontCover(game);
         await store.add([item]);
-        if (photo) await store.setArtwork(item.id, photo);
         haptic();
         if (front) addCover(item.id, () => front);
         else if (found) addScannedCover(item.id, found);
@@ -2948,7 +2893,6 @@ function openAdd(origin, scan) {
           // Keep artist, genre & format: entering several by one artist is the common case.
           color = '';
           game = null;
-          own = null;
           sync();
           (now.querySelector('[data-pick-gear], [data-pick-game]') ?? title).focus();
         } else {
@@ -3013,10 +2957,9 @@ function changePage(body, from, to, deeper, resize) {
 
 /**
  * Shows the consoles or accessories to pick from in place of the form in `body`, which keeps what's in it.
- * picked(entry) gets the one that was picked, see gear.js; named(text) what was searched for when it isn't among them;
- * made(photo) one of another brand, see otherGear.
+ * picked(entry) gets the one that was picked, see gear.js; named(text) what was searched for when it isn't among them.
  */
-function openGear(body, part, { picked, named, made }) {
+function openGear(body, part, { picked, named }) {
   const form = body.querySelector('[data-adding]'), gear = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
   const swap = (on) => changePage(body, on ? form : gear, on ? gear : form, on, () => {
     $('sheet').classList.toggle('tall', on);
@@ -3042,7 +2985,7 @@ function openGear(body, part, { picked, named, made }) {
   }, { root: body, rootMargin: '250px' });
   const show = () => {
     const query = input.value.trim(), groups = findGear(part, query);
-    list.innerHTML = `${part === 'accessory' ? `<button type="button" class="gear-other" data-gear-other>${icon('joystick')}<span class="txt"><strong>Other Controller</strong><span>Any brand, with the maker’s photo</span></span>${icon('chevronDown', 'next')}</button>` : ''}${groups.map((g) => `<section><h3>${esc(g.heading)}</h3><div class="gear-grid">${g.entries.map((e) => {
+    list.innerHTML = `${groups.map((g) => `<section><h3>${esc(g.heading)}</h3><div class="gear-grid">${g.entries.map((e) => {
       if (!had.has(e)) had.set(e, countOf(likeIt({ title: e.title, artist: e.console }, store.items)));
       const n = had.get(e);
       return `<button type="button" class="gear-tile" data-gear-title="${esc(e.title)}"><span class="gear-pic"><img alt="" decoding="async"></span><span class="name">${esc(e.title)}</span>${n ? `<span class="own">${n > 1 ? `You have ${n}` : 'You have it'}</span>` : ''}</button>`;
@@ -3057,148 +3000,11 @@ function openGear(body, part, { picked, named, made }) {
   gear.onclick = (e) => {
     const one = e.target.closest('[data-gear-title]');
     if (one) { swap(false); picked(entries.get(one.dataset.gearTitle)); }
-    else if (e.target.closest('[data-gear-other]')) otherGear(body, gear, { back: () => { near.disconnect(); openGear(body, part, { picked, named, made }); }, done: (photo) => { swap(false); made(photo); } });
     else if (e.target.closest('[data-gear-name]')) { swap(false); named(input.value.trim()); }
     else if (e.target.closest('[data-gear-back]')) { swap(false); body.querySelector(`[data-part="${part}"]`)?.focus({ preventScroll: true }); }
   };
   swap(true);
   if (matchMedia('(hover: hover)').matches) input.focus({ preventScroll: true }); else $('sheet').focus({ preventScroll: true }); // no keyboard over the pictures
-}
-
-/**
- * In place of the pictures to pick from: one of any brand, from the link to its page or a photo. done() gets {name, console, blob, url, cut},
- * where `cut` says whether its background is gone.
- */
-function otherGear(body, gear, { back, done }) {
-  gear.innerHTML = `<div class="gear-head"><div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>Other Controller</h2><span class="spacer"></span></div></div>
-    <div class="other">
-      ${sync.connected ? `<form class="cp-search" novalidate><input type="text" inputmode="url" name="link" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Link to its product page" aria-label="Link to its product page"><button class="btn primary">Look Up</button></form>` : ''}
-      <p class="cp-web">${sync.connected ? 'Or use' : 'Use'} a picture of it: <button type="button" class="link-btn" data-other="paste">paste one</button> or <button type="button" class="link-btn" data-other="choose">choose a photo</button>.</p>
-      <input type="file" accept="image/*" hidden>
-      <div class="other-status" role="status"></div>
-      <div class="other-found" hidden>
-        <div class="gear-pic"><img alt="How it will look"></div>
-        <div class="other-photos" role="radiogroup" aria-label="Photo"></div>
-        <label class="check-row"><input type="checkbox" name="cut"> <span>Remove the background</span></label>
-        <div class="group"><label class="field"><span>Title</span><input name="name" autocomplete="off" placeholder="Required" enterkeyhint="done"></label></div>
-        <div class="add-actions"><span class="added"></span><button type="button" class="btn primary" data-other="use">Use This</button></div>
-      </div></div>`;
-  $('sheet').setAttribute('aria-label', 'Other Controller');
-  body.scrollTop = 0;
-  const root = gear.querySelector('.other'), status = root.querySelector('.other-status'), found = root.querySelector('.other-found'), strip = root.querySelector('.other-photos');
-  const link = root.querySelector('[name="link"]'), file = root.querySelector('[type="file"]'), name = root.querySelector('[name="name"]'), cut = root.querySelector('[name="cut"]'), use = root.querySelector('[data-other="use"]');
-  const urls = [], url = (blob) => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
-  let turn = 0, product = '', photos = [], at = -1, typed = false; // photos: [{url, label, thumb, blob, whole, cutout: a blob, null if it can't be, undefined until tried}]
-  const showing = () => root.isConnected;
-  const say = (text, busy = false) => { status.innerHTML = text ? `${busy ? '<span class="spinner" aria-hidden="true"></span>' : ''}<span>${esc(text)}</span>` : ''; };
-  const ready = () => { const p = photos[at]; use.disabled = !p?.whole || !name.value.trim(); };
-
-  function preview() {
-    const p = photos[at], off = !p?.cutout;
-    cut.disabled = off;
-    cut.closest('label').querySelector('span').textContent = p?.cutout === null ? 'Its background isn’t plain, so it stays' : 'Remove the background';
-    const on = !off && cut.checked, blob = on ? p.cutout : p?.whole, pic = found.querySelector('.gear-pic');
-    pic.classList.toggle('whole', !on);
-    if (blob) pic.querySelector('img').src = on ? (p.cutURL ??= url(blob)) : (p.wholeURL ??= url(blob));
-    ready();
-  }
-  async function pick(n) {
-    const mine = turn, p = photos[at = n];
-    for (const [i, b] of [...strip.children].entries()) { b.setAttribute('aria-checked', i === n); b.tabIndex = i === n ? 0 : -1; }
-    if (!typed) name.value = productName(product, p.label);
-    try {
-      p.blob ??= await shopPhoto(p.url);
-      p.whole ??= await downscaleImage(p.blob);
-      if (p.cutout === undefined) p.cutout = await cutOut(p.blob);
-    } catch (e) {
-      if (mine === turn && at === n && showing()) say(e.reason ?? 'That photo couldn’t be read. Try another one.');
-      return;
-    }
-    if (mine !== turn || at !== n || !showing()) return;
-    say('');
-    cut.checked = !!p.cutout;
-    found.hidden = false;
-    preview();
-  }
-  /** Shows these photos, the first one picked. */
-  function choose(list) {
-    photos = list;
-    strip.hidden = list.length < 2;
-    strip.innerHTML = list.map((p, i) => `<button type="button" role="radio" aria-checked="false" aria-label="${esc(p.label || `Photo ${i + 1}`)}" title="${esc(p.label)}" data-photo="${i}"><img alt=""></button>`).join('');
-    const mine = turn;
-    for (const [i, p] of list.entries()) if (i && p.url) shopPhoto(p.url).then((blob) => { // the first comes with being picked
-      p.blob ??= blob;
-      if (mine === turn && showing()) strip.children[i].firstChild.src = url(blob);
-    }).catch(() => { if (mine === turn && showing()) strip.children[i].hidden = true; });
-    pick(0).then(() => { if (mine === turn && showing() && photos[0].blob) strip.children[0].firstChild.src = url(photos[0].blob); });
-  }
-  function useFile(blob) {
-    if (!blob) return;
-    turn++;
-    say('');
-    choose([{ label: '', blob }]);
-    if (!name.value && matchMedia('(hover: hover)').matches) setTimeout(() => name.focus(), 0);
-  }
-  async function lookUp() {
-    const to = linkIn(link.value), mine = ++turn;
-    found.hidden = true;
-    if (!to) { say(link.value.trim() ? 'That isn’t a link. Copy it from the address bar.' : ''); return; }
-    say('Reading the page…', true);
-    try {
-      const { name: called, photos: list } = await readShop(to);
-      if (mine !== turn || !showing()) return;
-      product = called;
-      typed = false;
-      if (list.length) { choose(list.map((p) => ({ ...p }))); return; }
-      name.value ||= productName(product);
-      say('No photo found on that page. Copy the picture there, then paste it here.');
-    } catch (e) {
-      if (mine === turn && showing()) say(e.status === 404 && !e.reason ? 'Your server needs an update for this. A picture still works.' : `${e.reason ?? 'Can’t reach the server.'} You can copy the picture there and paste it here.`);
-    }
-  }
-  async function paste() {
-    try {
-      for (const entry of await navigator.clipboard.read()) {
-        const type = entry.types.find((t) => t.startsWith('image/') && t !== 'image/svg+xml');
-        if (type) { useFile(await entry.getType(type)); return; }
-      }
-      toast('Copy the picture itself, not its link');
-    } catch { toast(matchMedia('(hover: hover)').matches ? 'Press ⌘V or Ctrl+V to paste it' : 'Paste wasn’t allowed. Try again.'); }
-  }
-  const onPaste = (e) => {
-    if (!showing()) { document.removeEventListener('paste', onPaste); return; }
-    const image = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
-    if (image) { e.preventDefault(); useFile(image); }
-    else if (e.target === link) setTimeout(() => { if (linkIn(link.value)) lookUp(); });
-  };
-  document.addEventListener('paste', onPaste);
-  const leave = () => { turn++; document.removeEventListener('paste', onPaste); };
-  root.querySelector('form')?.addEventListener('submit', (e) => { e.preventDefault(); lookUp(); });
-  file.addEventListener('change', () => useFile(file.files[0]));
-  cut.addEventListener('change', preview);
-  name.addEventListener('input', () => { typed = true; ready(); });
-  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); use.click(); } });
-  strip.addEventListener('keydown', (e) => {
-    const way = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], all = [...strip.children].filter((b) => !b.hidden);
-    if (!way) return;
-    e.preventDefault();
-    const next = all[(all.indexOf(strip.children[at]) + way + all.length) % all.length];
-    next.focus();
-    pick(Number(next.dataset.photo));
-  });
-  gear.onclick = (e) => {
-    const photo = e.target.closest('[data-photo]'), what = e.target.closest('[data-other]')?.dataset.other;
-    if (photo) pick(Number(photo.dataset.photo));
-    else if (what === 'paste') paste();
-    else if (what === 'choose') { file.value = ''; file.click(); }
-    else if (what === 'use') {
-      const p = photos[at], on = cut.checked && !!p.cutout, blob = on ? p.cutout : p.whole;
-      leave();
-      done({ name: name.value.trim(), console: productConsole(product || name.value), blob, url: URL.createObjectURL(blob), cut: on });
-      for (const u of urls) URL.revokeObjectURL(u);
-    } else if (e.target.closest('[data-gear-back]')) { leave(); back(); }
-  };
-  if (link && matchMedia('(hover: hover)').matches) link.focus({ preventScroll: true }); else $('sheet').focus({ preventScroll: true });
 }
 
 const aboutGame = ({ artist, year, maker }) => [artist, year, maker].filter(Boolean).join(' · ');

@@ -33,9 +33,6 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/box-backs/image/FILE     one of those scans, or the front of a box
   GET    /api/games?q=TEXT&console=TEXT  {"ready", "games": [{"title", "console", "year", "maker", "front", "fit"}]}  games by name, best first; the
                                        console is optional. See LaunchBox.search for what fit says
-  GET    /api/shop?url=PAGE            {"name", "photos": [{"url", "label"}]}  what a shop's or maker's page sells, the main photo first
-  GET    /api/shop/photo?url=PHOTO     one of those photos
-                                       Both only go to https addresses on the internet, never to one at home
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
 Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
@@ -44,14 +41,10 @@ import base64
 import difflib
 import hashlib
 import hmac
-import http.client
-import ipaddress
 import json
 import os
 import re
-import socket
 import sqlite3
-import ssl
 import sys
 import threading
 import time
@@ -61,10 +54,9 @@ import urllib.request
 import uuid
 import zipfile
 from datetime import datetime, timezone
-from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from xml.etree import ElementTree
 
 PAGE = 1000
@@ -622,173 +614,6 @@ class Products:
             raise LookupFailed(502, "Couldn't reach UPCitemdb.")
 
 
-class _Page(HTMLParser):
-    """What a page says about itself for search engines and link previews."""
-    def __init__(self):
-        super().__init__()
-        self.meta, self.data, self.title, self._in = {}, [], "", None
-
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if tag == "meta":
-            name, content = attrs.get("property") or attrs.get("name") or attrs.get("itemprop"), attrs.get("content")
-            if name and content:
-                self.meta.setdefault(name.lower(), []).append(content)
-        elif tag == "title" and not self.title:
-            self._in = "title"
-        elif tag == "script" and (attrs.get("type") or "").lower() == "application/ld+json":
-            self._in = "data"
-            self.data.append("")
-
-    def handle_endtag(self, tag):
-        self._in = None
-
-    def handle_data(self, text):
-        if self._in == "title":
-            self.title += text
-        elif self._in == "data":
-            self.data[-1] += text
-
-
-class Shop:
-    """Reads the name and photos of a product off its page. Which page is up to whoever is signed in, so this never goes to anything
-    but a public address: otherwise it would be a way into the network at home."""
-    PAGE, PHOTO = 6 * 1024 * 1024, 25 * 1024 * 1024
-    MOST = 12  # photos
-
-    def page(self, url):
-        data, url, kind = self._get(url, self.PAGE, "text/html,application/xhtml+xml")
-        if "html" not in kind:
-            raise LookupFailed(502, "That link isn't a web page.")
-        charset = re.search(r"charset=[\"']?([\w-]+)", kind)
-        try:
-            text = data.decode(charset[1] if charset else "utf-8", "replace")
-        except LookupError:
-            text = data.decode("utf-8", "replace")
-        page = _Page()
-        page.feed(text)
-        said = lambda *names: next((v for n in names for v in page.meta.get(n, [])), "")
-        product = next(self._products(page.data), {})
-        name, photos = product.get("name"), []
-        if "cdn.shopify.com" in text or "/cdn/shop/" in text:
-            name, photos = self._shopify(url) or (name, photos)
-        photos += [(p, "") for p in self._pictures(product.get("image"))]
-        photos += [(p, "") for key in ("og:image:secure_url", "og:image", "twitter:image", "image") for p in page.meta.get(key, [])]
-        seen, found = set(), []
-        for photo, label in photos:
-            photo = re.sub(r"^http:", "https:", urljoin(url, photo.strip()))
-            parts = urlsplit(photo)
-            same = parts.path.rsplit("/", 1)[-1]  # shops give one photo several addresses
-            if parts.scheme == "https" and same not in seen and len(photo) <= 2000:
-                seen.add(same)
-                found.append({"url": photo, "label": label})
-        name = name if isinstance(name, str) and name.strip() else said("og:title", "twitter:title") or page.title
-        return {"name": " ".join(name.split())[:300], "photos": found[:self.MOST]}
-
-    def photo(self, url):
-        return self._get(url, self.PHOTO, "image/webp,image/png,image/jpeg")[0]
-
-    @staticmethod
-    def _products(blocks):
-        def walk(node, depth=0):
-            if isinstance(node, list):
-                for one in node:
-                    yield from walk(one, depth)
-            elif isinstance(node, dict) and depth < 4:
-                kinds = node.get("@type")
-                if {"Product", "ProductGroup"} & {k for k in (kinds if isinstance(kinds, list) else [kinds]) if isinstance(k, str)}:
-                    yield node
-                for key in ("@graph", "mainEntity", "hasVariant"):
-                    yield from walk(node.get(key), depth + 1)
-        found = []
-        for block in blocks:
-            try:
-                found += walk(json.loads(block, strict=False))
-            except (ValueError, RecursionError):
-                pass
-        yield from sorted(found, key=lambda p: not p.get("image"))
-
-    @classmethod
-    def _pictures(cls, image):
-        if isinstance(image, str):
-            return [image]
-        if isinstance(image, dict):
-            return cls._pictures(image.get("url") or image.get("contentUrl"))
-        return [p for one in image if isinstance(one, (str, dict)) for p in cls._pictures(one)] if isinstance(image, list) else []
-
-    def _shopify(self, url):
-        """Shops made with Shopify list every photo, and which color it shows. None if this isn't one after all."""
-        handle = re.search(r"/products/([^/]+?)/?$", urlsplit(url).path)
-        if not handle:
-            return None
-        try:
-            product = json.loads(self._get(urljoin(url, f"/products/{handle[1]}.js"), self.PAGE, "application/json")[0])
-            colors = {}
-            for v in product.get("variants") or []:
-                src = (v.get("featured_image") or {}).get("src")
-                if src and len(product["variants"]) > 1:
-                    colors.setdefault(urlsplit(src).path.rsplit("/", 1)[-1], str(v.get("title") or "")[:80])
-            photos = [(str(p), colors.get(urlsplit(str(p)).path.rsplit("/", 1)[-1], "")) for p in product.get("images") or []]
-            return str(product["title"]), sorted(photos, key=lambda p: not p[1])  # the ones of a color are of the thing itself
-        except (LookupFailed, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            return None
-
-    def _get(self, url, limit, accept):
-        """(what's there, its address in the end, its content type)."""
-        for _ in range(6):
-            try:
-                parts = urlsplit(url)
-                host, port = (parts.hostname or "").encode("idna").decode(), parts.port
-            except ValueError:
-                raise BadRequest("not a web address")
-            if parts.scheme != "https" or not host or port not in (None, 443) or parts.username is not None:
-                raise BadRequest("Only https links work.")
-            path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=~-._") + (f"?{quote(parts.query, safe=chr(37) + '/?:@!$&()*+,;=~-._')}" if parts.query else "")
-            connection = self._connect(host)
-            try:
-                connection.request("GET", path, headers={"User-Agent": "CrateApp/1.0", "Accept": accept, "Accept-Language": "en", "Accept-Encoding": "identity"})
-                res = connection.getresponse()
-                if res.status in (301, 302, 303, 307, 308) and res.getheader("Location"):
-                    url = urljoin(url, re.sub(r"^http:", "https:", res.getheader("Location")))
-                    continue
-                if res.status in (404, 410):
-                    raise LookupFailed(404, "There's nothing at that link.")
-                if res.status in (429, 503):
-                    raise LookupFailed(503, "That site is busy. Try again in a minute.")
-                if res.status != 200:
-                    raise LookupFailed(502, "That site doesn't let Crate read it.")
-                data = res.read(limit + 1)
-            except (OSError, http.client.HTTPException):
-                raise LookupFailed(502, "Couldn't reach that site.")
-            finally:
-                connection.close()
-            if len(data) > limit:
-                raise LookupFailed(502, "That site sent too much.")
-            return data, url, (res.getheader("Content-Type") or "").lower()
-        raise LookupFailed(502, "That link goes round in circles.")
-
-    def _connect(self, host):
-        """Connects to the very address that was checked: asked again, the name could lead somewhere else."""
-        try:
-            found = [ipaddress.ip_address(a[4][0].split("%")[0]) for a in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
-        except (OSError, ValueError):
-            raise LookupFailed(502, "Couldn't find that site.")
-        if not found or not all(self.public(a) for a in found):
-            raise BadRequest("That address isn't on the internet.")
-        address = str(sorted(found, key=lambda a: a.version)[0])  # not every Docker network has IPv6
-        connection = http.client.HTTPSConnection(host, timeout=20, context=ssl.create_default_context())
-        connection._create_connection = lambda _, *rest: socket.create_connection((address, 443), *rest)
-        return connection
-
-    @staticmethod
-    def public(address):
-        if address.version == 6:
-            inner = address.ipv4_mapped or address.sixtofour or (address.teredo or [None])[-1]
-            if inner or address in ipaddress.ip_network("64:ff9b::/96"):  # an IPv4 address in disguise
-                return False
-        return address.is_global and not address.is_multicast
-
-
 class LaunchBox:
     """Games and the pictures of their boxes, from the LaunchBox Games Database. It has no way to search, only one large file with everything (115 MB,
     600 unpacked), so what's needed from it is kept in a small database of its own: not in crate.db, so not in backups. Nothing is fetched until it's needed."""
@@ -1266,16 +1091,6 @@ class Handler(SimpleHTTPRequestHandler):
                     raise BadRequest("not a picture's name")
                 image = self.launchbox.image(file)
                 return self.reply(200, image, image_type(image))
-            elif url.path in ("/api/shop", "/api/shop/photo") and method == "GET":
-                link = parse_qs(url.query).get("url", [""])[0].strip()
-                if not 0 < len(link) <= 2000 or re.search(r"[\x00-\x20\x7f]", link):
-                    raise BadRequest("url is missing or not a link")
-                if url.path == "/api/shop":
-                    return self.reply(200, self.shop.page(link))
-                image = self.shop.photo(link)
-                if not image_type(image):
-                    raise LookupFailed(502, "That site sent something that isn't a photo.")
-                return self.reply(200, image, image_type(image))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
             return self.reply(400, {"error": str(e)})
@@ -1288,7 +1103,7 @@ def make_server(library, password, web, port, host=""):
     # before it notices. With this much it raises RecursionError, which is answered like any other bad request.
     threading.stack_size(16 * 1024 * 1024)
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
-    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "launchbox": LaunchBox(library.folder), "shop": Shop(), "credentials": credentials, "web": str(web)})
+    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "launchbox": LaunchBox(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)
 
 
