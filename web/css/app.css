@@ -6,6 +6,7 @@
   --bg-elevated: #ffffff;
   --bg-grouped: #f2f2f7;
   --bg-field: rgba(118, 118, 128, 0.12);
+  --drawn: #dbe2ea; /* behind a drawn console */
   --bg-hover: rgba(0, 0, 0, 0.05);
   --bg-selected: rgba(0, 0, 0, 0.08);
   --chrome: rgba(255, 255, 255, 0.72);
@@ -39,6 +40,7 @@
     --bg-elevated: #2c2c2e;
     --bg-grouped: #1c1c1e;
     --bg-field: rgba(118, 118, 128, 0.24);
+    --drawn: #3d4854;
     --bg-hover: rgba(255, 255, 255, 0.06);
     --bg-selected: rgba(255, 255, 255, 0.10);
     --chrome: rgba(28, 28, 30, 0.72);
@@ -56,7 +58,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #1c1c1e; --bg-sidebar: #232326; --bg-elevated: #2c2c2e; --bg-grouped: #1c1c1e;
-  --bg-field: rgba(118,118,128,.24); --bg-hover: rgba(255,255,255,.06); --bg-selected: rgba(255,255,255,.10);
+  --bg-field: rgba(118,118,128,.24); --drawn: #3d4854; --bg-hover: rgba(255,255,255,.06); --bg-selected: rgba(255,255,255,.10);
   --chrome: rgba(28,28,30,.72); --text: #f5f5f7; --text-2: rgba(235,235,245,.68); --text-3: rgba(235,235,245,.38);
   --separator: rgba(84,84,88,.6); --accent: #2f8bff; --scrim: rgba(0,0,0,.5); --art-edge: rgba(255,255,255,.1); --swatch-edge: rgba(255,255,255,.3);
 }
@@ -352,6 +354,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   position: absolute; left: 8%; bottom: 7%;
   font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; opacity: .9;
 }
+.art.drawn { background: var(--drawn); }
+.art img.drawing { inset: 9%; width: 82%; height: 82%; object-fit: contain; opacity: 1; transition: none; } /* the same edge as INSET in hardware.js */
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 200ms ease; }
 .art img.loaded { opacity: 1; }
 .art.small { border-radius: 4px; }
@@ -469,6 +473,12 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .kit-medium, .boxed .kit-cover { will-change: transform; }
 .kit-medium > * { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .kit-medium svg { overflow: hidden; }
+.kit.hardware > svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; transform-origin: 0 0; }
+.field > .look-photo { flex: none; width: 64px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--bg-field); }
+.look-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.field.look { padding-top: 8px; padding-bottom: 8px; justify-content: space-between; }
+.field.look .looks { flex: 1; margin: 0; justify-content: flex-end; }
+.field.look .btn { white-space: nowrap; }
 .kit-carton { z-index: 2; width: 100%; height: 100%; border-radius: 4px; overflow: hidden; box-shadow: var(--shadow-lift); }
 .kit-carton svg { display: block; width: 100%; height: 100%; }
 .kit .turn { border-radius: 50%; box-shadow: 0 5px 14px rgba(0,0,0,.28); }
@@ -591,7 +601,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .any-color.on::before { outline: 3px solid var(--accent); outline-offset: 2px; }
 .any-color:focus-within::before { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
 .any-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.vinyl-pick .btn.toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.vinyl-pick .btn.toggle[aria-pressed="true"], .field.look .btn.toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .looks-row { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .looks-row .looks { margin: 0; }
 .sheet.lift .looks-row > .btn { padding: 0 12px; font-size: 14px; }
