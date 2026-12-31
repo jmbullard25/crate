@@ -79,7 +79,7 @@ export function normalize(raw) {
     pricePaid: cents(raw.pricePaid),
     value: cents(raw.value),
     pressing: s(raw.pressing), // what Discogs says this pressing is, such as 'LP, Album · Blue Translucent'; empty until looked up
-    vinylColor: s(raw.vinylColor), // chosen by hand, such as 'Splatter, Red, Black'; empty to go by the pressing
+    vinylColor: s(raw.vinylColor), // chosen by hand, such as 'Splatter, Red, Black'; empty to go by the pressing. A cartridge's color is kept here too
     valued: s(raw.valued), // where the value is from and when, such as 'Discogs 2026-12-30' (see VALUED in value.js); empty when typed in
     steamID: steamID > 0 ? steamID : null,
     playMinutes: playMinutes > 0 ? playMinutes : 0,

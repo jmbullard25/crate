@@ -64,7 +64,7 @@ export function packVinylColor({ look, colors, clear, amount, photo }) {
   if (look === 'Picture Disc') return look;
   return [look, ...(clear ? ['See-through'] : []), ...(hasAmount(look) && amount !== 'Some' ? [amount] : []), ...colors.slice(0, hasMoreColors(look) ? MOST_COLORS : 1)].join(', ');
 }
-function unpackVinylColor(text) {
+export function unpackVinylColor(text) {
   let [look, ...rest] = text.split(', ').map((t) => t.trim());
   if (look === 'Photo') return PICTURE.test(rest[0]) ? { look, photo: rest[0], colors: ['Black'], clear: false, amount: 'Some' } : null;
   if (look === 'See-through') [look, rest] = ['Solid', ['See-through', ...rest]]; // as it was written before patterns could be see-through

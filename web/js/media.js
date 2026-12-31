@@ -1,4 +1,5 @@
-// What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens. See vinyl.js for the color of a record.
+// What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens. See vinyl.js for the color of a record, and cart.js for that of a cartridge.
+import { cartColor, dyed, hasShell } from './cart.js';
 import { dlcList, FORMATS, playTime } from './model.js';
 import { N, paint } from './paint.js';
 import { hexOf, vinylRecords } from './vinyl.js';
@@ -96,13 +97,15 @@ const MEDIA = {
     ${times(8, (i) => `<path d="M2 ${12 + i * 7}h12" stroke="#7b7c80" stroke-width="2"/>`)}<rect x="19" y="3" width="44" height="56" fill="#6e6f73"/>${sticker(20, 4, 42, 54, of)}<path d="M36 63h12l-6 7z" fill="#7b7c80"/>`) }),
   snes: (of) => ({ w: 1, h: 0.65, out: 0.86, html: svg(100, 65, `<path d="M18 0h64v5h15a3 3 0 0 1 3 3v52l-6 5H6l-6-5V8a3 3 0 0 1 3-3h15z" fill="#b9b8bd"/><path d="M0 14h14v44H0zM86 14h14v44H86z" fill="#a5a4aa"/>
     ${times(5, (i) => `<path d="M2 ${20 + i * 8}h10M88 ${20 + i * 8}h10" stroke="#8b8a91" stroke-width="2.4"/>`)}<rect x="18" y="6" width="64" height="38" rx="3" fill="#8d8c93"/>${sticker(20, 8, 60, 34, of)}<rect x="30" y="50" width="40" height="15" fill="#a5a4aa"/>`) }),
-  n64: (of) => ({ w: 0.92, h: 0.6, out: 0.88, html: svg(92, 60, `<path d="M10 3Q46-5 82 3q9 3 9 12l1 45H0l1-45q0-9 9-12z" fill="#7c7f85"/><path d="M0 52h92v8H0z" fill="#696c72"/>
-    <rect x="15" y="7" width="62" height="40" rx="5" fill="#5d6066"/>${sticker(18, 9, 56, 36, of)}<path d="M5 20v26M87 20v26" stroke="#696c72" stroke-width="3"/>`) }),
+  n64: (of) => ({ w: 0.92, h: 0.59, out: 0.9, html: svg(117, 75, `<path d="M6 10.500Q58.500-9 111 10.500q6 2.300 6 8.500v52a4 4 0 0 1-4 4H94v-3H23v3H4a4 4 0 0 1-4-4V19q0-6.200 6-8.500z" fill="#8e9095"/>
+    <path d="M1 19q0-5.500 5.500-7.600Q58.500-8 110.500 11.400q5.500 2.100 5.500 7.600" fill="none" stroke="#a6a8ad" stroke-width="1.600"/><path d="M0 66h23v9H4a4 4 0 0 1-4-4zM94 66h23v5a4 4 0 0 1-4 4H94zM23 66h71v6H23z" fill="#7f8186"/>
+    <path d="M23 5.300V75M94 5.300V75" stroke="#66686d" stroke-width="1.200"/><path d="M24.200 5V72M95.200 5.600V75" stroke="#a6a8ad" stroke-width=".8"/><path d="M0 53h8.500q4 0 4 4v9M117 53h-8.500q-4 0-4 4v9" fill="none" stroke="#74767b" stroke-width="1.200"/>
+    <path d="M31 8.300Q58.500 1.700 86 8.300q3.500.9 3.500 4.400V58a4 4 0 0 1-4 4h-54a4 4 0 0 1-4-4V12.700q0-3.500 3.500-4.400z" fill="#66686d"/>
+    <clipPath id="n64"><path d="M31.500 9.500Q58.500 3.100 85.500 9.500q2.800.7 2.800 3.500V57.700a3 3 0 0 1-3 3h-53.600a3 3 0 0 1-3-3V13q0-2.800 2.800-3.500z"/></clipPath><g clip-path="url(#n64)">${sticker(28.500, 5.500, 60, 55.500, of)}</g>`) }),
   // Handheld games are drawn larger than life next to their box, to be seen at all.
   gameBoy: (of) => ({ w: 0.47, h: 0.53, out: 1.04, html: svg(57, 65, `<path d="M3 0h47v5h7v57a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z" fill="#a9abb0"/><rect x="6" y="3" width="42" height="7" rx="3.5" fill="#94969c"/>
     <rect x="6" y="15" width="45" height="41" rx="3" fill="#8b8d93"/>${sticker(8, 17, 41, 37, of)}<path d="M24 59h9l-4.5 4.5z" fill="#7c7e84"/>`) }),
-  gameBoyColor: (of) => ({ w: 0.47, h: 0.53, out: 1.04, html: svg(57, 65, `<path d="M3 1.500q25.500-3 51 0a3 3 0 0 1 3 3V62a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V4.500a3 3 0 0 1 3-3z" fill="#a59cc9" opacity=".9"/>
-    <rect x="5" y="12" width="47" height="47" fill="#4f7d68" opacity=".55"/><g fill="#2f3038" opacity=".6"><rect x="9" y="56" width="16" height="4"/><rect x="31" y="56" width="17" height="4"/></g><path d="M7 60.500h43" stroke="#d9b765" stroke-width="2" stroke-dasharray="1.6 1"/>
+  gameBoyColor: (of) => ({ w: 0.47, h: 0.53, out: 1.04, html: svg(57, 65, `<path d="M3 1.500q25.500-3 51 0a3 3 0 0 1 3 3V62a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V4.500a3 3 0 0 1 3-3z" fill="#a59cc9"/>
     <path d="M9 4.500q19.500-2.500 39 0a3 3 0 0 1 0 6q-19.500-2-39 0a3 3 0 0 1 0-6z" fill="#fff" opacity=".28"/><rect x="6.500" y="14" width="44" height="41" rx="4" fill="#efeaf8" opacity=".75"/>${sticker(8, 15.5, 41, 38, of)}
     <path d="M3 1.500q25.500-3 51 0v2q-25.500-3-51 0z" fill="#fff" opacity=".4"/>`) }),
   gameBoyAdvance: (of) => ({ w: 0.6, h: 0.375, out: 1.02, html: svg(57, 35.6, `<path d="M2.500 0h52a2.500 2.500 0 0 1 2.500 2.500V9l-2 1.500V33a2.600 2.600 0 0 1-2.600 2.600H4.600A2.600 2.600 0 0 1 2 33V10.500L0 9V2.500A2.500 2.500 0 0 1 2.500 0z" fill="#56575f"/>
@@ -141,6 +144,11 @@ const MEDIA = {
       <text x="36" y="66" font-size="6" font-weight="700">${amount ? 'Played' : 'Not Played Yet'}</text>${n ? `<text x="36" y="74" font-size="5" opacity=".85">${n} DLC</text>` : ''}</g>`) };
   },
 };
+/** The drawing for an item, with a cartridge in its color. */
+function drawing(of) {
+  const medium = mediumOf(of.item), one = MEDIA[medium]?.(of);
+  return one && hasShell(medium) ? { ...one, html: dyed(one.html, medium, cartColor(of.item, medium)) } : one;
+}
 export const hasDrawing = (medium) => !!MEDIA[medium];
 const CARTON = `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><path d="M-50-50h200v200h-200z" fill="#c79a66"/><path d="M-50-50h200V7h-200z" fill="#b38553"/><path d="M43-50h14v80l-3.500-3-3.500 3-3.500-3-3.500 3z" fill="#e3c79b"/>
   <g fill="none" stroke="#7d5830" stroke-width="2"><path d="M74 88V74M70 78l4-4 4 4M86 88V74M82 78l4-4 4 4M68 91h24"/></g></svg>`;
@@ -168,7 +176,7 @@ function pieces(item, medium, ar) {
  */
 export function makeKit(item, { cover, src, ar, width, height }) {
   const of = { item, src, tint: FORMATS[item.format].tint };
-  const inside = pieces(item, MEDIA[mediumOf(item)]?.(of), ar), boxed = !inside.length;
+  const inside = pieces(item, drawing(of), ar), boxed = !inside.length;
   const span = boxed ? ar * 1.72 : ar + inside.at(-1).edge;
   const h = Math.floor(Math.min(height, width / span)), w = Math.round(h * ar);
   const el = document.createElement('div');
@@ -199,6 +207,25 @@ export function makeKit(item, { cover, src, ar, width, height }) {
     });
   }
 
+  /** A new color fades in over the old one. */
+  function fadeIn(at, next) {
+    const old = [...at.children];
+    at.append(next);
+    if (!old.length) return;
+    next.animate({ opacity: [0, 1] }, { duration: 260, easing: 'ease-out' });
+    setTimeout(() => { for (const el of old) el.remove(); }, 260);
+  }
+  let drawn = inside[0]?.html;
+  /** Draws a cartridge anew when its color or its picture changed. */
+  function dye() {
+    const html = !boxed && drawing({ ...of, src: kit.src }).html;
+    if (!html || html === drawn) return;
+    drawn = html;
+    const next = document.createElement('template');
+    next.innerHTML = html;
+    fadeIn(backs[0], next.content.firstElementChild);
+  }
+
   const shown = inside.map(() => ({ latest: 0, url: null }));
   async function show(n, painted, photo) {
     const at = shown[n], mine = ++at.latest, first = backs[n].firstElementChild, blob = await painted;
@@ -210,20 +237,14 @@ export function makeKit(item, { cover, src, ar, width, height }) {
     await img.decode().catch(() => {});
     if (mine !== at.latest) { URL.revokeObjectURL(next); return; }
     backs[n].classList.toggle('from-photo', !!photo); // which has its own light
-    // A new color fades in over the old one.
-    const old = [...first.children];
-    first.append(img);
-    if (old.length) {
-      img.animate({ opacity: [0, 1] }, { duration: 260, easing: 'ease-out' });
-      setTimeout(() => { for (const el of old) el.remove(); }, 260);
-    }
+    fadeIn(first, img);
     if (at.url) URL.revokeObjectURL(at.url);
     at.url = next;
   }
-  /** Draws the records or the disc; resolves once that's done. `trying` is a color to show for record `n`, or for all when that's null. */
+  /** Draws the records, the disc or the cartridge; resolves once that's done. `trying` is a color to show for record `n`, or for all when that's null. */
   kit.paint = (trying = null, n = null) => {
     const kind = inside[0]?.kind;
-    if (!kind) return Promise.resolve();
+    if (!kind) { dye(); return Promise.resolve(); }
     const colors = kind === 'vinyl' ? vinylRecords(item) : [], done = new Map(); // records of one color are painted once
     let queue = Promise.resolve();
     return Promise.all(inside.map((p, i) => {
