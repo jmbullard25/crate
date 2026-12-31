@@ -86,4 +86,21 @@ test('your own games go in, those with a cover first', () => {
   assert.deepEqual(gamesFor(thing('NES Console', 'NES'), items).map((i) => i.title), ['Metroid']);
   assert.deepEqual(gamesFor(thing('Nintendo Game Boy', 'Nintendo Game Boy'), items).map((i) => i.title), ['Tetris']);
   assert.deepEqual(gamesFor(thing('Xbox', 'Xbox'), items), []);
+  items.push(game('Mario Golf', 'Nintendo Game Boy Color', { hasArtwork: true }), game('Pokémon Yellow Version', 'Nintendo Game Boy', { hasArtwork: true }));
+  assert.deepEqual(gamesFor(thing('Game Boy Color [Pokemon Special Edition]', 'Nintendo Game Boy Color'), items).map((i) => i.title), ['Pokémon Yellow Version']);
+  assert.deepEqual(gamesFor(thing('Game Boy Color, Teal', 'Nintendo Game Boy Color'), items).map((i) => i.title), ['Mario Golf']);
+});
+
+test('the screen shows the game that goes in', () => {
+  const show = (kind, title, src) => {
+    const parts = { game: { innerHTML: '', setAttribute() {}, querySelectorAll: (_, all = [...parts.game.innerHTML.matchAll(/data-p="([^"]+)"/g)]) => all.map(([, p]) => ({ dataset: { p }, setAttribute: (name, value) => assert.ok(!/undefined|NaN/.test(value), `${title}, ${p}: ${value}`) })) } };
+    DRAWINGS[kind].show(parts, title, src);
+    for (let t = 0; t <= DRAWINGS[kind].d; t += 0.1) DRAWINGS[kind].pose(parts, t);
+    assert.ok(!/undefined|NaN/.test(parts.game.innerHTML), title);
+    return { parts, svg: parts.game.innerHTML };
+  };
+  for (const [title, part] of [['Pokémon Yellow Version: Special Pikachu Edition', 'foehp'], ['Pokemon Blue', 'foehp'], ['Dr. Mario', 'two'], ['Tetris', 'three'], ['Baseball', 'bat'], ['Frogger', 'frog'], ['Super Mario Bros. Deluxe', 'hero'], ['Mario Kart: Super Circuit', 'kart'],
+    ['Mario Golf', 'start'], ['Metroid II: Return of Samus', 'start'], ['Pokémon Trading Card Game', 'start']]) assert.ok(show('gameBoy', title).parts[`g-${part}`], title);
+  assert.match(show('gbc', 'Tom & <Jerry>').svg, /Tom &#38; &#60;Jerry&#62;/);
+  assert.match(show('gbc', 'Mario Golf', 'blob:a').svg, /<image [^>]*href="blob:a"/);
 });

@@ -129,10 +129,13 @@ export const AS_PHOTO = 'Photo';
 export const drawingOf = (item) => (item.vinylColor === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
 export const hardwareColors = ({ kind }) => (DRAWINGS[kind].colors ?? []).map(([name, one, two]) => ({ name, css: / and /.test(name) ? `linear-gradient(90deg, ${one} 50%, ${two} 50%)` : one }));
 
-/** Which games go in: yours for the same console, the ones with a cover if there are any. */
+/** Which games go in: yours for the same console, the ones with a cover if there are any. In a Pokémon edition of the Game Boy Color, your Pokémon games. */
 export function gamesFor(item, items) {
-  const name = NAMES[drawnAs(item)?.kind];
-  const all = name ? items.filter((i) => i.format === 'videoGame' && !i.isWishlist && consoleIn(i.artist)?.[0] === name) : [], covered = all.filter((i) => i.hasArtwork);
+  const kind = drawnAs(item)?.kind, name = NAMES[kind], mine = (...names) => items.filter((i) => i.format === 'videoGame' && !i.isWishlist && names.includes(consoleIn(i.artist)?.[0]));
+  const pokemon = (i) => /pok[eé]mon/i.test(i.title);
+  let all = name ? mine(name) : [];
+  if (kind === 'gbc' && pokemon(item)) { const those = mine(name, 'Game Boy').filter(pokemon); if (those.length) all = those; } // it plays the older ones too
+  const covered = all.filter((i) => i.hasArtwork);
   return covered.length ? covered : all;
 }
 
@@ -188,6 +191,7 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   };
   kit.insert = (game, src) => {
     if (!label) return;
+    if (d.show?.(parts, game?.title, src || '')) d.pose(parts, at);
     svg.querySelector('.game-cover')?.remove();
     label.textContent = game && !src ? (game.title.length > 24 ? `${game.title.slice(0, 23)}…` : game.title) : '';
     label.setAttribute('font-size', size * Math.min(1, 13 / Math.max(1, label.textContent.length)));

@@ -1,5 +1,5 @@
-// A little more life for the consoles: what goes in sways on its way down, the console gives a bit when it lands,
-// lights wake up, and what has a screen plays a few seconds of a made-up game. On top of the poses in consoles.js and traced.js.
+// A little more life for the consoles: what goes in sways on its way down, the console gives a hair when it lands,
+// lights wake up, and what has a screen plays a few seconds of the game that's in it. On top of the poses in consoles.js and traced.js.
 import { DRAWINGS } from './traced.js';
 
 const clamp = (v) => Math.max(0, Math.min(1, v));
@@ -11,8 +11,8 @@ const n = (v) => +v.toFixed(3);
 const many = (count, f) => Array.from({ length: count }, (_, i) => f(i)).join('');
 const move = (el, x, y, more = '') => el?.setAttribute('transform', `translate(${n(x)} ${n(y)})${more}`);
 const show = (el, v) => el?.setAttribute('opacity', n(v));
-/** Swings out and settles, from second a. */
-const settle = (t, a, long = 0.45, swings = 1.5) => (t <= a || t >= a + long ? 0 : Math.sin(2 * Math.PI * swings * (t - a) / long) * (1 - (t - a) / long) ** 2);
+/** Gives a little under what lands on it, and comes back, from second a. */
+const give = (t, a) => bump(t, a, a + 0.22);
 
 // ---------- The games, each 60 x 40 and with the middle 44 x 30 always in view. k is how far along it is, 0 to 1. ----------
 const box = (x, y, w, h, c, r = 0, o = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" ${o}/>`;
@@ -105,19 +105,120 @@ const GAMES = {
       });
     },
   },
+  /** Two creatures take turns until one is out. What yours looks like depends on the version. */
+  battle: {
+    draw: (c, title = '') => {
+      const g = c === GREEN, paper = g ? '#9bbc0f' : '#eef6e2', ink = c.ink, dim = g ? '#8bac0f' : '#b9d79a';
+      const [body, what] = /blue|crystal|sapphire|pearl|water/i.test(title) ? ['#4d9fd8', 'shell'] : /red|ruby|fire/i.test(title) ? ['#ef7a35', 'flame'] : /green|emerald|leaf/i.test(title) ? ['#4fb06a', 'leaf'] : ['#f6cf2f', 'ears'], mine = g ? '#306230' : body;
+      const eyes = `<circle cx="1.500" cy="-5.300" r=".7" fill="${g ? '#9bbc0f' : '#1b1c20'}"/><circle cx="4" cy="-5.300" r=".7" fill="${g ? '#9bbc0f' : '#1b1c20'}"/>`;
+      const extra = { ears: `${shape('M-2-7.500l-2.500-6 4.500 4.500zM2.500-8.500l2-6 1 6.500z', mine)}${shape('M-3.700-11.500l-.8-2 1.500 1.500zM3.900-12.700l.6-1.800.3 2z', ink)}${shape('M-4.500-1.500l-3-2 1.800-.6-3-3 4.200 1.600-1.200.8 2.400 1.600z', g ? ink : '#d9a81c')}`, shell: `<ellipse cx="-2.200" cy="-2.800" rx="4" ry="3.600" fill="${g ? ink : '#a8703a'}"/>`, flame: `${shape('M-4-1.500q-4 0-4-3.500', 'none', `stroke="${mine}" stroke-width="1.600"`)}${shape('M-8-4.500q-2-2 0-4.500 2 2.500 0 4.500z', g ? ink : '#f7c531')}`, leaf: shape('M-3-6q-5-1-5-5.500 5 0 6.500 4.500z', g ? ink : '#2f8a4a') }[what];
+      const bar = (x, y, name) => `${box(x, y, 19, 5.200, paper, 0.8, `stroke="${ink}" stroke-width=".5"`)}${box(x + 1.500, y + 1.100, 9, 0.9, ink)}${box(x + 1.500, y + 3, 16, 1.200, dim)}<g transform="translate(${x + 1.500} ${y + 3})">${piece(name, box(0, 0, 16, 1.200, g ? '#0f380f' : '#3fae5a'))}</g>`;
+      return `${box(0, 0, 60, 40, paper)}<ellipse cx="43" cy="17" rx="9" ry="2" fill="${dim}"/><ellipse cx="18" cy="29.500" rx="10" ry="2.200" fill="${dim}"/>
+        ${piece('foe', `${shape('M-4-6.500l-1-3 3 1.500zM4-6.500l1-3-3 1.500z', g ? '#306230' : '#8a6bc0')}<ellipse cy="-4" rx="4.800" ry="4.300" fill="${g ? '#306230' : '#8a6bc0'}"/><circle cx="-1.800" cy="-4.800" r=".8" fill="#fff"/><circle cx="1.200" cy="-4.800" r=".8" fill="#fff"/>${shape('M-2-2.500h3.500l-1.700 1.200z', ink)}`)}
+        ${piece('mine', `${extra}<ellipse cy="-3.500" rx="5" ry="4" fill="${mine}"/><circle cx="2" cy="-5.800" r="3.600" fill="${mine}"/>${eyes}${what === 'ears' && !g ? '<circle cx=".3" cy="-3.900" r=".8" fill="#e8482f"/>' : ''}`)}
+        ${piece('spark', shape('M-1-6l4.500 0-2.500 4.500h3.500l-6 7.500 1.500-5.500h-3z', g ? '#0f380f' : { ears: '#f7b500', shell: '#4d9fd8', flame: '#ef5a25', leaf: '#4fb06a' }[what]))}
+        ${bar(9, 7.500, 'foehp')}${bar(33, 23, 'minehp')}${box(7.500, 31.500, 45, 6.500, paper, 0.8, `stroke="${ink}" stroke-width=".6"`)}${box(9.500, 33.200, 22, 0.900, ink)}${box(9.500, 35.400, 15, 0.900, ink)}`;
+    },
+    pose(p, k) {
+      const come = q(k, 0, 0.16, out), hit = [0.3, 0.76], out2 = q(k, 0.86, 0.98);
+      const shake = (a) => Math.sin(k * 190) * 0.9 * bump(k, a, a + 0.1);
+      move(p['g-foe'], mix(66, 43, come) + shake(hit[0] + 0.08) + shake(hit[1] + 0.06) - bump(k, 0.52, 0.62) * 4, 17 + bump(k, 0.52, 0.62) * 2 + out2 * 3); show(p['g-foe'], 1 - out2);
+      move(p['g-mine'], mix(-8, 18, come) + (bump(k, hit[0] - 0.06, hit[0] + 0.06) + bump(k, hit[1] - 0.06, hit[1] + 0.06)) * 3 + shake(0.57), 29.500);
+      move(p['g-spark'], 43, 12); show(p['g-spark'], bump(k, hit[0] + 0.02, hit[0] + 0.14) + bump(k, hit[1] + 0.02, hit[1] + 0.12));
+      move(p['g-foehp'], 0, 0, ` scale(${n(1 - 0.55 * q(k, 0.4, 0.5) - 0.45 * q(k, 0.82, 0.9))} 1)`); move(p['g-minehp'], 0, 0, ` scale(${n(1 - 0.3 * q(k, 0.6, 0.7))} 1)`);
+    },
+  },
+  /** A pill lands on its own color, that line is gone, and then another one. */
+  pills: {
+    draw: (c) => {
+      const g = c === GREEN, f = g ? ['#0f380f', '#306230', '#8bac0f'] : ['#e8482f', '#2f86d8', '#f7c531'], X = (x) => 20 + x * 2.500, Y = (y) => 7 + y * 2.500;
+      const germ = (x, y, i) => `<circle cx="${X(x) + 1.250}" cy="${Y(y) + 1.250}" r="1.200" fill="${f[i]}" stroke="${c.ink}" stroke-width=".25"/><circle cx="${X(x) + 0.850}" cy="${Y(y) + 1}" r=".3" fill="#fff"/><circle cx="${X(x) + 1.650}" cy="${Y(y) + 1}" r=".3" fill="#fff"/>`;
+      const pill = (x, y, i, tall = 2) => `${box(X(x) + 0.150, Y(y) + 0.100, 2.200, 2.500 * tall - 0.200, f[i], 1.100, `stroke="${c.ink}" stroke-width=".25"`)}${box(X(x) + 0.600, Y(y) + 0.600, 0.500, 1.400, '#fff', 0.250, 'opacity=".55"')}`;
+      return `${box(0, 0, 60, 40, g ? c.sky : '#2c3f7a')}${many(30, (i) => box((i % 6) * 10 + ((i / 6 | 0) % 2) * 5, (i / 6 | 0) * 8, 5, 8, g ? '#8bac0f' : '#354b8e'))}${shape('M26.500 2h7v3.500h5q3 0 3 3v23.500q0 2-2 2h-19q-2 0-2-2V8.500q0-3 3-3h5z', g ? '#9bbc0f' : '#10122a', `stroke="${g ? c.ink : '#a9d4f5'}" stroke-width="1"`)}
+        ${germ(3, 9, 2)}${germ(6, 8, 0)}${germ(0, 7, 1)}${germ(7, 9, 2)}
+        ${piece('a', `${germ(1, 9, 0)}${pill(1, 7, 0)}`)}${piece('b', `${germ(5, 9, 1)}${pill(5, 7, 1)}`)}${piece('one', pill(1, 5, 0))}${piece('two', pill(5, 5, 1))}`;
+    },
+    pose(p, k) {
+      const fall = (a, b) => Math.round(mix(-5, 0, q(k, a, b, lin))) * 2.500, side = (a, x) => Math.round(mix(x, 0, q(k, a, a + 0.12, lin))) * 2.500;
+      const gone = (a) => (k < a ? 1 : k < a + 0.12 ? ((k - a) / 0.03 | 0) % 2 : 0);
+      move(p['g-one'], side(0.02, 2), fall(0.05, 0.32)); move(p['g-two'], side(0.5, -2), fall(0.53, 0.8)); show(p['g-two'], k < 0.48 ? 0 : gone(0.84));
+      for (const name of ['one', 'a']) show(p[`g-${name}`], gone(0.36));
+      show(p['g-b'], gone(0.84));
+    },
+  },
+  /** The pitch, the swing, and it's over the wall. */
+  baseball: {
+    draw: (c) => {
+      const g = c === GREEN, dirt = g ? '#8bac0f' : '#c98f55', grass = g ? '#306230' : '#4fae5c', white = g ? '#e0f0a0' : '#fff';
+      const man = (color, k) => `<g transform="scale(${k})">${box(-1.700, -3.500, 1.300, 3.500, white)}${box(0.4, -3.500, 1.300, 3.500, white)}${box(-2, -7.500, 4, 4.300, color, 0.8)}<circle cy="-9" r="1.700" fill="${g ? '#0f380f' : '#e8b98a'}"/>${shape('M-1.800-9.300a1.800 1.800 0 0 1 3.600 0z', c.ink)}</g>`;
+      return `${box(0, 0, 60, 40, c.sky)}${box(0, 9, 60, 5, g ? '#0f380f' : '#2f6a4a')}${many(20, (i) => box(i * 3 + 0.500, 10 + (i % 2), 1.400, 1.400, g ? '#8bac0f' : ['#e8482f', '#f7c531', '#8fd0f5'][i % 3], 0.700))}${box(0, 13.500, 60, 27, grass)}${shape('M30 16L62 40H-2z', dirt)}${shape('M30 21L46 34H14z', grass)}<ellipse cx="30" cy="23" rx="4.500" ry="1.300" fill="${dirt}"/>${shape('M28 36h4v1.500l-2 1.200-2-1.200z', white)}
+        <g transform="translate(30 23)">${man(g ? '#0f380f' : '#2f86d8', 0.7)}</g><g transform="translate(20.500 37)">${man(g ? '#0f380f' : '#e8482f', 1.400)}<g transform="translate(2.500 -8)">${piece('bat', `${box(-0.600, -9, 1.200, 9, g ? '#0f380f' : '#8a4f28', 0.6)}`)}</g></g>
+        ${piece('ball', `<circle r="1.300" fill="${white}" stroke="${c.ink}" stroke-width=".3"/>`)}${piece('sign', `${box(12, 4.500, 36, 8, c.ink, 1)}<text x="30" y="10.300" font-size="5" font-weight="800" text-anchor="middle" fill="${g ? '#9bbc0f' : '#f7c531'}" font-family="-apple-system,Helvetica,Arial,sans-serif">HOME RUN!</text>`)}`;
+    },
+    pose(p, k) {
+      const throwing = q(k, 0.14, 0.34, inn), off = q(k, 0.34, 0.72, out);
+      move(p['g-ball'], mix(30, 45, off), k < 0.34 ? mix(18, 30, throwing) : mix(30, 5, off) - bump(k, 0.34, 0.72) * 3, ` scale(${n(k < 0.34 ? mix(0.4, 1, throwing) : mix(1, 0.35, off))})`);
+      show(p['g-ball'], q(k, 0.1, 0.14) * (1 - q(k, 0.68, 0.72)));
+      move(p['g-bat'], 0, 0, ` rotate(${n(mix(-35, 115, q(k, 0.28, 0.4, out)))})`);
+      show(p['g-sign'], k < 0.72 ? 0 : k > 0.92 ? 1 : ((k - 0.72) / 0.05 | 0) % 2 ? 0 : 1);
+    },
+  },
+  /** Over the road and the river, one hop at a time. */
+  frog: {
+    draw: (c) => {
+      const g = c === GREEN, bank = g ? '#8bac0f' : '#4fae5c', car = (color, way) => `${box(-4, -2, 8, 4, color, 1)}${box(way > 0 ? 0 : -2.500, -1.400, 2.500, 2.800, g ? '#9bbc0f' : '#cfe8f5', 0.4)}`, log = `${box(-9, -1.900, 18, 3.800, g ? '#9bbc0f' : '#9a6436', 1.900)}${box(-6.500, -0.700, 9, 0.700, g ? '#8bac0f' : '#7a4c26', 0.300)}`;
+      return `${box(0, 0, 60, 40, g ? '#306230' : '#2f6fb8')}${box(0, 0, 60, 8.500, bank)}${box(0, 18.500, 60, 4, bank)}${box(0, 22.500, 60, 12, g ? '#9bbc0f' : '#3a3c44')}${many(8, (i) => box(i * 8 + 1, 28.200, 4, 0.600, g ? '#306230' : '#f4f4f6'))}${box(0, 34.500, 60, 6, bank)}
+        ${[0, 1, 2].map((i) => piece(`log${i}`, log) + piece(`tree${i}`, log) + piece(`car${i}`, car(g ? '#0f380f' : ['#e8482f', '#f7c531', '#b07ae0'][i], -1)) + piece(`van${i}`, car(g ? '#306230' : ['#8fd0f5', '#f4f4f6', '#f26b45'][i], 1))).join('')}
+        ${piece('frog', `<g fill="${g ? '#0f380f' : '#7ddb4a'}">${box(-2.600, -1.800, 1.300, 3.600, g ? '#0f380f' : '#4fa82c', 0.600)}${box(1.300, -1.800, 1.300, 3.600, g ? '#0f380f' : '#4fa82c', 0.600)}<ellipse rx="1.900" ry="2.200"/><circle cx="-1" cy="-1.800" r=".85"/><circle cx="1" cy="-1.800" r=".85"/></g><circle cx="-1" cy="-2" r=".35" fill="${g ? '#9bbc0f' : '#1b1c20'}"/><circle cx="1" cy="-2" r=".35" fill="${g ? '#9bbc0f' : '#1b1c20'}"/>`)}`;
+    },
+    pose(p, k) {
+      const rows = [36.800, 31.500, 25.500, 20.500, 16, 11, 6.500], y = rows.reduce((v, r, i) => (i ? mix(v, r, q(k, 0.1 + (i - 1) * 0.15, 0.14 + (i - 1) * 0.15)) : r), 0);
+      for (const i of [0, 1, 2]) {
+        const far = (i - 1) * 34;
+        move(p[`g-car${i}`], 30 - (k - 0.33) * 120 + far * 1.500, 31.500); move(p[`g-van${i}`], 30 + (k - 0.48) * 130 + far * 1.500, 25.500);
+        move(p[`g-log${i}`], 34 + (k - 0.62) * 60 + far, 16); move(p[`g-tree${i}`], 34 - (k - 0.77) * 60 + far, 11);
+      }
+      const x = 30 + 60 * (Math.min(0.7, Math.max(0.55, k)) - 0.55) - 60 * (Math.min(0.85, Math.max(0.7, k)) - 0.7);
+      move(p['g-frog'], x, y);
+    },
+  },
+  /** Any other game: its cover as a title screen, or its name if it has none. */
+  title: {
+    draw: (c, title = '', src = '') => {
+      const g = c === GREEN, font = 'font-weight="800" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif"', safe = (s) => s.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+      const lines = [[]];
+      for (const word of title.split(/\s+/)) { if (lines.at(-1).join(' ').length + word.length > 13 && lines.at(-1).length) lines.push([]); lines.at(-1).push(word); }
+      const shown = lines.slice(0, 3).map((l) => l.join(' ')), size = Math.min(7, 62 / Math.max(...shown.map((l) => l.length), 1));
+      return `${box(0, 0, 60, 40, g ? '#9bbc0f' : '#10122a')}${piece('name', src ? `<image x="14" y="3.500" width="32" height="27" preserveAspectRatio="xMidYMid meet" href="${safe(src)}"${g ? ' style="filter:grayscale(1) contrast(1.2)"' : ''}/>${g ? box(14, 3.500, 32, 27, '#9bbc0f', 0, 'style="mix-blend-mode:multiply"') : ''}` : shown.map((l, i) => `<text x="30" y="${n(18 + (i - (shown.length - 1) / 2) * size * 1.150 + size * 0.350)}" font-size="${n(size)}" fill="${g ? '#0f380f' : '#f7c531'}" ${font}>${safe(l)}</text>`).join(''))}
+        ${piece('start', `<text x="30" y="35.500" font-size="3.200" letter-spacing=".3" fill="${g ? '#0f380f' : '#f4f4f6'}" ${font}>PRESS START</text>`)}`;
+    },
+    pose(p, k) {
+      move(p['g-name'], 0, mix(-6, 0, q(k, 0, 0.22, out))); show(p['g-name'], q(k, 0, 0.15));
+      show(p['g-start'], k < 0.3 ? 0 : k > 0.95 ? 1 : ((k - 0.3) / 0.11 | 0) % 2 ? 0 : 1);
+    },
+  },
 };
+
+/** What the screen shows for the game that's in it. */
+const SHOWS = [
+  [/pok[eé]mon(?!.*(card|pinball|puzzle|snap|stadium|dungeon))/i, 'battle'], [/dr\.? ?mario/i, 'pills'], [/tetris|columns|puyo/i, 'blocks'], [/baseball/i, 'baseball'], [/frogger/i, 'frog'],
+  [/\bkart|racing|racer|f-?zero|hot wheels|gran turismo|need for speed|ridge racer|pole position|out ?run/i, 'race'],
+  [/super mario|mario (bros|land)|sonic|kirby(?!.*(pinball|star stacker))|wario land|donkey kong (land|country)/i, 'hop'],
+  [/galaga|galaxian|gradius|nemesis|r-?type|space invaders|solar striker|asteroids/i, 'ship'],
+];
+const heroOf = (title) => (/sonic/i.test(title) ? '#2f6fe0' : /kirby/i.test(title) ? '#f29ac0' : /wario/i.test(title) ? '#e8c02f' : COLORS.hero);
 
 // ---------- Which console does what ----------
 /**
  * play: [game, where its screen is, from second, to second, its colors]; a screen that isn't level with the drawing has `inside` instead of a place.
- * lands: when something lands in it, and how hard. sway: what goes in rocks a little until then. hums: from when a disc spins up.
+ * lands: when something lands in it, and how hard. sway: what goes in rocks a touch until then. hums: from when a disc spins up.
  * wakes: [a light, from second]: it comes up, dips and stays. d: how long it all takes now.
  */
 const cart = (lands, wakes, d, more) => ({ lands: [[lands, 1]], sway: lands - 0.2, wakes, d, ...more });
 const disc = (lands, wakes, d, more) => ({ lands: lands ? [[lands, 0.7]] : [], hums: lands ? lands + 0.05 : 1.750, wakes, d, ...more });
 const LIVELY = {
-  switch2: { d: 5.8, lands: [[1.120, 0.9, 1], [1.320, 0.9, 1]], snap: [15, 0, 5], play: ['race', [61, 40, 118, 69], 2.950, 5.500], ring: [2.150, 2.750] },
-  switch: { d: 5.2, lands: [[1.120, 0.8], [1.320, 0.8]], snap: [0, -24, 0], play: ['hop', [60, 44, 120, 65], 2.300, 5] },
+  switch2: { d: 5.8, lands: [[1.120, 0.6], [1.320, 0.6]], snap: [11, 0, 0], play: ['race', [61, 40, 118, 69], 2.950, 5.500], ring: [2.150, 2.750] },
+  switch: { d: 5.2, lands: [[1.120, 0.8], [1.320, 0.8]], snap: [0, -22], play: ['hop', [60, 44, 120, 65], 2.300, 5] },
   wiiu: { d: 4.4, play: ['ship', [52.500, 74.200, 91, 52.300], 1.700, 4.200] },
   gbc: { d: 5, lands: [[1.080, 0.8]], sway: 0.75, play: ['hop', [98.300, 22.300, 43.500, 38.600], 2.500, 4.800] },
   gameBoy: { d: 5.2, lands: [[1.080, 0.8]], sway: 0.75, play: ['blocks', [97, 31, 45, 38], 2.650, 5, GREEN] },
@@ -140,10 +241,9 @@ const LIVELY = {
   wii: disc(0, [['halo', 1.700]], 4, { hums: 1.900 }), ps3: disc(0, [['led', 1.800]], 3.2), ps5: disc(0, [['glow', 1.700]], 3.7), xboxOne: disc(0, [['orb', 1.900]], 3.4), xboxSeries: disc(0, [['orb', 1.850]], 3.2, { hums: 1.800 }), ps4: disc(0, [], 3.2),
 };
 
+const NOW = Symbol('what is on the screen');
 for (const [kind, how] of Object.entries(LIVELY)) {
   const d = DRAWINGS[kind], { draw, pose } = d, [game, place, from, to, colors = COLORS] = how.play ?? [], G = GAMES[game];
-  // What it stands on, in the drawing's own measures.
-  const [, ty = 0, size = 1] = (d.tf ?? '').match(/-?\d*\.?\d+/g)?.map(Number) ?? [], base = n((d.crop[1] + d.crop[3] - 6 - ty) / size);
   const picture = ([x, y, w, h]) => `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice" overflow="hidden"><g data-p="game" opacity="0">${G.draw(colors)}</g></svg>`;
   d.d = how.d;
   d.draw = (u) => {
@@ -151,25 +251,33 @@ for (const [kind, how] of Object.entries(LIVELY)) {
     if (G) s = place ? s + picture(place) : s.replace('</svg>', `</svg>${picture(s.match(/<svg x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/).slice(1))}`);
     return `<g data-p="body">${s}</g>`;
   };
+  /** Puts a game on the screen of a drawing with these parts: the one whose cartridge goes in. `src` is its cover. True if that changed something. */
+  if (G) d.show = (p, title, src = '') => {
+    const name = title ? SHOWS.find(([words]) => words.test(title))?.[1] ?? 'title' : game, key = `${name} ${title} ${name === 'title' ? src : ''}`;
+    if (p[NOW]?.key === key) return false;
+    for (const part of Object.keys(p)) if (part.startsWith('g-')) delete p[part];
+    p[NOW] = { key, G: GAMES[name] };
+    p.game.innerHTML = GAMES[name].draw(name === 'hop' && colors !== GREEN ? { ...colors, hero: heroOf(title ?? '') } : colors, title, src);
+    for (const part of p.game.querySelectorAll('[data-p]')) p[part.dataset.p] = part;
+    return true;
+  };
   d.pose = (p, t) => {
     // The lights and what goes in are placed by the drawing's own pose, with a bit added here.
     const parts = Object.create(p), change = (name, attribute, f) => { const el = p[name]; if (el) parts[name] = { setAttribute: (a, v) => el.setAttribute(a, a === attribute ? f(v) : v) }; };
-    if (how.sway) change('cart', 'transform', (v) => `${v} rotate(${n(5 * Math.sin(t * 7.5) * (1 - q(t, how.sway - 0.35, how.sway)))})`);
+    if (how.sway) change('cart', 'transform', (v) => `${v} rotate(${n(1.500 * Math.sin(t * 7.5) * (1 - q(t, how.sway - 0.35, how.sway)))})`);
     for (const [name, a] of how.wakes ?? []) change(name, 'opacity', (v) => n(v * (1 - 0.6 * bump(t, a + 0.3, a + 0.8))));
     if (how.blinks) { const [name, a] = how.blinks; change(name, 'opacity', (v) => (t > a + 0.18 && t < a + 0.32) || (t > a + 0.5 && t < a + 0.64) ? 0 : v); }
     pose(parts, t);
-    let x = 0, wide = 0, low = 0;
-    for (const [a, hard, side] of how.lands ?? []) { const v = settle(t, a) * hard; if (side) wide += v; else low += v; }
-    if (how.hums) x = Math.sin(t * 75) * 0.35 * bump(t, how.hums, how.hums + 0.85);
-    p.body?.setAttribute('transform', `translate(${n(120 + x)} ${base}) scale(${n(1 + low * 0.016 - wide * 0.016)} ${n(1 - low * 0.032 + wide * 0.01)}) translate(-120 ${-base})`);
+    const down = (how.lands ?? []).reduce((v, [a, hard]) => v + give(t, a) * hard * 0.5, 0), hum = how.hums ? Math.sin(t * 75) * 0.2 * bump(t, how.hums, how.hums + 0.7) : 0;
+    move(p.body, hum, down);
     if (how.snap) {
-      const [dx, dy, lean] = how.snap;
+      const [dx, dy] = how.snap;
       for (const [name, side, late] of [['left', -1, 0], ['right', 1, 0.2]]) {
-        const off = q(t, 0.1 + late, 0.55 + late, out) - q(t, 0.85 + late, 1.120 + late, inn), about = side < 0 ? '35 75' : '205 75';
-        move(p[name], side * dx * off, dy * off, lean ? ` rotate(${n(side * lean * off)} ${about})` : '');
+        const off = q(t, 0.1 + late, 0.55 + late, out) - q(t, 0.85 + late, 1.120 + late, inn);
+        move(p[name], side * dx * off, dy * off);
       }
     }
-    if (G) { show(p.game, q(t, from - 0.25, from)); G.pose(p, q(t, from, to, lin)); }
+    if (G) { show(p.game, q(t, from - 0.25, from)); (p[NOW]?.G ?? G).pose(p, q(t, from, to, lin)); }
     how.also?.(p, t);
   };
 }
@@ -178,7 +286,7 @@ for (const [kind, how] of Object.entries(LIVELY)) {
 LIVELY.switch2.also = (p, t) => {
   const on = q(t, 2.150, 2.270, out) + q(t, 2.380, 2.500, out) - 2 * q(t, 2.560, 2.700, out);
   move(p.ring, on * 33, 0);
-  for (let i = 0; i < 4; i++) { const k = mix(0.7, 1, q(t, 1.650 + i * 0.06, 1.950 + i * 0.06, out)), x = 81.500 + i * 33; move(p[`tile${i}`], x * (1 - k), 71.500 * (1 - k), ` scale(${n(k)})`); }
+  for (let i = 0; i < 4; i++) { const k = mix(0.9, 1, q(t, 1.650 + i * 0.06, 1.950 + i * 0.06, out)), x = 81.500 + i * 33; move(p[`tile${i}`], x * (1 - k), 71.500 * (1 - k), ` scale(${n(k)})`); }
 };
 /** The bubbles of the Vita come up one after another. */
 LIVELY.vita.also = (p, t) => { for (let i = 0; i < 10; i++) { show(p[`b${i}`], q(t, 0.7 + i * 0.09, 0.95 + i * 0.09)); } };
