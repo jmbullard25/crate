@@ -151,6 +151,14 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.page(), b"new page")
         self.assertEqual([auth for path, auth in self.github.seen if path.startswith("/download/")], [None])
 
+    def test_being_told_to_slow_down_is_not_a_missing_token(self):
+        def error(code, **headers):
+            return urllib.error.HTTPError("", code, "", {k.replace("_", "-"): v for k, v in headers.items()}, None)
+        self.assertFalse(run.refused(error(403, **{"X_RateLimit_Remaining": "0"})))
+        self.assertTrue(run.refused(error(403)))
+        self.assertTrue(run.refused(error(404)))
+        self.assertFalse(run.refused(OSError("no connection")))
+
     def test_a_newer_image_wins_over_an_older_download(self):
         r = self.runner()
         self.push("b", web__index_dot_html=b"downloaded")

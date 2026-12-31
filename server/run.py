@@ -34,6 +34,12 @@ MAX_DOWNLOAD = 200 * 1024 * 1024
 KEEP_COPIES = 5
 
 
+def refused(e):
+    """True if GitHub wants a (better) token, not when it only says to slow down."""
+    return isinstance(e, urllib.error.HTTPError) and (
+        e.code in (401, 404) or e.code == 403 and e.headers.get("X-RateLimit-Remaining") != "0")
+
+
 def log(text):
     print(f"Updates: {text}", flush=True)
 
@@ -226,8 +232,8 @@ class Runner:
                 self.problem = None
             except Exception as e:  # no connection, a full disk: try again later
                 problem = str(e)
-                if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 404):
-                    problem = f"GitHub refused ({e.code}). Is the token in {DATA / 'github-token'} missing or expired?"
+                if refused(e):
+                    problem = f"GitHub refused ({e.code}). A private repository needs a working token in {DATA / 'github-token'}"
                 if problem != self.problem:  # not the same line every few minutes
                     log(f"couldn't check: {problem}")
                 self.problem = problem
@@ -255,10 +261,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:  # for the installer: can this container see the repository?
         try:
             print("ok" if latest() else "")
-        except urllib.error.HTTPError as e:
-            print("refused" if e.code in (401, 403, 404) else "unreachable")
-        except Exception:
-            print("unreachable")
+        except Exception as e:
+            print("refused" if refused(e) else "unreachable")
         sys.exit()
     if not os.environ.get("CRATE_PASSWORD"):
         sys.exit("Set CRATE_PASSWORD to the password your devices will use.")

@@ -86,7 +86,7 @@ Run it again to change to a newer container or turn on automatic updates on a Cr
 
 **Automatic updates.** A Crate from the installer follows this repository's `main` branch: every 5 minutes it looks for a new commit, tries it on the side, copies the database to `data/backups/before-update-…` (the last 5 are kept) and switches, which takes a second or two. A version that doesn't start is skipped and the one before it keeps running. `docker logs crate` says what happened. So whatever is merged to `main` runs on every such NAS within minutes.
 
-- While the repository is private, each NAS needs a key: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) made by the repository's owner, for this repository only, with **Contents: Read-only**. The installer asks for it and keeps it in `data/github-token`. When it expires, updates stop until you run the installer again. A public repository needs none.
+- They need no account or key. If the repository is ever made private, each NAS needs a [fine-grained token](https://github.com/settings/personal-access-tokens/new) from its owner, for this repository only, with **Contents: Read-only**. The installer then asks for it and keeps it in `data/github-token`.
 - To turn them on by hand, set `CRATE_UPDATES=jmbullard25/crate` in `.env`; to turn them off, make it empty. Then run `docker compose up -d`.
 - They cover `web/` and `server/`. Changes to `server/run.py`, the `Dockerfile` or `compose.yaml` need the installer or a rebuild.
 
