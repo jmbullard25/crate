@@ -23,6 +23,10 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/discogs/release/ID/prices   {"currency", "prices": {"mint": cents, "nearMint": cents, ...}}  what Discogs suggests for each grade
   GET    /api/discogs/collection           {"currency", "low", "median", "high", "records"}  what past sales say your Discogs collection is worth, in cents
   GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
+  GET    /api/discogs/search?q=&format=   the same for some words, each with "master" (the album it belongs to, or null) and "have" (how many people own it),
+                                        and "albums": [{"master", "title", "year", "genre", "style", "thumb", "have"}], those by an artist of that name,
+                                        most owned first, when there are too many releases to see them all;
+                                        format is Discogs' name for one and optional
   GET    /api/products/DIGITS             {"products": [{"title", "category"}]}  what shops call it, for films and games
   GET / PUT / DELETE  /api/steam       {"connected"}; PUT {"key", "profile"} checks and keeps a Steam Web API key (never sent back)
   GET    /api/steam/games              {"games": [{"id", "name", "minutes"}]}  what that account owns; Steam leaves out DLC
@@ -389,10 +393,29 @@ class Discogs:
             results = [r for r in found.get("results") or [] if isinstance(r, dict) and type(r.get("id")) is int]
             if results:
                 break
+        return {"results": [self._listing(r) for r in results]}
+
+    @staticmethod
+    def _listing(r):
         listed = lambda v: [str(x) for x in v] if isinstance(v, list) else []
-        return {"results": [{"id": r["id"], **{k: str(r.get(k) or "") for k in ("title", "year", "country", "catno", "thumb")},
-                             **{k: listed(r.get(k)) for k in ("format", "genre", "style")},
-                             "label": next(iter(listed(r.get("label"))), "")} for r in results]}
+        return {"id": r["id"], **{k: str(r.get(k) or "") for k in ("title", "year", "country", "catno", "thumb")},
+                **{k: listed(r.get(k)) for k in ("format", "genre", "style")}, "label": next(iter(listed(r.get("label"))), "")}
+
+    def search(self, text, format_=""):
+        """The releases that fit some words. One album can have hundreds, so when they don't all fit, the albums of an artist called that as well."""
+        token = self.token()
+        if not token:
+            raise LookupFailed(403, "No Discogs token yet.")
+        look = lambda **query: [r for r in self._api("/database/search?" + urlencode({**query, "per_page": 100}), token).get("results") or []
+                                if isinstance(r, dict) and type(r.get("id")) is int]
+        found = look(type="release", q=text, **({"format": format_} if format_ else {}))
+        albums = look(type="master", artist=text, format=format_ or "Album") if len(found) == 100 else []
+        number = lambda v: v if type(v) is int and v > 0 else None
+        owned = lambda r: r["community"].get("have") if isinstance(r.get("community"), dict) else None
+        have = lambda r: number(owned(r)) or 0
+        return {"results": [{**self._listing(r), "master": number(r.get("master_id")), "have": have(r)} for r in found],
+                "albums": [{"master": r["id"], **{k: v for k, v in self._listing(r).items() if k in ("title", "year", "genre", "style", "thumb")}, "have": have(r)}
+                           for r in sorted(albums, key=have, reverse=True)[:50]]}
 
     GRADES = {"Mint (M)": "mint", "Near Mint (NM or M-)": "nearMint", "Very Good Plus (VG+)": "veryGoodPlus", "Very Good (VG)": "veryGood",
               "Good Plus (G+)": "goodPlus", "Good (G)": "good", "Fair (F)": "fair", "Poor (P)": "poor"}
@@ -1050,6 +1073,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(200, self.discogs.collection())
             elif method == "GET" and (m := re.fullmatch(r"/api/(discogs/barcode|products)/([0-9]{8}|[0-9]{12,13})", url.path)):
                 return self.reply(200, self.products.find(m[2]) if m[1] == "products" else self.discogs.barcode(m[2]))
+            elif url.path == "/api/discogs/search" and method == "GET":
+                query = parse_qs(url.query)
+                text, format_ = (query.get(k, [""])[0].strip() for k in ("q", "format"))
+                if not (0 < len(text) <= 200 and len(format_) <= 40):
+                    raise BadRequest("q is missing or too long")
+                return self.reply(200, self.discogs.search(text, format_))
             elif url.path == "/api/steam":
                 if method == "PUT":
                     try:

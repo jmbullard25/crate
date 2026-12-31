@@ -224,6 +224,11 @@ class FakeDiscogs(BaseHTTPRequestHandler):
         elif self.path.startswith("/database/search?type=release&barcode="):
             found = [{"id": 7, "title": "A - B", "year": "1982", "format": ["CD"], "label": ["L", "M"], "catno": "C1"}, {"title": "no id"}]
             status, body = 200, json.dumps({"results": found if "=0042100005264&" in self.path else []}).encode()
+        elif self.path.startswith("/database/search?type=release&q=caf%C3%A9+%26+co"):
+            found = [{"id": 7, "title": "A - B", "format": ["CD"], "master_id": 5, "community": {"have": 12, "want": 1}}, {"id": 8, "title": "C - D", "master_id": 0, "community": None}, {"title": "no id"}, None]
+            status, body = 200, json.dumps({"results": found if self.path.endswith("&format=CD&per_page=100") else found[:1] * 100 if "&format=Vinyl" in self.path else found[:1]}).encode()
+        elif self.path == "/database/search?type=master&artist=caf%C3%A9+%26+co&format=Vinyl&per_page=100":
+            status, body = 200, b'{"results": [{"id": 6, "title": "A - Z"}, {"id": 5, "title": "A - B", "year": "1982", "format": ["CD"], "community": {"have": 3}}]}'
         elif self.path == "/marketplace/price_suggestions/7":
             status, body = 200, json.dumps({"Mint (M)": {"currency": "USD", "value": 24.995}, "Good (G)": {"currency": "USD", "value": 3}, "Poor (P)": None}).encode()
         elif self.path == "/marketplace/price_suggestions/6":
@@ -294,6 +299,20 @@ class DiscogsTest(Base):
             {"id": 7, "title": "A - B", "year": "1982", "country": "", "catno": "C1", "thumb": "", "format": ["CD"], "genre": [], "style": [], "label": "L"}]}))
         self.assertEqual(self.call("GET", "/api/discogs/barcode/5099902988023"), (200, {"results": []}))
         self.assertEqual(self.call("GET", "/api/discogs/barcode/12")[0], 404)
+
+    def test_search(self):
+        path = "/api/discogs/search?q=caf%C3%A9%20%26%20co"
+        self.assertEqual(self.call("GET", path, password=None)[0], 401)
+        self.assertEqual(self.call("GET", path)[0], 403)
+        self.call("PUT", "/api/discogs", {"token": TOKEN})
+        plain = {"year": "", "country": "", "catno": "", "thumb": "", "genre": [], "style": [], "label": ""}
+        first = {**plain, "id": 7, "title": "A - B", "format": ["CD"], "master": 5, "have": 12}
+        self.assertEqual(self.call("GET", path), (200, {"results": [first], "albums": []}))
+        self.assertEqual(self.call("GET", path + "&format=CD"), (200, {"results": [first, {**plain, "id": 8, "title": "C - D", "format": [], "master": None, "have": 0}], "albums": []}))
+        self.assertEqual(self.call("GET", path + "&format=Vinyl")[1]["albums"], [
+            {"master": n, "title": title, "year": year, "genre": [], "style": [], "thumb": "", "have": have} for n, title, year, have in ((5, "A - B", "1982", 3), (6, "A - Z", "", 0))])
+        for bad in ("", "?q=", "?q=" + "x" * 201):
+            self.assertEqual(self.call("GET", "/api/discogs/search" + bad)[0], 400)
 
     def test_prices(self):
         self.assertEqual(self.call("GET", "/api/discogs/release/7/prices", password=None)[0], 401)
