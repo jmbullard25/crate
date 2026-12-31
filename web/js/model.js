@@ -81,6 +81,7 @@ export function normalize(raw) {
     pressing: s(raw.pressing), // what Discogs says this pressing is, such as 'LP, Album · Blue Translucent'; empty until looked up
     vinylColor: s(raw.vinylColor), // chosen by hand, such as 'Splatter, Red, Black'; empty to go by the pressing
     valued: s(raw.valued), // where the value is from and when, such as 'Discogs 2026-12-30' (see VALUED in value.js); empty when typed in
+    extras: s(raw.extras), // pictures of inserts and of the inside of a gatefold, see extras.js
     steamID: steamID > 0 ? steamID : null,
     playMinutes: playMinutes > 0 ? playMinutes : 0,
     dlc: s(raw.dlc), // one name per line

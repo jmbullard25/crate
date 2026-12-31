@@ -81,8 +81,14 @@ export const discogs = {
   },
   async covers(id) {
     const { images, url } = await (await sync.request(`discogs/release/${id}`)).json();
-    return images.map((img, n) => ({ id: `dg-${id}-${n}`, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`, link: url,
+    return images.slice(0, 8).map((img, n) => ({ id: `dg-${id}-${n}`, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`, link: url,
       source: 'Discogs', detail: `Your pressing${img.type === 'primary' ? ' · Main image' : ''}` }));
+  },
+  /** The same photos to look through: {gatefold: whether Discogs calls it one, photos: [{key, thumb, path, w, h, main}]}. An older server gives them no keys. */
+  async pictures(id) {
+    const { images, gatefold = false } = await (await sync.request(`discogs/release/${id}`)).json();
+    return { gatefold, photos: images.flatMap((img, n) => (img.key ? { key: img.key, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`,
+      w: img.width || 1, h: img.height || 1, main: img.type === 'primary' } : [])) };
   },
 };
 

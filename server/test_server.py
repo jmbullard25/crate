@@ -54,6 +54,24 @@ class ServerTest(Base):
             self.assertEqual(self.call(method, path, password=None)[0], 401)
         self.assertEqual(self.call("GET", "/api/changes", password="wrong")[0], 401)
 
+    def test_pictures(self):
+        self.assertEqual(self.call("GET", f"/api/picture/{B}", password=None)[0], 401)
+        self.assertEqual(self.call("GET", f"/api/picture/{B}")[0], 404)
+        self.assertEqual(self.call("PUT", f"/api/picture/{B}", b"<svg>")[0], 415)
+        self.assertEqual(self.call("PUT", "/api/picture/x", JPEG)[0], 400)
+        self.push({"id": A, "set": {"title": "Rumours", "extras": json.dumps({"list": [{"id": B}]})}})
+        self.assertEqual(self.call("PUT", f"/api/picture/{B}", JPEG)[0], 200)
+        self.assertEqual(self.call("PUT", f"/api/picture/{B}", JPEG + b"y")[0], 200)  # they never change
+        self.assertEqual(self.call("GET", f"/api/picture/{B}"), (200, JPEG))
+        # Kept as long as an item has it, and for a while after that.
+        self.library.db.execute("UPDATE pictures SET used = 0")
+        self.library.forget_pictures()
+        self.push({"id": A, "deleted": True})
+        self.library.forget_pictures()
+        self.assertEqual(self.call("GET", f"/api/picture/{B}")[0], 200)
+        self.library.forget_pictures(days=-1)
+        self.assertEqual(self.call("GET", f"/api/picture/{B}")[0], 404)
+
     def test_edits_to_different_fields_both_survive(self):
         self.push({"id": A, "set": {"title": "Rumours", "dateAdded": "2026-01-02T03:04:05.678Z"}})
         rev = self.pull()["rev"]
@@ -301,6 +319,10 @@ class DiscogsTest(Base):
         self.call("PUT", "/api/discogs", {"token": TOKEN})
         status, release = self.call("GET", "/api/discogs/release/7")
         self.assertEqual([i["type"] for i in release["images"]], ["primary", "secondary"])
+        self.assertEqual(len({i["key"] for i in release["images"]}), 2)
+        self.assertFalse(release["gatefold"])
+        address = "https://i.discogs.com/{}/rs:fit/g:sm/q:{}/h:{}/w:{}/czM6Ly9k/LWRh.jpeg"
+        self.assertEqual(self.discogs.image_key(address.format("a", 90, 600, 600)), self.discogs.image_key(address.format("b", 40, 150, 150)))
         self.assertEqual([(t["position"], t["title"], t["duration"], t["artist"]) for t in release["tracks"]],
                          [("", "First Side", "", ""), ("A1", "One", "3:45", "Prince & Band"), ("", "Medley", "5:00", ""), ("A2.a", "Two", "", "")])
         self.assertEqual(release["formats"], [{"name": "Vinyl", "text": "Blue Translucent", "qty": "1", "descriptions": ["LP", "Album"]}, {"name": "CD", "text": "", "qty": "", "descriptions": []}])

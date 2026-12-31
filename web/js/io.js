@@ -1,6 +1,7 @@
 // Import/export: Discogs CSV, Crate CSV export, and full backups (JSON with artwork).
 import { CONDITIONS as C, copiesOf, FORMATS, newItem, normalize, quantity, withCopy } from './model.js';
 import { consoleNamed } from './barcode.js';
+import { ownPictures } from './extras.js';
 import { parseMoney, priceInNotes } from './value.js';
 
 /** RFC 4180 CSV reader: quoted fields, escaped quotes, newlines inside quotes. */
@@ -387,31 +388,37 @@ const blobToDataURL = (blob) => new Promise((resolve, reject) => {
   r.readAsDataURL(blob);
 });
 
-export async function makeBackup(items, getArtwork) {
-  const artwork = {};
+export async function makeBackup(items, getArtwork, getPicture) {
+  const artwork = {}, pictures = {};
   for (const i of items) {
+    for (const id of ownPictures(i)) {
+      const blob = await getPicture(id);
+      if (blob) pictures[id] = await blobToDataURL(blob);
+    }
     if (!i.hasArtwork) continue;
     const blob = await getArtwork(i.id);
     if (blob) artwork[i.id] = await blobToDataURL(blob);
   }
-  return JSON.stringify({ app: 'Crate', version: 1, exportedAt: new Date().toISOString(), items, artwork });
+  return JSON.stringify({ app: 'Crate', version: 1, exportedAt: new Date().toISOString(), items, artwork, pictures });
 }
 
-/** Accepts a Crate web backup ({items, artwork}) or the Mac app's library.json (a bare array). */
+/** Accepts a Crate web backup ({items, artwork, pictures}) or the Mac app's library.json (a bare array). */
 export async function readBackup(text) {
   const data = JSON.parse(text);
   const rawItems = Array.isArray(data) ? data : data.items;
   if (!Array.isArray(rawItems)) throw new Error("This file isn't a Crate backup.");
-  const artwork = new Map();
-  for (const [id, url] of Object.entries(data.artwork ?? {})) {
-    artwork.set(id, await (await fetch(url)).blob());
-  }
+  const read = async (urls) => {
+    const blobs = new Map();
+    for (const [id, url] of Object.entries(urls ?? {})) blobs.set(id, await (await fetch(url)).blob());
+    return blobs;
+  };
+  const artwork = await read(data.artwork), pictures = await read(data.pictures);
   const items = rawItems.map((raw) => {
     const item = normalize(raw);
     item.hasArtwork = artwork.has(item.id); // Mac library.json has no embedded art
     return item;
   });
-  return { items, artwork };
+  return { items, artwork, pictures };
 }
 
 export function download(filename, text, type) {
