@@ -1,5 +1,6 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
+import { mergeOf } from './duplicates.js';
 import { downscaleImage } from './io.js';
 import { arrangement, copiesOf, countIn, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from './model.js';
 
@@ -203,6 +204,31 @@ export const store = {
       if (!on) i.dateAdded = before.get(i.id);
     }));
     return moving.length;
+  },
+
+  /** Makes one item of several that are the same thing (see mergeOf). Undoable; the covers of the others are kept until that's no longer possible. */
+  async merge(ids, { single = false } = {}) {
+    const group = ids.map((id) => this.get(id));
+    if (group.length < 2 || group.includes(undefined)) return null;
+    const { keep, changes, gone } = mergeOf(group, { single });
+    const before = Object.fromEntries(Object.keys(changes).map((k) => [k, keep[k]]));
+    const removed = group.filter((i) => i !== keep);
+    Object.assign(keep, changes);
+    this.items = this.items.filter((i) => !gone.includes(i.id));
+    this.journal?.removed(gone);
+    emit({ copies: true });
+    await db.putItems([keep]); // first, so that nothing is lost if this is interrupted
+    await db.deleteItems(gone);
+    pushUndo(`Merged “${keep.title || 'Untitled'}”`, async () => {
+      const now = this.get(keep.id);
+      if (now) {
+        // The copies always go back, as their items do too. Anything else edited since is left alone.
+        for (const [k, v] of Object.entries(before)) if (k === 'copies' || now[k] === changes[k]) now[k] = v;
+        await db.putItems([now]);
+      }
+      await this.add(removed.filter((i) => !this.get(i.id)));
+    }, () => removed.filter((i) => i.hasArtwork).forEach((i) => saveArtwork(i.id, null)));
+    return keep;
   },
 
   /** Adds games and updates others, as one step to undo. `changes` is id -> new field values. */

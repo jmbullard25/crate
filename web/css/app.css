@@ -812,6 +812,30 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
   #print .sum td { font-weight: 600; border-bottom: 0; }
 }
 
+/* ============ Duplicates ============ */
+.have-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 8px 8px 12px; background: color-mix(in srgb, var(--orange) 16%, transparent); }
+.have-note > span:first-child { flex: 1 1 150px; min-width: 0; display: grid; }
+.have-note strong { font-size: 14px; font-weight: 600; }
+.have-note small { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
+.have:empty + .field::before { content: ""; position: absolute; top: 0; left: 12px; right: 0; height: 1px; background: var(--separator); }
+.dupes { outline: none; padding-bottom: 84px; } /* room for the Undo message below the last buttons */
+.dupes .sync-text { margin-bottom: 0; text-wrap: pretty; }
+.dupe { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.dupe + .dupe::before { content: ""; position: absolute; top: 0; left: 76px; right: 0; height: 1px; background: var(--separator); }
+.dupe .slot { width: 52px; flex: none; }
+.dupe .txt { flex: 1; min-width: 0; display: grid; }
+.dupe strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.dupe .txt > span { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.dupes-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.dupes-actions .btn { flex: 1 1 auto; min-height: 40px; justify-content: center; }
+.dupes-actions .primary { font-variant-numeric: tabular-nums; }
+@media (max-width: 759px) { .dupes-actions .primary { flex-basis: 100%; } }
+@media (pointer: coarse) { .dupes-actions .btn, .have-note .btn { min-height: 44px; } }
+.dupes-none { display: grid; justify-items: center; padding: 34px 12px 30px; text-align: center; }
+.dupes-none .icon { width: 36px; height: 36px; color: var(--green); }
+.dupes-none h3 { margin: 10px 0 4px; font-size: 17px; text-wrap: balance; }
+.dupes-none p { margin: 0; color: var(--text-2); font-size: 15px; text-wrap: pretty; }
+
 /* ============ Steam library ============ */
 .steam .danger-zone { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--separator); }
 .steam .steam-status { font-variant-numeric: tabular-nums; }

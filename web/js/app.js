@@ -7,6 +7,7 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { discogsPrices, hasValue, inventory, money, parseMoney, priceable, priceLinks, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -1752,6 +1753,7 @@ function openAdd(origin, scan) {
         <div class="group-title">Details</div>
         <div class="group">
           <label class="field"><span>Title</span><input name="title" value="${esc(start.title)}" placeholder="Required" required enterkeyhint="done"></label>
+          <div class="have" role="status" data-have></div>
           <label class="field"><span data-artist-label>${creatorLabel(format)}</span><input name="artist" list="${listFor(format)}" value="${esc(start.artist)}" placeholder="Optional"></label>
           <label class="field" data-add-genre ${kindOf(format) === 'game' ? 'hidden' : ''}><span>Genre</span><input name="genre" list="dl-add-genre" value="${esc(start.genre)}" placeholder="Optional"></label>
           <label class="field"><span>Year</span><input name="year" inputmode="numeric" maxlength="4" value="${start.year ?? ''}" placeholder="Optional"></label>
@@ -1768,17 +1770,25 @@ function openAdd(origin, scan) {
       const form = body.querySelector('form');
       const title = form.elements.title;
       const buttons = form.querySelectorAll('[data-another], [type="submit"]');
-      const sync = () => buttons.forEach((b) => { b.disabled = !title.value.trim(); });
+      const have = form.querySelector('[data-have]');
+      const scanned = !!form.querySelector('.scan-have'); // the barcode already told
+      const sync = () => {
+        buttons.forEach((b) => { b.disabled = !title.value.trim(); });
+        const html = scanned ? '' : haveHTML({ title: title.value, artist: form.elements.artist.value, year: parseInt(form.elements.year.value, 10) || null, format });
+        if (have.now !== html) have.innerHTML = have.now = html; // only news is read out
+      };
       form.addEventListener('input', (e) => {
         if (e.target.name === 'year') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
         sync();
       });
       sync();
       body.querySelector('[data-scan]')?.addEventListener('click', () => openScan(origin));
-      body.querySelector('[data-open-item]')?.addEventListener('click', (e) => openDetail(e.currentTarget.dataset.openItem, { fly: false }));
-      body.querySelector('[data-add-copy]')?.addEventListener('click', (e) => {
-        const id = e.currentTarget.dataset.addCopy;
-        e.currentTarget.disabled = true; // a second tap mustn't add another
+      form.addEventListener('click', (e) => {
+        const open = e.target.closest('[data-open-item]'), more = e.target.closest('[data-add-copy]');
+        if (open) openDetail(open.dataset.openItem, { fly: false });
+        if (!more) return;
+        const id = more.dataset.addCopy;
+        more.disabled = true; // a second tap mustn't add another
         store.addCopy(id);
         haptic();
         openDetail(id, { fly: false });
@@ -1797,6 +1807,7 @@ function openAdd(origin, scan) {
         form.elements.artist.setAttribute('list', listFor(format));
         body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
         body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
+        sync();
         haptic();
       });
       const add = async (keepOpen) => {
@@ -1840,6 +1851,17 @@ function openAdd(origin, scan) {
       form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.altKey) { e.preventDefault(); add(true); } });
     },
   });
+}
+
+/** Says so when what's being typed is here already. Several versions are only counted: which one to add to isn't clear. */
+function haveHTML(typed) {
+  const { same, other, wanted } = alreadyHere(typed, store.items);
+  const [item] = [...same, ...other, ...wanted];
+  if (!item) return '';
+  const n = same.reduce((sum, i) => sum + quantity(i), 0);
+  const text = n > 1 ? `You already have ${n} of these.` : n ? 'You already have this.' : other.length ? `You have this as ${FORMATS[item.format].name}.` : 'This is on your wishlist.';
+  return `<div class="have-note"><span><strong>${text}</strong><small>${esc([displayTitle(item), item.artist, item.year].filter(Boolean).join(' · '))}</small></span>
+    <span class="scan-have-actions"><button type="button" class="btn" data-open-item="${esc(item.id)}">Open It</button>${same.length === 1 && !isDigital(item.format) ? `<button type="button" class="btn" data-add-copy="${esc(item.id)}">Add a Copy</button>` : ''}</span></div>`;
 }
 
 // ============ Scan a barcode ============
@@ -2059,6 +2081,7 @@ function moreMenu() {
     { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
     { key: 'steam', text: 'Steam Library…', icon: 'gamepad', run: () => openSteam($('more-btn')) },
     { key: 'value', text: 'Collection Value…', icon: 'tag', run: () => openValue($('more-btn')) },
+    { key: 'duplicates', text: 'Find Duplicates…', icon: 'copies', run: () => openDuplicates($('more-btn')) },
     { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
     '-',
     { key: 'backup', text: 'Back Up Collection', icon: 'export', run: backup },
@@ -2341,6 +2364,78 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-open-value]');
   if (b) openValue($('more-btn'));
 });
+
+// ============ Duplicates ============
+
+// Groups that were said not to be the same, on this device.
+const NOT_SAME = 'crate.not-same';
+function notSame() {
+  try { return new Set(JSON.parse(localStorage.getItem(NOT_SAME)) ?? []); } catch { return new Set(); }
+}
+function setNotSame(key, on) {
+  const keys = notSame();
+  if (on) keys.add(key); else keys.delete(key);
+  try { localStorage.setItem(NOT_SAME, JSON.stringify([...keys])); } catch { /* private mode: asked again next time */ }
+}
+
+function openDuplicates(origin) {
+  const groups = () => { const no = notSame(); return findDuplicates(store.items).filter((g) => !no.has(groupKey(g))); };
+  const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  const rowOf = (i) => `<div class="dupe">${artHTML(i, { small: true })}<div class="txt"><strong>${esc(displayTitle(i))}${countHTML(i, 'qty-inline')}</strong>
+      <span>${esc([i.artist, describe(i)].filter(Boolean).join(' · '))}</span><span>Added ${dateFmt.format(new Date(i.dateAdded))}</span></div></div>`;
+  const groupHTML = (g) => {
+    const { copies, single, total } = waysToMerge(g);
+    const name = esc(displayTitle(g[0]));
+    return `<section class="dupes-group" aria-label="${name}" data-ids="${esc(groupKey(g))}">
+      <div class="group-title">${g[0].isWishlist ? 'Wishlist · ' : ''}${FORMATS[g[0].format].name}</div>
+      <div class="group">${g.map(rowOf).join('')}</div>
+      <div class="dupes-actions">
+        ${copies ? `<button class="btn primary" data-dupes="copies">Merge into ${total} Copies</button>` : '<button class="btn primary" data-dupes="single">Merge into One</button>'}
+        ${copies && single ? '<button class="btn" data-dupes="single">I Only Have One</button>' : ''}
+        <button class="btn" data-dupes="keep">Not the Same</button>
+      </div></section>`;
+  };
+  const draw = (list) => (list.length ? `<p class="sync-text">${list.length === 1 ? 'This seems' : `These ${list.length.toLocaleString()} seem`} to be listed more than once. Merging keeps the one with the most details and fills in what it lacks from the other. You can undo it.</p>${list.map(groupHTML).join('')}`
+    : `<div class="dupes-none">${icon('check')}<h3>No Duplicates Found</h3><p>Different pressings, formats and consoles don’t count as duplicates.</p></div>`);
+  let stop;
+  openSheet({
+    origin,
+    html: '<div class="sheet-head"><span class="spacer"></span><h2>Find Duplicates</h2><button class="btn link-btn" data-close>Done</button></div><div class="add dupes" tabindex="-1"></div>',
+    bind: (body) => {
+      const root = body.querySelector('.dupes');
+      let shown;
+      const refresh = () => {
+        const list = groups(), now = JSON.stringify(list);
+        if (now === shown) return;
+        shown = now;
+        // Focus stays about where it was, for the keyboard.
+        const at = [...root.querySelectorAll('.dupes-group')].findIndex((s) => s.contains(document.activeElement));
+        root.innerHTML = draw(list);
+        observeArtwork(root);
+        if (at >= 0) ([...root.querySelectorAll('.dupes-group')].slice(0, at + 1).at(-1)?.querySelector('button') ?? root).focus({ preventScroll: true });
+      };
+      refresh();
+      stop = store.subscribe((d) => { if (!d.undo) refresh(); });
+      root.addEventListener('click', async (e) => {
+        const a = e.target.closest('[data-dupes]')?.dataset.dupes;
+        if (!a) return;
+        const key = e.target.closest('[data-ids]').dataset.ids;
+        if (a === 'keep') {
+          setNotSame(key, true);
+          refresh();
+          toast('Kept as separate items', 'Undo', () => { setNotSame(key, false); if (root.isConnected) refresh(); });
+          return;
+        }
+        const ids = key.split(' ');
+        for (const id of ids) state.selection.delete(id);
+        haptic();
+        const item = await store.merge(ids, { single: a === 'single' });
+        if (item) toast(quantity(item) > 1 ? `“${displayTitle(item)}” is now one item with ${quantity(item)} copies` : `“${displayTitle(item)}” is now one item`, 'Undo', undo);
+      });
+    },
+    onClose: () => stop(),
+  });
+}
 
 // ============ Steam library ============
 

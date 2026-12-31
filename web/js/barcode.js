@@ -59,6 +59,9 @@ export const consoleNames = CONSOLES.map(([name]) => name);
 /** The console a text names, as [usual name, pattern], or null. */
 export const consoleIn = (text) => CONSOLES.find(([, re]) => new RegExp(`(?<![a-z0-9])(?:${re.source})(?![a-z0-9])`).test(text.toLowerCase())) ?? null;
 
+/** The usual name of a console, when the text is nothing but that: "Nintendo Entertainment System" is "NES". Otherwise null. */
+export const consoleNamed = (text) => CONSOLES.find(([, re]) => new RegExp(`^(?:${re.source})$`).test(text.trim().toLowerCase()))?.[0] ?? null;
+
 /** Your own spelling of a console when you already have games for it: "Gamecube" rather than "GameCube". */
 export function ownConsole(name, items) {
   const uses = new Map();
