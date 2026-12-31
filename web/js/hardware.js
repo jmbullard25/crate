@@ -12,16 +12,16 @@ const KINDS = { // by a console's usual name
   'TurboGrafx-16': 'turboGrafx16', 'Neo Geo': 'neoGeo', '3DO': 'threeDO', Intellivision: 'intellivision', ColecoVision: 'colecoVision', 'Commodore 64': 'commodore64',
 };
 export const drawnConsoles = [...Object.keys(KINDS), 'PC'];
-const NAMES = Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name]));
+const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy' }; // whose games go in
 
-const ACCESSORY = /\b(controllers?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
+const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
 /** Models that share a name with one that's drawn, and look nothing like it. */
 const UNLIKE = /advance sp|\bsp\b|micro\b|switch lite|\bmini\b|\b2ds\b(?! xl)|top.?load|nes.?101|playstation tv|vita tv|\bnomad\b|psp ?go|\bseries s\b|turbo ?express|steam deck|flashback|evercade|analogue|retron|\bshield\b/;
 const USUAL = { n64: 'Charcoal', gbc: 'Grape', wii: 'White' }; // where the first color is a special one
-const NOT_COLORS = new Set(['and', 'lite', 'one', 's', 'swirl', 'sports', 'sega', 'play', 'it', 'loud', 'piano', 'crystal', 'cosmo', 'smoke']);
+const NOT_COLORS = new Set(['and', 'lite', 'one', 's', 'swirl', 'sports', 'sega', 'play', 'it', 'loud', 'piano', 'crystal', 'cosmo', 'smoke', 'switch', 'super', 'nintendo']);
 
-/** Which color a title says it has, as a place in the drawing's list. */
-function colorIn(kind, title) {
+/** Which color a title says it has, as a place in the drawing's list. If it says none, `usual` does. */
+function colorIn(kind, title, usual) {
   const colors = DRAWINGS[kind].colors ?? [], words = new Set(title.replace(/grey/g, 'gray').replace(/colou?r/g, '').match(/[a-z]+/g) ?? []);
   let best = -1, most = 0;
   colors.forEach(([name], i) => {
@@ -29,21 +29,82 @@ function colorIn(kind, title) {
     const score = said.some((w) => !NOT_COLORS.has(w)) || said.length === all.length ? said.length / all.length + said.length / 100 : 0;
     if (score > most) [best, most] = [i, score];
   });
-  return best >= 0 ? best : Math.max(0, colors.findIndex(([name]) => name === USUAL[kind]));
+  return best >= 0 ? best : usual ? colorIn(kind, usual) : Math.max(0, colors.findIndex(([name]) => name === USUAL[kind]));
 }
 
+/** Made by others, or a special model: not like the one that's drawn. Then what only goes with one. */
+const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
+const GEAR = /\b(charg\w*|cables?|cords?|docks?|stands?|mounts?|cases?|bags?|pouch|skins?|covers?|shells?|grips?|batter\w*|adapt\w*|converters?|extension|holders?|straps?|receivers?|parts?|box only|manual|cleaning|cleaner|link|multi-?tap|film|paper|replacement)\b/;
+const PAD = /controller|control(ler)? ?pad|game ?pad|joy ?pad|\bpad\b/;
+/** Which accessory it is: [its drawing, the color it usually has], from what it's called and the console it's for. */
+function accessory(head, name) {
+  const is = (words) => words.test(head), pad = is(PAD);
+  if (is(GEAR)) return null;
+  if (is(/super game ?boy/)) return is(/super game ?boy 2/) ? null : ['superGameBoy'];
+  if (is(/(game ?boy|pocket) camera/)) return ['gbCamera'];
+  if (is(/(game ?boy|pocket) printer/)) return ['gbPrinter'];
+  if (is(/super scope/)) return ['superscope'];
+  if (is(/power glove/)) return ['powerglove'];
+  if (is(/bongos/)) return ['bongos'];
+  if (is(/balance board/)) return ['balanceBoard'];
+  if (is(/ps ?vr|playstation vr/)) return is(/vr ?2/) ? null : ['psvr'];
+  if (is(/guitar/)) return is(/les paul|gibson/) || (is(/guitar hero/) && name !== 'PlayStation 2' && !is(/world tour|warriors|live|explorer|\bsg\b|strat|drum|\b[1245]\b|\bii\b/)) ? ['guitar'] : null;
+  if (name === 'Sega Genesis' && is(/\b(6|six).?button arcade pad/)) return ['gen6'];
+  if (is(ANOTHER)) return null;
+  if (is(/joy-?cons?\b/)) return is(/\b(left|right|l|r|wheel)\b/) ? null : ['joycon'];
+  if (is(/dual ?sense/)) return ['dualsense'];
+  if (is(/dual ?shock ?4/)) return ['dualshock4'];
+  if (is(/dual ?shock ?3|six-?axis/)) return ['dualshock3'];
+  if (is(/wave ?bird/)) return ['gcpad', 'wavebird'];
+  if (is(/\bduke\b/)) return ['duke'];
+  const card = is(/memory (card|unit)/);
+  switch (name) {
+    case 'NES':
+      if (is(/zapper|light ?gun/)) return ['zapper'];
+      if (is(/\br\.?o\.?b\b/)) return ['rob'];
+      if (is(/game genie/)) return ['gameGenie'];
+      return pad && !is(/four|power|wireless/) ? ['nespad'] : null;
+    case 'Super Nintendo': return pad && !is(/wireless/) ? ['snespad'] : null;
+    case 'Super Famicom': return pad && !is(/wireless/) ? ['snespad', 'super famicom'] : null;
+    case 'Nintendo 64':
+      if (is(/rumble ?pa[ck]k?/)) return ['rumblePak'];
+      if (is(/expansion ?pa[ck]k?/)) return ['expansionPak'];
+      return pad && !is(/pa[ck]k?\b|wireless/) ? ['n64pad'] : null;
+    case 'GameCube': return card ? ['gcCard', is(/251/) ? 'black' : is(/1019/) ? 'white' : ''] : pad && !is(/wireless/) ? ['gcpad'] : null;
+    case 'Wii':
+      if (is(/nunchu[ck]k?/)) return ['nunchuk'];
+      if (is(/classic/)) return is(/\bpro\b/) ? null : ['classic'];
+      if (is(/wheel/)) return ['wiiWheel'];
+      return is(/remote|wii ?mote/) ? ['remote'] : null;
+    case 'Nintendo Switch': return pad && is(/\bpro\b/) ? ['switchpro'] : null;
+    case 'Nintendo Switch 2': return pad && is(/\bpro\b/) ? ['switchpro', 'light gray sticks'] : null;
+    case 'PlayStation': return card ? ['ps1Card'] : pad || is(/dual ?shock/) ? ['dualshock'] : null;
+    case 'PlayStation 2': return card ? ['ps2Card'] : pad || is(/dual ?shock/) ? ['dualshock', 'black'] : null;
+    case 'PlayStation 3': return is(/\bmove\b/) ? (is(/navigation|sharp ?shooter/) ? null : ['psMove']) : pad ? ['dualshock3'] : null;
+    case 'PlayStation 4': return is(/\bmove\b/) ? ['psMove'] : pad ? ['dualshock4'] : null;
+    case 'PlayStation 5': return pad ? ['dualsense'] : null;
+    case 'Xbox': return pad ? [is(/wireless/) ? 'xboxPad' : 'controllerS'] : null;
+    case 'Xbox 360': return is(/kinect/) ? ['kinect'] : pad ? ['pad360'] : null;
+    case 'Xbox One': case 'Xbox Series X': return pad ? ['xboxPad'] : null;
+    case 'Sega Genesis': return pad ? [is(/\b(6|six)\b/) ? 'gen6' : 'gen3'] : null;
+    case 'Sega Saturn': return pad && !is(/3d/) ? ['saturnPad'] : null;
+    case 'Sega Dreamcast': return card || is(/\bvmu\b|visual memory/) ? ['vmu'] : pad ? ['dcPad'] : null;
+    case 'Sega Master System': return pad ? ['smsPad'] : null;
+    case 'Atari 2600': return is(/joy ?stick|cx-?40|controller/) && !is(/paddle|driving|keyboard|wireless|kids|video touch/) ? ['cx40'] : null;
+    default: return null;
+  }
+}
+
+/** Which drawing it gets and the color that has if the title says nothing, or null. */
 function kindOfHardware(item, title) {
   const plain = title.replace(/[[(].*?[\])]/g, ' '), head = plain.split(/\b(?:with|w\/|plus|and|for|includes?)\s|[+&]/)[0].trim() || title;
   const name = (consoleIn(head) ?? consoleIn(item.artist) ?? consoleIn(title))?.[0];
-  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? 'hdmi' : null;
-  if (/quick ?shot.*python/.test(title)) return 'python';
-  if (ACCESSORY.test(head)) {
-    if (name === 'NES' && /controller|game ?pad/.test(head) && !/advantage|max|arcade|four|power|satellite|wireless/.test(head)) return 'nespad';
-    return name === 'Wii' && /remote|wii ?mote/.test(head) ? 'remote' : null;
-  }
+  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
+  if (/quick ?shot.*python/.test(title)) return ['python'];
+  if (ACCESSORY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name); // "Super Game Boy" isn't for a Game Boy
   if (UNLIKE.test(title)) return null;
-  if (name) return KINDS[name];
-  return /\bpc\b|computer|desktop|tower/.test(head) ? 'pc' : null;
+  if (name) return [KINDS[name]];
+  return /\bpc\b|computer|desktop|tower/.test(head) ? ['pc'] : null;
 }
 
 const found = new Map(); // what an item says -> its drawing; asked for on every redraw of the shelf
@@ -56,9 +117,9 @@ export function drawnAs(item) {
   const key = JSON.stringify([item.title, item.artist, item.vinylColor, item.hasArtwork]);
   if (found.size > 2000) found.clear();
   if (!found.has(key)) {
-    const title = item.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), kind = kindOfHardware(item, title);
+    const title = item.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), [kind, usual] = kindOfHardware(item, title) ?? [];
     const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor) : -1;
-    found.set(key, kind ? { kind, color: own >= 0 ? own : colorIn(kind, title), by: own >= 0 ? 'you' : '' } : item.hasArtwork ? null : { kind: 'other', color: 0, by: '' });
+    found.set(key, kind ? { kind, color: own >= 0 ? own : colorIn(kind, title, usual), by: own >= 0 ? 'you' : '' } : item.hasArtwork ? null : { kind: 'other', color: 0, by: '' });
   }
   return found.get(key);
 }
