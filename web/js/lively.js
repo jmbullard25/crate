@@ -1,6 +1,6 @@
 // A little more life for the consoles: what goes in sways on its way down, the console gives a hair when it lands,
 // lights wake up, and what has a screen plays a few seconds of the game that's in it. On top of the poses in consoles.js and traced.js.
-import { DRAWINGS } from './traced.js';
+import { DRAWINGS } from './thirdparty.js';
 
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -230,6 +230,14 @@ const LIVELY = {
   gameGear: { d: 5.2, swap: 1.250, lands: [[1.040, 0.8]], sway: 0.75, play: ['race', [80, 45, 80, 54], 2.600, 5] },
   psp: { d: 4.9, lands: [[1.180, 0.6]], play: ['race', [69.900, 39.200, 99.900, 56.700], 2.350, 4.700] },
   vita: { d: 2.6 },
+  analoguePocket: { d: 5, swap: 1.250, lands: [[1.080, 0.8]], sway: 0.75, play: ['hop', [90, 16, 60, 54], 2.500, 4.800] },
+  chromatic: { d: 5, swap: 1.250, lands: [[1.080, 0.8]], sway: 0.75, play: ['blocks', [94.500, 22, 51, 46], 2.500, 4.900] },
+  supaboy: { d: 5, swap: 1.250, lands: [[1.080, 0.8]], sway: 0.75, play: ['hop', [84, 51, 72, 50], 2.500, 4.800] },
+  evercade: { d: 5, swap: 1.250, lands: [[1.080, 0.7]], sway: 0.75, play: ['ship', [73, 48, 100, 61], 2.500, 4.900] },
+  miyooMini: { d: 4.2, play: ['blocks', [79, 14, 82, 62], 1.700, 4] },
+  rg35xx: { d: 4.2, play: ['hop', [79, 14, 82, 62], 1.700, 4] },
+  retroidPocket: { d: 4.2, play: ['race', [56, 46, 128, 74], 1.700, 4] },
+  steamDeck: { d: 4.4, play: ['ship', [67, 45, 106, 68], 1.800, 4.200] },
   virtualBoy: { d: 4.6, lands: [[1.080, 0.7]], sway: 0.75 },
   nes: { d: 4.4, lands: [[2.060, 0.7], [2.800, 1]], blinks: ['led', 3.080] },
   n64: cart(1.480, [['led', 2.050]], 3.1, { sway: 0.85 }), famicom: cart(1.830, [], 2.6, { sway: 1.300 }),
@@ -237,6 +245,8 @@ const LIVELY = {
   genesis: cart(1.500, [['led', 2.000]], 3.1, { sway: 0.95 }), sega32x: cart(1.260, [['led', 2.000]], 3.1, { sway: 0.95 }), masterSystem: cart(1.500, [['led', 2.050]], 3.1, { sway: 0.95 }),
   atari2600: cart(1.500, [], 3, { sway: 0.95 }), atari5200: cart(1.500, [['led', 2]], 3.1, { sway: 0.95 }), atari7800: cart(1.500, [['led', 2]], 3.1, { sway: 0.95 }),
   jaguar: cart(1.500, [['led', 2]], 3, { sway: 0.95 }), neoGeo: cart(1.500, [['led', 2.150]], 3.2, { sway: 0.95 }), colecoVision: cart(1.500, [], 2.4, { sway: 0.95 }),
+  ...Object.fromEntries(['superNt', 'megaSg', 'ntMini', 'analogue3D', 'm64', 'retron5', 'retron3', 'retron1', 'retron77'].map((kind) => [kind, cart(1.250, [['led', 1.900]], 3.1, { sway: 0.95 })])),
+  evercadeVs: cart(1.500, [['led', 2.200]], 3.4, { sway: 1.150 }), analogueDuo: { d: 3, lands: [], wakes: [['led', 1.900]] }, polymega: disc(0, [['led', 1.700]], 3.4, { hums: 1.600 }),
   gamecube: disc(2.050, [['led', 2.500]], 3.7), saturn: disc(2.050, [['led', 2.350]], 3.7), dreamcast: disc(2.050, [['led', 2.250]], 3.8), ps1: disc(2.200, [['led', 2.500]], 3.7),
   segaCd: disc(2.400, [], 4), threeDO: disc(2.400, [], 3.8), ps2: disc(2.400, [['led', 2.500]], 3.9), xbox: disc(2.350, [['ring', 2.500]], 3.5), xbox360: disc(2.350, [], 3.8),
   wii: disc(0, [['halo', 1.700]], 4, { hums: 1.900 }), ps3: disc(0, [['led', 1.800]], 3.2), ps5: disc(0, [['glow', 1.700]], 3.7), xboxOne: disc(0, [['orb', 1.900]], 3.4), xboxSeries: disc(0, [['orb', 1.850]], 3.2, { hums: 1.800 }), ps4: disc(0, [], 3.2),

@@ -66,7 +66,7 @@ test('a guitar has one drawing, whatever game or console it is for', () => {
 });
 
 test('models that look different keep their photo, and without one there is a plain drawing', () => {
-  for (const [title, artist] of [['Steam Deck [256 GB]', 'PC'], ['Game Boy Advance SP', 'Game Boy Advance'], ['Nintendo Switch Lite', 'Nintendo Switch'], ['Xbox Series S', 'Xbox Series X'], ['Something', '']]) {
+  for (const [title, artist] of [['Hyperkin RetroN 2', 'NES'], ['Anbernic RG35XX SP', ''], ['Miyoo Mini Flip', ''], ['Game Boy Advance SP', 'Game Boy Advance'], ['Nintendo Switch Lite', 'Nintendo Switch'], ['Xbox Series S', 'Xbox Series X'], ['Something', '']]) {
     assert.equal(drawn(title, artist), null, title);
     assert.equal(drawnAs(thing(title, artist, { hasArtwork: false })).kind, 'other', title);
   }
@@ -114,4 +114,18 @@ test('a click on a Game Boy puts the next game in', () => {
   assert.deepEqual(turns('Nintendo Game Boy', 'Nintendo Game Boy'), [2, 'Dr. Mario', 'Pokémon Blue']);
   assert.ok(swapsGames(thing('Game Boy Advance', 'Nintendo Game Boy Advance')) && !swapsGames(thing('NES Console', 'NES')));
   for (const [kind, d] of Object.entries(DRAWINGS)) assert.ok(!d.swap || (d.swap < d.d && d.playOn), kind);
+});
+
+test('consoles by others have their own drawing, and play your games', () => {
+  for (const [title, artist, want] of [
+    ['Analogue Pocket - Transparent Purple', 'Analogue Pocket', 'analoguePocket, Transparent Purple'], ['Analogue Pocket', 'Nintendo Game Boy', 'analoguePocket, Black'], ['Analogue Pocket (Classic Indigo)', '', 'analoguePocket, Indigo'],
+    ['Analogue Super Nt (SF)', 'Super Nintendo', 'superNt, SF'], ['Super Nt+', 'Analogue', 'superNt, Classic'], ['Analogue Mega Sg', 'Sega Genesis', 'megaSg, Black'], ['Analogue Nt Mini Noir', 'NES', 'ntMini, Noir'], ['Analogue 3D Jungle Green', 'Nintendo 64', 'analogue3D, Jungle Green'],
+    ['Analogue Duo', '', 'analogueDuo, Black'], ['ModRetro Chromatic [Wave]', '', 'chromatic, Wave'], ['ModRetro M64', 'Nintendo 64', 'm64, Purple'], ['Hyperkin RetroN 5 Gaming Console', '', 'retron5, Black'], ['Hyperkin SupaBoy SFC', 'Super Nintendo', 'supaboy, Gray'],
+    ['Evercade EXP', '', 'evercade, White'], ['Evercade VS', 'Evercade', 'evercadeVs, White'], ['Miyoo Mini Plus', '', 'miyooMini, Retro Gray'], ['Steam Deck [256 GB]', 'PC', 'steamDeck'],
+  ]) assert.equal(drawn(title, artist), want, title);
+  assert.equal(drawn('Analogue Pocket Dock', 'Analogue Pocket'), null);
+  assert.equal(drawn('Super Nintendo Console', 'Super Nintendo').split(',')[0], 'snes');
+  const game = (title, artist) => newItem({ format: 'videoGame', title, artist, hasArtwork: true }), items = [game('Tetris', 'Nintendo Game Boy'), game('Wario Land 3', 'Nintendo Game Boy Color'), game('Metroid', 'NES')];
+  assert.deepEqual(gamesFor(thing('Analogue Pocket'), items).map((i) => i.title), ['Tetris', 'Wario Land 3']);
+  assert.deepEqual(gamesFor(thing('Analogue Nt mini'), items).map((i) => i.title), ['Metroid']);
 });

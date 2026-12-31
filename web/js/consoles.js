@@ -727,4 +727,4 @@ const swirl=(x,y,r,c)=>line(many(34,i=>{const a=i*.42+1,k=r*(1-i/36);return `${i
 return N})());
 
 
-export { many, out, inn, q, bump, mix, F, at, op, glow, txt, rect, dot, path, line, part, flatDisc, level, levelPose, moves };
+export { many, out, inn, q, bump, mix, F, at, op, glow, txt, rect, dot, path, line, part, flatDisc, level, levelPose, moves, deck };

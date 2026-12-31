@@ -11,8 +11,15 @@ const KINDS = { // by a console's usual name
   'Atari 5200': 'atari5200', 'Atari 7800': 'atari7800', 'Atari Lynx': 'lynx', 'Atari Jaguar': 'jaguar', 'Atari 2600': 'atari2600',
   'TurboGrafx-16': 'turboGrafx16', 'Neo Geo': 'neoGeo', '3DO': 'threeDO', Intellivision: 'intellivision', ColecoVision: 'colecoVision', 'Commodore 64': 'commodore64',
 };
-export const drawnConsoles = [...Object.keys(KINDS), 'PC'];
-const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy' }; // whose games go in
+const OTHERS = { // the same for those made to play the games of another
+  'Analogue Pocket': 'analoguePocket', 'Analogue 3D': 'analogue3D', 'Analogue Duo': 'analogueDuo', 'Analogue Super Nt': 'superNt', 'Analogue Mega Sg': 'megaSg', 'Analogue Nt mini': 'ntMini', 'ModRetro Chromatic': 'chromatic', 'ModRetro M64': 'm64',
+  'RetroN 5': 'retron5', 'RetroN 3': 'retron3', 'RetroN 77': 'retron77', 'RetroN 1': 'retron1', SupaBoy: 'supaboy', 'Evercade VS': 'evercadeVs', Evercade: 'evercade', Polymega: 'polymega', 'MiSTer FPGA': 'mister',
+  'Miyoo Mini': 'miyooMini', 'Anbernic RG35XX': 'rg35xx', 'Retroid Pocket': 'retroidPocket', 'Steam Deck': 'steamDeck',
+};
+export const drawnConsoles = [...Object.keys(KINDS), ...Object.keys(OTHERS), 'PC'];
+const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy',
+  analoguePocket: ['Game Boy Color', 'Game Boy'], chromatic: ['Game Boy Color', 'Game Boy'], superNt: 'Super Nintendo', supaboy: 'Super Nintendo', retron3: 'Super Nintendo', megaSg: 'Sega Genesis', ntMini: 'NES', retron5: 'NES', retron1: 'NES',
+  analogue3D: 'Nintendo 64', m64: 'Nintendo 64', analogueDuo: 'TurboGrafx-16', retron77: 'Atari 2600', evercade: 'Evercade', evercadeVs: 'Evercade' }; // whose games go in
 
 const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|les paul|stratocaster|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
 /** Models that share a name with one that's drawn, and look nothing like it. */
@@ -102,6 +109,7 @@ function kindOfHardware(item, title) {
   if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
   if (/quick ?shot.*python/.test(title)) return ['python'];
   if (ACCESSORY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name); // "Super Game Boy" isn't for a Game Boy
+  if (OTHERS[name]) return [OTHERS[name]];
   if (UNLIKE.test(title)) return null;
   if (name) return [KINDS[name]];
   return /\bpc\b|computer|desktop|tower/.test(head) ? ['pc'] : null;
@@ -133,7 +141,7 @@ export const hardwareColors = ({ kind }) => (DRAWINGS[kind].colors ?? []).map(([
 export function gamesFor(item, items) {
   const kind = drawnAs(item)?.kind, name = NAMES[kind], mine = (...names) => items.filter((i) => i.format === 'videoGame' && !i.isWishlist && names.includes(consoleIn(i.artist)?.[0]));
   const pokemon = (i) => /pok[eé]mon/i.test(i.title);
-  let all = name ? mine(name) : [];
+  let all = name ? mine(...[name].flat()) : [];
   if (kind === 'gbc' && pokemon(item)) { const those = mine(name, 'Game Boy').filter(pokemon); if (those.length) all = those; } // it plays the older ones too
   const covered = all.filter((i) => i.hasArtwork);
   return covered.length ? covered : all;
