@@ -524,6 +524,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .extra-add { width: 96px; height: 96px; display: grid; place-content: center; justify-items: center; gap: 4px; font-size: 13px; font-weight: 500; color: var(--accent); background: var(--bg-field); transition: scale 150ms ease-out; }
 .extra-add .icon { width: 22px; height: 22px; }
 .extras-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.extras-foot small { font-size: 13px; color: var(--text-2); }
 .extras-foot .link-btn { margin-left: auto; font-size: 13px; }
 .sheet.lift .extras-foot .btn { padding: 0 14px 0 11px; font-size: 14px; }
 .extras-foot .btn.toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }

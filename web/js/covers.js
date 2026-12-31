@@ -84,6 +84,8 @@ export const discogs = {
     return images.slice(0, 8).map((img, n) => ({ id: `dg-${id}-${n}`, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`, link: url,
       source: 'Discogs', detail: `Your pressing${img.type === 'primary' ? ' · Main image' : ''}` }));
   },
+  /** Other pressings of the same album on vinyl, the ones called gatefolds first: [id]. */
+  async pressings(id) { return (await (await sync.request(`discogs/release/${id}/pressings`)).json()).pressings; },
   /** The same photos to look through: {gatefold: whether Discogs calls it one, photos: [{key, thumb, path, w, h, main}]}. An older server gives them no keys. */
   async pictures(id) {
     const { images, gatefold = false } = await (await sync.request(`discogs/release/${id}`)).json();

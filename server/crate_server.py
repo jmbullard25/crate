@@ -19,6 +19,7 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type", "key", "width", "height"}], "tracks": [{"position", "title", "duration", "artist"}],
                                           "formats": [{"name", "text", "qty", "descriptions": []}], "gatefold": whether it says so anywhere}
   GET    /api/discogs/release/ID/image/N  the full-size image, N counting from 0
+  GET    /api/discogs/release/ID/pressings  {"pressings": [ID, ...]}  up to 8 others of the album on vinyl, gatefolds first
   GET    /api/discogs/release/ID/prices   {"currency", "prices": {"mint": cents, "nearMint": cents, ...}}  what Discogs suggests for each grade
   GET    /api/discogs/collection           {"currency", "low", "median", "high", "records"}  what past sales say your Discogs collection is worth, in cents
   GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
@@ -354,6 +355,18 @@ class Discogs:
                 "tracks": tracklist(self._release(id_).get("tracklist")),
                 "formats": [{**{k: str(f.get(k) or "") for k in ("name", "text", "qty")}, "descriptions": [str(d) for d in f.get("descriptions") or []]}
                             for f in self._release(id_).get("formats") or [] if isinstance(f, dict)]}
+
+    def pressings(self, id_):
+        """Other vinyl pressings of the same album: the ones called gatefolds first, then from the same country, then the newest."""
+        release = self._release(id_)
+        master = release.get("master_id")
+        if type(master) is not int or master <= 0:
+            return {"pressings": []}
+        found = self._api(f"/masters/{master}/versions?{urlencode({'format': 'Vinyl', 'per_page': 100})}", self.token())
+        versions = [v for v in found.get("versions") or [] if isinstance(v, dict) and type(v.get("id")) is int and v["id"] != id_ and v.get("thumb")]
+        newest = sorted(versions, key=lambda v: str(v.get("released") or ""), reverse=True)
+        best = sorted(newest, key=lambda v: (not re.search(r"\bgat(e[ -]?fold)?\b", str(v.get("format")), re.I), v.get("country") != release.get("country")))
+        return {"pressings": [v["id"] for v in best[:8]]}
 
     def barcode(self, code):
         """The releases with this barcode. A UPC may be filed with or without the leading zero that makes it an EAN."""
@@ -762,6 +775,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if not image_type(image):
                     raise LookupFailed(502, "Discogs sent something that isn't an image.")
                 return self.reply(200, image, image_type(image))
+            elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})/pressings", url.path)):
+                return self.reply(200, self.discogs.pressings(int(m[1])))
             elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})/prices", url.path)):
                 return self.reply(200, self.discogs.prices(int(m[1])))
             elif method == "GET" and url.path == "/api/discogs/collection":
