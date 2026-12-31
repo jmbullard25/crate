@@ -1,5 +1,5 @@
 // What a collection is worth: suggestions from Discogs, prices that imports left in the notes, and the totals.
-import { CONDITIONS, copiesOf, FORMAT_KEYS, isDigital, kindOf, withCopyChanged } from './model.js';
+import { CONDITIONS, copiesOf, FORMAT_KEYS, FORMATS, isDigital, kindOf, withCopyChanged } from './model.js';
 import { sync } from './sync.js';
 
 export const CURRENCY = 'USD';
@@ -58,6 +58,23 @@ export function worth(items) {
     }
   }
   return { ...all, formats: FORMAT_KEYS.filter((f) => formats.has(f)).map((format) => ({ format, ...formats.get(format) })) };
+}
+
+/**
+ * Where to look up a price yourself: what the same thing sold for on eBay and, for games, PriceCharting's guide.
+ * Neither lets an app like this one read its prices for free, so these are only links.
+ */
+export function priceLinks(item) {
+  const title = item.title.trim(), kind = kindOf(item.format);
+  if (!title) return [];
+  // A console's own name often has it already ("Game Boy Color"), and a director's is never in a listing.
+  const has = (s) => title.toLowerCase().includes(s.toLowerCase());
+  const about = kind === 'game' ? [item.artist] : kind === 'video' ? [FORMATS[item.format].name] : [item.artist, kind === 'music' && FORMATS[item.format].name];
+  const words = [title, ...about.filter((s) => s && s.trim() && !has(s.trim()))].join(' ').replace(/\s+/g, ' ');
+  return [
+    { name: 'eBay Sold', url: `https://www.ebay.com/sch/i.html?${new URLSearchParams({ _nkw: words, LH_Sold: 1, LH_Complete: 1 })}` },
+    ...(kind === 'game' ? [{ name: 'PriceCharting', url: `https://www.pricecharting.com/search-products?${new URLSearchParams({ q: words, type: 'prices' })}` }] : []),
+  ];
 }
 
 // ---------- Discogs ----------

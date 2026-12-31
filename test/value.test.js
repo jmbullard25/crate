@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { arrangement, copiesOf, newItem, normalize, valueOf, withCopy, withoutCopy } from '../web/js/model.js';
 import { exportCSV, parseCollectionCSV } from '../web/js/io.js';
-import { parseMoney, priceable, pricedInNotes, priceInNotes, usePrices, usePricesInNotes, worth } from '../web/js/value.js';
+import { parseMoney, priceable, pricedInNotes, priceInNotes, priceLinks, usePrices, usePricesInNotes, worth } from '../web/js/value.js';
 
 const two = () => {
   const item = newItem({ title: 'Rumours', format: 'vinyl', condition: 'nearMint', discogsID: 7, pricePaid: 1000, value: 2500 });
@@ -57,4 +57,12 @@ test('spreadsheet export and back, and sorting', () => {
   const back = parseCollectionCSV(exportCSV(items), []).items;
   assert.deepEqual(back.flatMap(copiesOf).map((c) => [c.pricePaid, c.value, c.valued]), items.flatMap(copiesOf).map((c) => [c.pricePaid, c.value, c.valued]));
   assert.equal([...items].sort(arrangement('all', 'value').cmp)[0].title, 'Rumours');
+});
+
+test('links to look a price up', () => {
+  const words = (fields) => priceLinks(newItem(fields)).map((l) => { const q = new URL(l.url).searchParams; return q.get('_nkw') ?? q.get('q'); });
+  assert.deepEqual(words({ title: 'Ratchet & Clank', artist: 'PlayStation 2', format: 'videoGame' }), ['Ratchet & Clank PlayStation 2', 'Ratchet & Clank PlayStation 2']);
+  assert.deepEqual(words({ title: 'Game Boy Color', artist: 'Game Boy', format: 'gameHardware' }), ['Game Boy Color', 'Game Boy Color']);
+  assert.deepEqual(words({ title: 'Alien', artist: 'Ridley Scott', format: 'vhs' }), ['Alien VHS']);
+  assert.deepEqual(words({ title: '', format: 'dvd' }), []);
 });

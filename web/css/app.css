@@ -791,6 +791,10 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .worth .add-actions { margin-top: 10px; }
 .worth .added { white-space: normal; font-variant-numeric: tabular-nums; }
 
+@media (hover: hover) { .price-links a:hover { text-decoration: underline; } }
+.price-links { display: flex; justify-content: flex-end; gap: 18px; }
+.price-links a { display: grid; align-items: center; min-height: 44px; text-decoration: none; white-space: nowrap; }
+
 /* The insurance list: never on screen, and the only thing on paper. */
 #print { display: none; }
 @media print {
