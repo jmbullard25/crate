@@ -193,7 +193,7 @@ class FakeDiscogs(BaseHTTPRequestHandler):
             images = [{"type": "secondary", "uri": here + "/img/back", "uri150": here + "/img/back150"},
                       {"type": "primary", "uri": here + "/img/front", "uri150": here + "/img/front150"},
                       {"type": "secondary", "uri": "http://evil.example/x"}]
-            status, body = 200, json.dumps({"images": images, "tracklist": TRACKLIST}).encode()
+            status, body = 200, json.dumps({"images": images, "tracklist": TRACKLIST, "formats": [{"name": "Vinyl", "qty": "1", "text": "Blue Translucent", "descriptions": ["LP", "Album"]}, {"name": "CD"}]}).encode()
         elif self.path.startswith("/database/search?type=release&barcode="):
             found = [{"id": 7, "title": "A - B", "year": "1982", "format": ["CD"], "label": ["L", "M"], "catno": "C1"}, {"title": "no id"}]
             status, body = 200, json.dumps({"results": found if "=0042100005264&" in self.path else []}).encode()
@@ -303,6 +303,7 @@ class DiscogsTest(Base):
         self.assertEqual([i["type"] for i in release["images"]], ["primary", "secondary"])
         self.assertEqual([(t["position"], t["title"], t["duration"], t["artist"]) for t in release["tracks"]],
                          [("", "First Side", "", ""), ("A1", "One", "3:45", "Prince & Band"), ("", "Medley", "5:00", ""), ("A2.a", "Two", "", "")])
+        self.assertEqual(release["formats"], [{"name": "Vinyl", "text": "Blue Translucent", "descriptions": ["LP", "Album"]}, {"name": "CD", "text": "", "descriptions": []}])
         self.assertEqual(self.call("GET", "/api/discogs/release/7/image/0"), (200, JPEG))
         self.assertIn(("/img/front", None), FakeDiscogs.seen)  # images are fetched without the token
         self.assertEqual(self.call("GET", "/api/discogs/release/7/image/2")[0], 404)

@@ -71,6 +71,14 @@ export const discogs = {
     const { tracks = [], url } = await (await sync.request(`discogs/release/${id}`)).json();
     return { tracks, url };
   },
+  /** What a record is pressed on, in one line: 'LP, Album · Blue Translucent'. */
+  async pressing(id) {
+    const { formats } = await (await sync.request(`discogs/release/${id}`)).json();
+    if (!formats) throw new Error('older server');
+    const of = formats.filter((f) => f.name === 'Vinyl');
+    const kinds = [...new Set(of.flatMap((f) => f.descriptions))].join(', ') || 'Vinyl', text = of.find((f) => f.text)?.text;
+    return text ? `${kinds} · ${text}` : kinds;
+  },
   async covers(id) {
     const { images, url } = await (await sync.request(`discogs/release/${id}`)).json();
     return images.map((img, n) => ({ id: `dg-${id}-${n}`, thumb: img.thumb, path: `discogs/release/${id}/image/${n}`, link: url,

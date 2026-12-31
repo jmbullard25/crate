@@ -10,6 +10,7 @@ import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, valid
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
+import { hasTwoColors, kitKey, makeKit, packVinylColor, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName } from './media.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
 // ============ State ============
@@ -171,7 +172,7 @@ function renderCollection() {
     el.innerHTML = tableHTML(groups);
   }
   observeArtwork(el);
-  hideFlipSource();
+  hideLiftSource();
 }
 
 /** How many things these are, counting every copy that belongs in the section on show. */
@@ -365,7 +366,7 @@ function refreshItem(id) {
     return;
   }
   observeArtwork($('collection'));
-  hideFlipSource();
+  hideLiftSource();
 }
 
 function renderSelection() {
@@ -530,16 +531,65 @@ function refreshPlay(id, whole = false) {
   if (count) count.textContent = dlcList(item).length || '';
 }
 
+/** What goes with the cover, which moves in by itself (see lift). Without a picture, the cover is where you add one. */
+function stageHTML(item) {
+  if (item.hasArtwork) return '<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>';
+  return `<button class="stage-hit" data-action="artwork" aria-label="Choose your own image"></button>
+    <span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
+    <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`;
+}
+
+const swatch = (color) => `<i class="swatch" style="--c:${VINYL_COLORS[color]}"></i>`;
+function vinylHTML(item) {
+  if (item.format !== 'vinyl') return '';
+  const now = vinylColor(item);
+  const colors = (part, label) => `<div class="pick"><span>${label}</span><div class="swatches" role="group" aria-label="${label}">${Object.keys(VINYL_COLORS).map((c) =>
+    `<button data-vinyl-${part}="${c}" aria-label="${c}" title="${c}" aria-pressed="${c === now[part]}">${swatch(c)}</button>`).join('')}</div></div>`;
+  return `<div class="group-title">Vinyl Color</div>
+    <div class="group">
+      <details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${now.look === 'Picture Disc' ? '' : swatch(now.a)}${hasTwoColors(now.look) ? swatch(now.b) : ''}${vinylColorName(now)}</span>${icon('chevronDown')}</summary>
+        ${now.look === 'Picture Disc' ? '' : colors('a', 'Color')}
+        <div class="pick"><span>Pattern</span><div class="looks" role="group" aria-label="Pattern">${VINYL_LOOKS.map((l) => `<button class="btn toggle" data-vinyl-look="${l}" aria-pressed="${l === now.look}">${l}</button>`).join('')}</div></div>
+        ${hasTwoColors(now.look) ? colors('b', 'Second Color') : ''}
+        ${now.by === 'you' ? `<div class="pick"><button class="btn link-btn" data-vinyl-reset>${item.pressing ? 'Use the Color from Discogs' : 'Back to Black'}</button></div>` : ''}
+      </details>
+      ${item.pressing ? `<div class="field"><span>Discogs</span><span class="value">${esc(item.pressing)}</span></div>` : ''}
+    </div>`;
+}
+
+/** Redraws the open record and its color when that changed, keeping the choices open and the focus where it was. */
+function refreshVinyl() {
+  const section = document.querySelector('[data-detail] [data-vinyl]');
+  const item = section && store.get(section.closest('[data-detail]').dataset.detail);
+  if (!item) return;
+  const html = vinylHTML(item);
+  if (section.shown === html) return;
+  const open = !!section.querySelector('details')?.open;
+  const had = section.contains(document.activeElement) ? Object.entries(document.activeElement.dataset)[0] : null;
+  section.innerHTML = section.shown = html;
+  if (open) section.querySelector('details')?.setAttribute('open', '');
+  if (had) ([...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1] && had[1]) ?? section.querySelector('summary'))?.focus({ preventScroll: true });
+  if (item.format === 'vinyl') lift.kit?.paint();
+}
+
+const pressingLookups = new Set(); // ids asked about since Crate was opened
+/** Asks Discogs once what a record is pressed on, and keeps the answer with the item. */
+async function lookUpPressing(id) {
+  const { format, discogsID, pressing } = store.get(id) ?? {};
+  if (format !== 'vinyl' || !discogsID || pressing || pressingLookups.has(id) || !await discogs.connected()) return;
+  pressingLookups.add(id);
+  try {
+    const found = await discogs.pressing(discogsID);
+    await settled();
+    if (store.get(id)?.discogsID === discogsID) await store.update(id, { pressing: found });
+  } catch { pressingLookups.delete(id); } // next time it's opened
+}
+
 function detailHTML(item) {
   const f = FORMATS[item.format];
   const isVideo = f.video;
   return `<div class="detail" data-detail="${item.id}">
-    <div class="detail-side">
-    <div class="cover" data-cover>
-      ${artHTML(item, { full: true })}
-      ${item.hasArtwork ? '' : `<span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
-      <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`}
-    </div>
+    <div class="stage" data-cover>${stageHTML(item)}</div>
     <div class="quick">
       ${item.isWishlist ? `<button class="btn primary own" data-action="own">${ownHTML(item)}</button>` : ''}
       <button class="btn toggle fav" data-toggle="isFavorite" aria-pressed="${item.isFavorite}">${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite</button>
@@ -548,9 +598,9 @@ function detailHTML(item) {
       <button class="btn" data-action="find-cover" title="Find cover art online" aria-label="Find cover art online">${icon('search')}</button>
       <button class="btn" data-action="artwork" title="Choose your own image" aria-label="Choose your own image">${icon('photo')}</button>
     </div>
-    </div>
 
-    <div class="detail-main">
+    <div class="detail-columns"><div>
+    <div class="group-title">Details</div>
     <div class="group">
       <label class="field"><span>Title</span><input data-field="title" value="${esc(item.title)}" placeholder="Title"></label>
       <label class="field"><span data-artist-label>${creatorLabel(item.format)}</span><input data-field="artist" list="dl-artist" value="${esc(item.artist)}" placeholder="${isVideo ? 'Director / Studio' : creatorLabel(item.format)}"></label>
@@ -558,10 +608,13 @@ function detailHTML(item) {
       <label class="field"><span>Year</span><input data-field="year" inputmode="numeric" maxlength="4" value="${item.year ?? ''}" placeholder="—"></label>
     </div>
 
+    <section data-vinyl aria-label="Vinyl color">${vinylHTML(item)}</section>
+
     <section data-tracks aria-label="Tracks">${tracksHTML(item)}</section>
 
     <section data-play aria-label="Playing">${playHTML(item)}</section>
 
+    </div><div>
     <div class="group-title">Release</div>
     <div class="group">
       <label class="field"><span>Label</span><input data-field="label" list="dl-label" value="${esc(item.label)}" placeholder="—"></label>
@@ -578,7 +631,7 @@ function detailHTML(item) {
       <span class="spacer" style="flex:1"></span>
       <button class="btn danger" data-action="delete-one">${icon('trash')}Delete</button>
     </div>
-    </div>
+    </div></div>
     ${datalist('dl-artist', 'artist')}${datalist('dl-label', 'label')}${datalist('dl-genre', 'genre', genresFor(item.format))}${datalist('dl-location', 'location')}
   </div>`;
 }
@@ -660,6 +713,8 @@ const showPhysical = (detail, item) => { for (const el of detail.querySelectorAl
 function bindDetail(root, id) {
   const detail = root.querySelector('[data-detail]');
   if (!trackList(store.get(id)) && trackLookups.get(id) !== 'none') lookUpTracks(id);
+  lookUpPressing(id);
+  detail.addEventListener('toggle', (e) => { if (e.target.matches('.vinyl-pick')) stage()?.classList.toggle('stay', e.target.open); }, true); // the record stays in sight while you color it
 
   detail.addEventListener('input', (e) => {
     if ('hours' in e.target.dataset) {
@@ -684,9 +739,9 @@ function bindDetail(root, id) {
     if (copy) store.updateCopy(id, copy.dataset.copy, { [field]: value }); else store.update(id, { [field]: value });
     if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
       const item = store.get(id);
-      detail.querySelector('[data-cover] .slot').outerHTML = artHTML(item, { full: true });
       detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
-      observeArtwork(detail);
+      if (!item.hasArtwork) refreshKit(true); // the placeholder has the format's shape
+      lookUpPressing(id);
       refreshTracks(id);
       refreshPlay(id, true);
       showPhysical(detail, item);
@@ -719,6 +774,14 @@ function bindDetail(root, id) {
         b.innerHTML = icon(on ? 'starFill' : 'star');
         b.setAttribute('aria-checked', Number(b.dataset.star) === rating);
       }
+    } else if (t.dataset.vinylA || t.dataset.vinylB || t.dataset.vinylLook) {
+      const { look, a, b } = vinylColor(item);
+      store.update(id, { vinylColor: packVinylColor({ look: t.dataset.vinylLook ?? look, a: t.dataset.vinylA ?? a, b: t.dataset.vinylB ?? b }) });
+    } else if ('vinylReset' in t.dataset) {
+      store.update(id, { vinylColor: '' });
+    } else if (t.dataset.action === 'slide') {
+      slideOut(!lift.wanted);
+      t.setAttribute('aria-pressed', lift.wanted);
     } else if (t.dataset.action === 'own') {
       moveItems(new Set([id]), false, id);
     } else if (t.dataset.action === 'more-copies') {
@@ -783,9 +846,9 @@ async function setArtworkFromFile(id, file) {
 
 function refreshDetailCover(id) {
   for (const d of document.querySelectorAll(`[data-detail="${CSS.escape(id)}"]`)) {
-    const cover = d.querySelector('[data-cover]');
-    cover.innerHTML = artHTML(store.get(id), { full: true });
-    observeArtwork(cover);
+    for (const el of d.querySelectorAll('.stage > :not(.kit)')) el.remove();
+    d.querySelector('.stage').insertAdjacentHTML('beforeend', stageHTML(store.get(id)));
+    if (lift.id === id) refreshKit(true);
   }
 }
 
@@ -1197,7 +1260,7 @@ function select(id, { additive = false, range = false } = {}) {
   renderSelection();
 }
 
-/** The cover lifts off the shelf, grows and turns over; its back is the item's details. `then` runs once they're closed. */
+/** The cover lifts off the shelf, what's inside slides out of it, and the details are underneath. `then` runs once they're closed. */
 function openDetail(id, { fly = true, then } = {}) {
   const item = store.get(id);
   if (!item) return;
@@ -1206,7 +1269,7 @@ function openDetail(id, { fly = true, then } = {}) {
   openSheet({
     html: `<div class="sheet-head"><span class="spacer"></span><h2>${esc(displayTitle(item))}</h2><button class="btn link-btn" data-close title="Done (Esc)">Done</button></div>${detailHTML(item)}`,
     bind: (body) => bindDetail(body, id),
-    flip: { id, fly },
+    lift: { id, fly },
     onClose: ({ replaced }) => {
       const now = store.get(id);
       if (now && JSON.stringify(now) !== before) {
@@ -1475,126 +1538,187 @@ const sheet = {
   onClose: null,
   returnFocus: null,
   height: 0,
-  mode: 'sheet', // 'sheet' | 'dialog' | 'flip'
+  mode: 'sheet', // 'sheet' | 'dialog' | 'lift'
 };
 
-// The flip: two flat faces turned together. The front is a copy of the cover, the back is the sheet.
-// Position, size and angle all follow one spring (0…1000), so it can be reversed part-way.
-const flip = {
+// The lift: an item's cover flies from its shelf to the top of the sheet, then what's inside slides out of it. While they
+// move they're in #lift, above the sheet; at rest they're part of the sheet, so they scroll with the details.
+// Both springs run 0…1000 and can be reversed part-way.
+const lift = {
   id: null, // item whose cover is off the shelf
+  kit: null, // the cover and its medium, see media.js
+  key: '',
   from: null, // where that cover sits on screen; null = fade instead of flying
   to: null,
   ar: 1, // the cover's real width ÷ height
+  out: new Spring(0), // how far the medium is out
+  wanted: true, // whether it should be
   drag: new Spring(0, { damping: 1, response: 0.35 }), // phones: pulled down by the header
   moving: false,
   waiting: [], // work held back until it stops, see settled
 };
-flip.drag.onUpdate = () => { if (sheet.mode === 'flip') applySheet(sheet.spring.value); };
+lift.drag.onUpdate = () => { if (sheet.mode === 'lift') applySheet(sheet.spring.value); };
+lift.out.onUpdate = (v) => {
+  lift.kit?.pose(v / 1000, sheet.spring.value / 1000);
+  if (!sheet.open && v < 300) putBack();
+};
+lift.out.onRest = () => arrived();
 
-/** Resolves once nothing is flipping. Redrawing the page part-way would drop frames. */
-const settled = () => (flip.moving ? new Promise((resolve) => { flip.waiting.push(resolve); }) : Promise.resolve());
+/** Resolves once nothing is moving. Redrawing the page part-way would drop frames. */
+const settled = () => (lift.moving ? new Promise((resolve) => { lift.waiting.push(resolve); }) : Promise.resolve());
 
-function flipStopped() {
-  flip.moving = false;
-  for (const resolve of flip.waiting.splice(0)) resolve();
+function liftStopped() {
+  lift.moving = false;
+  for (const resolve of lift.waiting.splice(0)) resolve();
 }
 
-const flipSource = () => flip.id && $('collection').querySelector(`[data-id="${CSS.escape(flip.id)}"]`);
+const liftSource = () => lift.id && $('collection').querySelector(`[data-id="${CSS.escape(lift.id)}"]`);
 
 /** Leaves a gap where the lifted cover was, also after the collection re-renders. */
-function hideFlipSource() {
+function hideLiftSource() {
   for (const el of $('collection').querySelectorAll('.lifted')) el.classList.remove('lifted');
-  if (flip.from) flipSource()?.classList.add('lifted');
+  if (lift.from) liftSource()?.classList.add('lifted');
 }
 
-function measureFlip() {
-  const el = $('sheet');
-  flip.to = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
-  const r = flipSource()?.querySelector('.art')?.getBoundingClientRect();
+const stage = () => $('sheet-body').querySelector('.stage');
+
+/** Where the cover rests, measured from the stage's corner. */
+const restingPlace = () => ({ x: (stage().clientWidth - lift.kit.total) / 2, y: (stage().clientHeight - lift.kit.h) / 2 });
+
+function measureLift() {
+  const art = liftSource()?.querySelector('.art'), r = art?.getBoundingClientRect();
   const view = $('collection').getBoundingClientRect();
   const onScreen = r && r.width && r.bottom > view.top && r.top < view.bottom;
-  flip.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
-  if (r?.width) flip.ar = r.width / r.height; // until the full cover has loaded
+  lift.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+}
+
+/** The cover's shape: from its picture on the shelf, which is there already, or else its format's until it has loaded. */
+function coverShape(item) {
+  const img = item.hasArtwork && liftSource()?.querySelector('.art img');
+  return img?.naturalWidth ? img.naturalWidth / img.naturalHeight : FORMATS[item.format].ar ?? 1;
 }
 
 // The shelf crops covers to fit their slot. An opened item shows the whole cover in its own shape.
 document.addEventListener('load', (e) => {
-  const art = e.target.closest?.('[data-cover] .art, .flip-front .art');
-  if (!art || !e.target.naturalWidth) return;
+  if (!e.target.naturalWidth || !e.target.closest?.('.kit-cover')) return;
   const ar = e.target.naturalWidth / e.target.naturalHeight;
-  if (art.closest('.flip-front')) flip.ar = ar; else art.style.setProperty('--ar', ar);
+  if (Math.abs(ar / lift.ar - 1) > 0.01) { lift.ar = ar; buildKit(); }
 }, true);
 
-function paintFlipFront() {
-  const item = store.get(flip.id);
-  if (!item) return;
+/** Makes the cover and its medium, in the place and position of the ones that were there. */
+function buildKit() {
+  const item = store.get(lift.id), at = stage();
+  if (!item || !at) return;
+  const box = getComputedStyle(at);
+  const before = lift.kit;
   // Decode straight away: a blank first frame would show as a flicker.
-  $('flip-front').innerHTML = artHTML(item, { full: true }).replace('<img ', '<img decoding="sync" ');
-  observeArtwork($('flip-front'));
+  lift.kit = makeKit(item, {
+    cover: artHTML(item, { full: true }).replace('<img ', '<img decoding="sync" '),
+    src: item.hasArtwork ? store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id) : null,
+    ar: lift.ar,
+    width: Math.min(at.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight), 600),
+    height: at.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom),
+  });
+  lift.key = kitKey(item);
+  if (lift.from) lift.kit.el.style.setProperty('--grow', Math.max(1, lift.kit.h / lift.from.h));
+  before?.forget();
+  if (before) before.el.replaceWith(lift.kit.el); else at.prepend(lift.kit.el);
+  observeArtwork(lift.kit.el);
+  if (lift.kit.el.parentElement === at) land();
+  applySheet(sheet.spring.value);
+  if (item.hasArtwork && !lift.kit.src) store.thumbURL(item).then((url) => { if (url && lift.kit?.item === item) { lift.kit.src = url; lift.kit.paint(); } }).catch(() => {});
 }
 
-function applyFlip(v) {
-  const el = $('sheet'), front = $('flip-front');
-  const p = v / 1000;
-  const shown = Math.max(0, Math.min(1, p));
+/** Redraws them when the open item changed in a way that shows. `whole`: its picture did. */
+function refreshKit(whole = false) {
+  const item = sheet.open && sheet.mode === 'lift' && store.get(lift.id);
+  if (!item || !lift.kit) return;
+  if (whole || kitKey(item) !== lift.key) { lift.ar = whole || !item.hasArtwork ? coverShape(item) : lift.ar; buildKit(); }
+}
+
+/** Hands the cover to the sheet. */
+function land() {
+  const { el } = lift.kit, at = stage(), { x, y } = restingPlace();
+  if (el.parentElement !== at) at.prepend(el);
+  el.style.transform = `translate(${x}px, ${y}px)`;
+  at.classList.add('landed');
+}
+
+/** Hands it back, to fly on its own. */
+function takeOff() {
+  const { el } = lift.kit;
+  if (el.parentElement === $('lift')) return;
+  const { transform } = $('sheet').style;
+  $('sheet').style.transform = '';
+  const r = stage().getBoundingClientRect(), { x, y } = restingPlace();
+  $('sheet').style.transform = transform;
+  lift.to = { x: r.left + x, y: r.top + y };
+  stage().classList.remove('landed');
+  $('lift').append(el);
+}
+
+/** Runs when either spring comes to rest. */
+function arrived() {
+  if (!sheet.open || sheet.mode !== 'lift' || sheet.spring.value !== 1000 || lift.out.value !== lift.out.target) return;
+  land();
+  liftStopped();
+}
+
+function slideOut(out) {
+  lift.wanted = out;
+  lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: 0.5 } : { damping: 1, response: 0.3 });
+}
+
+/** The way back, once the medium is nearly inside. */
+function putBack() {
+  if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.34 : 0.22 });
+}
+
+function applyLift(v) {
+  const el = $('sheet'), { kit, from, to } = lift;
+  const p = v / 1000, shown = Math.max(0, Math.min(1, p));
+  const pull = lift.drag.value * p;
   $('scrim').style.opacity = String(shown);
-  el.style.pointerEvents = '';
-  const pull = flip.drag.value * p;
-  if (!flip.from) {
-    front.hidden = true;
-    el.style.opacity = String(shown);
-    el.style.transform = `translateY(${pull}px) scale(${0.94 + 0.06 * p})`;
-    return;
+  el.style.opacity = p === 1 ? '' : String(Math.min(1, shown * 1.5));
+  // At rest no scale, so text is crisp.
+  el.style.transform = p !== 1 ? `translateY(${(1 - p) * 22 + pull}px) scale(${0.96 + 0.04 * p})` : pull ? `translateY(${pull}px)` : '';
+  if (kit && from && kit.el.parentElement === $('lift')) {
+    const mix = (a, b) => a + (b - a) * p;
+    const arc = -26 * Math.sin(Math.PI * shown);
+    kit.el.style.transform = `translate(${mix(from.x, to.x)}px, ${mix(from.y, to.y) + arc + pull}px) scale(${mix(from.h / kit.h, 1)})`;
+    // It opens out from the shelf's crop to the whole cover early on.
+    const uncrop = Math.min(1, shown * 4);
+    const width = `${Math.round(kit.h * ((from.w / from.h) * (1 - uncrop) + kit.ar * uncrop))}px`;
+    const cover = kit.el.firstElementChild;
+    if (cover.style.width !== width) cover.style.width = width;
   }
-  el.style.opacity = '';
-  if (p === 1) { // at rest: no 3D, so text is crisp and fields behave normally
-    front.hidden = true;
-    el.style.transform = pull ? `translateY(${pull}px)` : '';
-    return;
-  }
-  const { from, to } = flip;
-  const mix = (a, b) => a + (b - a) * p;
-  const w = Math.max(1, mix(from.w, to.w)), h = Math.max(1, mix(from.h, to.h));
-  // The front opens out from the shelf's crop to the whole cover. Only its height has to match the
-  // back: they swap edge-on, where width can't be seen.
-  const uncrop = Math.min(1, shown * 4);
-  const shape = (from.w / from.h) * (1 - uncrop) + flip.ar * uncrop;
-  const cx = mix(from.x + from.w / 2, to.x + to.w / 2), cy = mix(from.y + from.h / 2, to.y + to.h / 2) + pull - 28 * Math.sin(Math.PI * shown); // a slight arc
-  const angle = 180 * p;
-  const back = angle > 90;
-  front.hidden = back;
-  // The back is see-through until its turn, not hidden, so it has already been drawn when the faces swap.
-  el.style.opacity = back ? '' : '0';
-  el.style.pointerEvents = back ? '' : 'none';
-  if (back) {
-    el.style.transform = `translate(${cx - to.x - to.w / 2}px, ${cy - to.y - to.h / 2}px) perspective(1600px) rotateY(${angle - 180}deg) scale(${w / to.w}, ${h / to.h})`;
-  } else {
-    // Laid out once at full size and scaled from there: a new size would mean drawing the cover again.
-    const width = `${Math.round(to.h * shape)}px`, height = `${to.h}px`;
-    if (front.style.width !== width) front.style.width = width;
-    if (front.style.height !== height) front.style.height = height;
-    front.style.setProperty('--grow', to.h / from.h);
-    front.style.transform = `translate(${cx - (to.h * shape) / 2}px, ${cy - to.h / 2}px) perspective(1600px) rotateY(${angle}deg) scale(${h / to.h})`;
-  }
+  kit?.pose(lift.out.value / 1000, p);
+  if (sheet.open && lift.wanted && p > 0.74 && lift.out.target !== 1000) slideOut(true);
 }
 
-function endFlip() {
-  flip.id = flip.from = null;
-  flip.drag.stop();
-  flip.drag.value = 0;
-  hideFlipSource();
-  $('flip-front').hidden = true;
-  $('flip-front').innerHTML = '';
-  $('sheet').style.opacity = $('sheet').style.pointerEvents = '';
-  flipStopped();
+function endLift() {
+  lift.id = lift.from = null;
+  lift.kit?.el.remove();
+  lift.kit?.forget();
+  lift.kit = null;
+  lift.out.stop();
+  lift.out.value = lift.out.target = lift.out.velocity = 0;
+  lift.drag.stop();
+  lift.drag.value = 0;
+  hideLiftSource();
+  $('sheet').style.opacity = '';
+  liftStopped();
 }
+
+// A new width changes what fits.
+addEventListener('resize', () => { if (sheet.open && sheet.mode === 'lift' && lift.kit && !lift.moving) buildKit(); });
 
 sheet.spring.onUpdate = (v) => applySheet(v);
 
 function applySheet(v) {
   const el = $('sheet');
-  if (sheet.mode === 'flip') {
-    applyFlip(v);
+  if (sheet.mode === 'lift') {
+    applyLift(v);
   } else if (sheet.mode === 'sheet') {
     // v = translateY in px; 0 = fully open
     el.style.transform = `translateY(${v}px)`;
@@ -1608,17 +1732,18 @@ function applySheet(v) {
   }
 }
 
-function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null, origin, onClose, focus, still = false }) {
+function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null, origin, onClose, focus, still = false }) {
   still &&= sheet.open; // takes over from the sheet that's showing, without moving
   if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
   closeMenu();
-  sheet.mode = flipOf ? 'flip' : isNarrow() ? 'sheet' : 'dialog';
+  sheet.mode = liftOf ? 'lift' : isNarrow() ? 'sheet' : 'dialog';
   sheet.onClose = onClose ?? null;
   sheet.returnFocus = document.activeElement;
   const el = $('sheet');
   el.classList.toggle('tall', tall);
   el.classList.toggle('wide', wide);
-  el.classList.toggle('flip', !!flipOf);
+  el.classList.toggle('lift', !!liftOf);
+  if (liftOf) el.style.setProperty('--tint', FORMATS[store.get(liftOf.id).format].tint);
   $('sheet-body').innerHTML = html;
   el.setAttribute('aria-label', $('sheet-body').querySelector('h2')?.textContent ?? '');
   $('layer').hidden = false;
@@ -1627,22 +1752,28 @@ function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null
   observeArtwork($('sheet-body'));
   sheet.open = true;
 
-  if (sheet.mode === 'flip') {
-    el.style.transformOrigin = '';
-    flip.id = flipOf.id;
-    measureFlip();
-    if (!flipOf.fly) flip.from = null;
-    paintFlipFront();
+  if (sheet.mode === 'lift') {
+    el.style.transformOrigin = el.style.transform = '';
+    lift.id = liftOf.id;
+    lift.wanted = true;
+    lift.moving = true;
+    measureLift();
+    if (!liftOf.fly) lift.from = null;
+    lift.ar = coverShape(store.get(lift.id));
+    buildKit();
+    const { kit } = lift;
+    if (lift.from) takeOff();
     sheet.spring.set(0);
-    hideFlipSource();
-    flip.moving = true;
-    sheet.spring.onRest = flipStopped;
-    // Both faces are drawn in the first frame. Setting off after it keeps that from eating the start of the turn.
-    const start = flip.start = () => {
-      if (flip.start !== start || !sheet.open || sheet.mode !== 'flip') return;
-      sheet.spring.to(1000, flip.from ? { damping: 0.88, response: 0.46 } : { damping: 1, response: 0.3 });
+    hideLiftSource();
+    sheet.spring.onRest = arrived;
+    // Everything is drawn in the first frame. Setting off after it keeps that from eating the start of the flight.
+    const start = async () => {
+      await Promise.race([kit.painted, new Promise((resolve) => { setTimeout(resolve, 120); })]);
+      await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+      if (!sheet.open || sheet.mode !== 'lift' || sheet.spring.target !== 0 || lift.id !== liftOf.id) return;
+      sheet.spring.to(1000, lift.from ? { damping: 0.9, response: 0.44 } : { damping: 1, response: 0.3 });
     };
-    if (reducedMotion.matches) start(); else requestAnimationFrame(() => requestAnimationFrame(start));
+    if (reducedMotion.matches) sheet.spring.to(1000); else start();
   } else if (sheet.mode === 'sheet') {
     el.style.opacity = '';
     el.style.transformOrigin = '';
@@ -1672,7 +1803,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
   const finish = () => {
     sheet.spring.onRest = null;
     $('layer').hidden = true;
-    if (sheet.mode === 'flip') endFlip();
+    if (sheet.mode === 'lift') endLift();
     $('sheet-body').innerHTML = '';
     const cb = sheet.onClose;
     sheet.onClose = null;
@@ -1681,15 +1812,17 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
   };
   if (immediate || reducedMotion.matches) { sheet.spring.set(sheet.mode === 'sheet' ? sheet.height : 0); finish(); return; }
   sheet.spring.onRest = () => { if (!sheet.open) finish(); };
-  if (sheet.mode === 'flip') {
-    flip.moving = true;
-    // The cover may have moved, changed or scrolled away since it was opened.
-    flip.drag.stop();
-    measureFlip();
-    if (!flyBack) flip.from = null;
-    paintFlipFront();
-    hideFlipSource();
-    sheet.spring.to(0, { damping: 1, response: flip.from ? 0.34 : 0.22 });
+  if (sheet.mode === 'lift') {
+    lift.moving = true;
+    // The shelf may have moved or scrolled away since it was opened.
+    lift.drag.stop();
+    measureLift();
+    if (!flyBack) lift.from = null;
+    if (lift.from) takeOff(); else land();
+    hideLiftSource();
+    lift.wanted = false;
+    if (lift.out.value > 300) lift.out.to(0, { damping: 1, response: 0.26 });
+    else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
   else sheet.spring.to(0, { damping: 1, response: 0.22 });
 }
@@ -1703,12 +1836,12 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
   const tracker = new VelocityTracker();
   let start = null;
   let dragging = false;
-  // What the finger moves: the sheet itself, or a flipped card's offset.
-  const pulled = () => (sheet.mode === 'flip' ? flip.drag : sheet.spring);
-  const height = () => (sheet.mode === 'flip' ? $('sheet').offsetHeight : sheet.height);
+  // What the finger moves: the sheet itself, or an opened item's offset.
+  const pulled = () => (sheet.mode === 'lift' ? lift.drag : sheet.spring);
+  const height = () => (sheet.mode === 'lift' ? $('sheet').offsetHeight : sheet.height);
 
   $('sheet').addEventListener('pointerdown', (e) => {
-    if (!(sheet.mode === 'sheet' || (sheet.mode === 'flip' && isNarrow())) || !sheet.open) return;
+    if (!(sheet.mode === 'sheet' || (sheet.mode === 'lift' && isNarrow())) || !sheet.open) return;
     const handle = e.target.closest('.grabber, .sheet-head');
     if (!handle || e.target.closest('button, input, select, textarea')) return;
     start = { y: e.clientY, value: pulled().value, id: e.pointerId };
@@ -2672,7 +2805,7 @@ function refreshForms() {
       b.innerHTML = icon(on ? 'starFill' : 'star');
       b.setAttribute('aria-checked', Number(b.dataset.star) === item.rating);
     }
-    if (item.hasArtwork !== !!d.querySelector('[data-cover] img')) refreshDetailCover(item.id);
+    if (item.hasArtwork !== !!lift.kit?.el.querySelector('img')) refreshDetailCover(item.id);
     refreshTracks(item.id);
     refreshPlay(item.id);
     showPhysical(d, item);
@@ -2861,7 +2994,9 @@ function bindEvents() {
 
   store.subscribe((detail) => {
     if (detail.undo) return;
-    if (detail.fields?.every((f) => f === 'tracks')) return; // only the open item shows those, and lookUpTracks draws them
+    refreshKit();
+    refreshVinyl();
+    if (detail.fields?.every((f) => ['tracks', 'pressing', 'vinylColor'].includes(f))) return; // only the open item shows those, and lookUpTracks draws them
     refreshCopies(detail.copies);
     refreshOwn();
     refreshMoney();
