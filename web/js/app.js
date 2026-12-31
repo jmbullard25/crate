@@ -13,7 +13,8 @@ import { openViewer } from './viewer.js';
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
-import { ease, kitKey, makeKit } from './media.js';
+import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
+import { ease, kitKey, makeKit, mediumOf } from './media.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -565,7 +566,27 @@ function vinylParts(now) {
     ${colors.length < MOST_COLORS ? `<button data-vinyl-add aria-label="Add a color" title="Add a color">${icon('plus')}</button>` : ''}
     ${colors.length > 2 ? '<button class="btn link-btn" data-vinyl-remove>Remove Color</button>' : ''}`;
 }
+/** The palette, and any other color. */
+const swatchesHTML = (chosen, from = chosen) => `<div class="swatches" role="group" aria-label="Color">${Object.keys(VINYL_COLORS).map((c) => `<button data-vinyl-color="${c}" aria-label="${c}" title="${c}" aria-pressed="${c === chosen}">${swatch(c)}</button>`).join('')}
+            <label class="any-color${!chosen || VINYL_COLORS[chosen] ? '' : ' on'}" title="Any color" style="--c:${!chosen || VINYL_COLORS[chosen] ? 'transparent' : chosen}"><input type="color" data-vinyl-any value="${hexOf(from)}" aria-label="Any color"></label></div>`;
+
+/** The medium of a game whose cartridge or card can have a color, or null. */
+const shellOf = (item) => { const medium = item.format === 'videoGame' && mediumOf(item); return medium && hasShell(medium) ? medium : null; };
+const cartNow = (item) => { const now = cartColor(item, shellOf(item)); return `${swatch(now.color)}${cartColorName(now)}`; };
+function cartHTML(item) {
+  const medium = shellOf(item), now = cartColor(item, medium), usual = cartColor({ ...item, vinylColor: '' }, medium);
+  return `<div class="group-title">${isCard(medium) ? 'Game Card' : 'Cartridge'} Color</div>
+    <div class="group">
+      <details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${cartNow(item)}</span>${icon('chevronDown')}</summary>
+        <div class="pick">${swatchesHTML(now.by ? now.color : null, now.color)}</div>
+        <div class="pick looks-row"><button class="btn toggle" data-vinyl-clear aria-pressed="${now.clear}" ${now.color === 'Clear' ? 'disabled' : ''}>See-through</button></div>
+        ${now.by === 'you' ? `<div class="pick"><button class="btn link-btn" data-vinyl-reset>${usual.by ? `Back to ${cartColorName(usual)}` : 'Back to the Usual Color'}</button></div>` : ''}
+      </details>
+    </div>`;
+}
+
 function vinylHTML(item) {
+  if (shellOf(item)) return cartHTML(item);
   if (item.format !== 'vinyl') return '';
   const count = recordCount(item);
   if (vinylDisc >= count || count === 1) vinylDisc = null;
@@ -581,8 +602,7 @@ function vinylHTML(item) {
         <div class="pick"><span>Pattern</span><div class="looks" role="group" aria-label="Pattern">${VINYL_LOOKS.map((l) => choice('look', l, l === now.look)).join('')}</div></div>
         ${colors.length ? `<div class="pick"><span>${hasMoreColors(now.look) ? 'Colors' : 'Color'}</span>
           <div class="vinyl-parts" role="group" aria-label="Colors of the record">${vinylParts(now)}</div>
-          <div class="swatches" role="group" aria-label="Color">${Object.keys(VINYL_COLORS).map((c) => `<button data-vinyl-color="${c}" aria-label="${c}" title="${c}" aria-pressed="${c === chosen}">${swatch(c)}</button>`).join('')}
-            <label class="any-color${VINYL_COLORS[chosen] ? '' : ' on'}" title="Any color" style="--c:${VINYL_COLORS[chosen] ? 'transparent' : chosen}"><input type="color" data-vinyl-any value="${hexOf(chosen)}" aria-label="Any color"></label></div></div>
+          ${swatchesHTML(chosen)}</div>
         <div class="pick looks-row"><button class="btn toggle" data-vinyl-clear aria-pressed="${now.clear}">See-through</button>
           ${hasAmount(now.look) ? `<div class="looks" role="group" aria-label="How much of the other colors">${AMOUNTS.map((a) => choice('amount', a, a === now.amount)).join('')}</div>` : ''}</div>` : ''}
         <div class="pick" data-vinyl-photo><button class="btn" data-vinyl-photos>${icon('photo')}${now.look === 'Photo' ? 'Use Another Photo' : 'Use a Photo of the Record'}</button></div>
@@ -602,8 +622,8 @@ function refreshVinyl() {
   if (section.shown === key) return;
   section.shown = key;
   if (section.mixing) { // drawing the color picker anew would close it
-    section.querySelector('.vinyl-pick .value').innerHTML = vinylNow(item);
-    section.querySelector('.vinyl-parts').innerHTML = vinylParts(openVinyl(item));
+    section.querySelector('.vinyl-pick .value').innerHTML = item.format === 'vinyl' ? vinylNow(item) : cartNow(item);
+    if (item.format === 'vinyl') section.querySelector('.vinyl-parts').innerHTML = vinylParts(openVinyl(item));
     section.querySelector('.swatches [aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     section.querySelector('.any-color').classList.add('on');
     section.querySelector('.any-color').style.setProperty('--c', section.querySelector('[data-vinyl-any]').value);
@@ -615,11 +635,17 @@ function refreshVinyl() {
     if (tool) section.querySelector('[data-vinyl-photo]')?.replaceWith(tool);
     if (had) ([...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1]) ?? section.querySelector('summary'))?.focus({ preventScroll: true });
   }
-  if (item.format === 'vinyl') lift.kit?.paint();
+  if ((item.format === 'vinyl' || shellOf(item)) && lift.id === item.id) lift.kit?.paint();
 }
 
 /** Does what a click on one of the choices says. Returns false for a click on something else. */
 function changeVinyl(item, data) {
+  if (shellOf(item)) {
+    const { color, clear } = cartColor(item, shellOf(item));
+    if (!data.vinylColor && !('vinylClear' in data)) return false;
+    store.update(item.id, { vinylColor: packCartColor(data.vinylColor ? { color: data.vinylColor, clear } : { color, clear: !clear }) });
+    return true;
+  }
   if (data.vinylCount) { store.update(item.id, { vinylColor: withRecordCount(item, recordCount(item) + Number(data.vinylCount)) }); return true; }
   let now = openVinyl(item);
   if (now.look === 'Photo') now = openVinyl({ ...item, vinylColor: '' }); // back to what Discogs says, to go on from there
@@ -739,7 +765,7 @@ function detailHTML(item) {
       <label class="field"><span>Year</span><input data-field="year" inputmode="numeric" maxlength="4" value="${item.year ?? ''}" placeholder="—"></label>
     </div>
 
-    <section data-vinyl aria-label="Vinyl color">${vinylHTML(item)}</section>
+    <section data-vinyl aria-label="Color">${vinylHTML(item)}</section>
 
     <section data-tracks aria-label="Tracks">${tracksHTML(item)}</section>
 
@@ -933,7 +959,7 @@ function bindDetail(root, id) {
     } else if ('vinylPhotos' in t.dataset) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
-      store.update(id, { vinylColor: withRecordColor(item, vinylDisc, '') });
+      store.update(id, { vinylColor: item.format === 'vinyl' ? withRecordColor(item, vinylDisc, '') : '' });
     } else if (t.dataset.action === 'slide' && turned()) {
       turnOver(1);
     } else if (t.dataset.action === 'slide') {

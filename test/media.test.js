@@ -6,6 +6,7 @@ import { consoleNamed, consoleNames } from '../web/js/barcode.js';
 import { discogs } from '../web/js/covers.js';
 import { sync } from '../web/js/sync.js';
 import { gameMedium, hasDrawing, kitKey, mediumOf } from '../web/js/media.js';
+import { cartColor, cartColorName, dyed, hasShell, packCartColor } from '../web/js/cart.js';
 import { changeVinylColor, colorName, packVinylColor, readVinylColor, recordCount, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from '../web/js/vinyl.js';
 
 const named = (pressing) => vinylColorName(readVinylColor(pressing));
@@ -87,6 +88,21 @@ test('what a game comes on', () => {
     ['intellivision', 'Intellivision'], ['floppy', 'Amiga', 'MS-DOS'], ['floppy5', 'Commodore 64'],
   ]) for (const name of names) assert.equal(gameMedium(name), medium, name);
   assert.deepEqual(['videoGame', 'gameHardware', 'other', 'cd'].map((format) => mediumOf(newItem({ format, artist: 'NES' }))), ['nes', 'box', 'box', 'cd']);
+});
+
+test('the color of a cartridge', () => {
+  const game = (title, artist, vinylColor = '') => newItem({ format: 'videoGame', title, artist, vinylColor });
+  const name = (item) => cartColorName(cartColor(item, mediumOf(item)));
+  assert.deepEqual([name(game('Star Fox 64', 'Nintendo 64')), name(game('Donkey Kong 64', 'Nintendo 64')), name(game('Tony Hawk’s Pro Skater 2', 'N64')), name(game('Pokémon Red Version', 'Game Boy')), name(game('Pokémon: Sapphire Version', 'GBA'))],
+    ['Usual Color', 'Yellow', 'Yellow', 'Red', 'See-through Blue']);
+  const mine = game('Donkey Kong 64', 'Nintendo 64', packCartColor({ color: 'Green', clear: true }));
+  assert.deepEqual([mine.vinylColor, name(mine), cartColor(mine, 'n64').by], ['Solid, See-through, Green', 'See-through Green', 'you']);
+  assert.equal(name(game('Star Fox 64', 'N64', 'Splatter, Red, Black')), 'Usual Color'); // it was a record before
+  assert.deepEqual(['n64', 'card', 'disc', 'huCard'].map(hasShell), [true, true, false, false]);
+  const html = '<svg viewBox="0 0 10 10"><path d="M0 0" fill="#a5a6a8"/><text>#a5a6a8</text></svg>';
+  assert.equal(dyed(html, 'nes', { color: '#a5a6a8', clear: false, by: '' }), html);
+  assert.equal(dyed(html, 'nes', { color: '#cf2b2b', clear: false, by: 'you' }), html.replace('"#a5a6a8"', '"#cf2b2b"'));
+  assert.match(dyed(html, 'nes', { color: '#cf2b2b', clear: true, by: 'you' }), /fill="#cf2b2b" fill-opacity/);
 });
 
 test('everything has a drawing, and every console a known medium', () => {
