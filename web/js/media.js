@@ -1,6 +1,8 @@
 // What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens. See vinyl.js for the color of a record, and cart.js for that of a cartridge.
 import { cartColor, dyed, hasShell } from './cart.js';
 import { CARTRIDGES } from './cartridges.js';
+import { isGatefold } from './extras.js';
+import { drawingOf } from './hardware.js';
 import { dlcList, FORMATS, playTime } from './model.js';
 import { N, paint } from './paint.js';
 import { esc, short, sticker, svg, times } from './svg.js';
@@ -22,7 +24,7 @@ const CONSOLES = [ // the first that fits; "NES/Famicom" is an NES, so those com
 ];
 export const gameMedium = (console) => CONSOLES.find(([names]) => names.test(console.toLowerCase()))?.[1] ?? 'disc';
 
-/** What's drawn for an item. For hardware and the like, the picture is the thing itself: it comes out of a plain box. */
+/** What's drawn for an item. The picture of something else is the thing itself: it comes out of a plain box. So does hardware without a drawing, see hardware.js. */
 export const mediumOf = (item) => (item.format === 'videoGame' ? gameMedium(item.artist) : ['gameHardware', 'other'].includes(item.format) ? 'box' : item.format);
 
 // ---------- Drawings ----------
@@ -137,6 +139,94 @@ function pieces(item, medium, ar) {
   return records.map(({ inches }, n) => ({ ...one, inches, w: one.w * inches / largest, h: one.h * inches / largest, edge: one.edge - (records.length - 1 - n) * step }));
 }
 
+const LIGHT = '<span class="kit-light" aria-hidden="true"><i></i><i></i></span>';
+
+/** How thick a closed one is, as a part of its height: roughly the real thing's, a little more for sleeves so that it shows at this size. */
+function thickness(item, inside) {
+  if (item.format === 'vinyl') return 0.02 + 0.008 * (inside - 1) + (isGatefold(item) ? 0.01 : 0);
+  if (item.format === 'videoGame') return gameMedium(item.artist) === 'disc' ? 0.08 : 0.15;
+  return { laserDisc: 0.022, cd: 0.085, cassette: 0.15, vhs: 0.13, betamax: 0.15, dcc: 0.15, eightTrack: 0.17, miniDisc: 0.12, reelToReel: 0.08 }[item.format] ?? 0.075;
+}
+
+/**
+ * Makes a kit something with a front, a back, a spine and an open side, that turns around its middle. Each is a flat piece that's placed by
+ * itself and hidden when it faces away, so nothing depends on 3D layers. `room` is what's free above and below it.
+ * Returns turn and showBack, see makeKit.
+ */
+function solid({ el, cover, w, h, total, item }, thick, room) {
+  const part = (name) => el.querySelector(name), spine = part('.spine'), mouth = part('.mouth'), reverse = part('.kit-back'), inner = part('.kit-in'), shadow = part('.kit-shadow');
+  const axis = total / 2, t = Math.max(2, Math.round(thick * h)), far = total * 3.2, paper = ['vinyl', 'laserDisc'].includes(item.format);
+  const closest = far * (1 - h / (h + 2 * room)); // any nearer, and it would stick out of the stage
+  cover.style.transformOrigin = inner.style.transformOrigin = `${axis}px 50%`;
+  reverse.style.left = `${total - w}px`; // where it ends up, the right way around
+  reverse.style.transformOrigin = `${w - axis}px 50%`;
+  for (const side of [spine, mouth]) side.style.cssText = `width:${t}px;left:${axis - t / 2}px`;
+  mouth.classList.toggle('paper', paper);
+
+  /** The sides are as the art is at its edge. */
+  function dress() {
+    const src = cover.querySelector('.art img')?.src;
+    if (!src || spine.src === src) return;
+    spine.src = src;
+    for (const side of paper ? [spine] : [spine, mouth]) Object.assign(side.style, { backgroundImage: `var(--folds), url("${src}")`, backgroundSize: `100% 100%, ${t * 40}px 100%`, backgroundPosition: `0 0, ${side === spine ? 'left' : 'right'} center` });
+  }
+
+  /** The light comes from the upper left: a side that turns away from it gets darker, and a reflection passes over it. */
+  function light(face, a) {
+    const [shade, glare] = face.querySelector('.kit-light').children, off = Math.abs(a), rad = a * Math.PI / 180;
+    shade.style.opacity = Math.max(0, Math.min(0.42, (1 - Math.cos(rad) + 0.5 * Math.sin(rad)) * 0.42)).toFixed(3);
+    glare.style.opacity = off < 70 ? (0.5 * Math.sin(Math.PI * off / 70)).toFixed(3) : 0;
+    glare.style.transform = `translateX(${(Math.sign(a) * (off - 35) * 3).toFixed(1)}%)`;
+  }
+
+  let last = 0;
+  const turn = (n) => {
+    const a = (((n % 2) + 2) % 2) * 180;
+    if (a === last) return;
+    last = a;
+    const turned = a > 90 && a < 270, still = a % 180 === 0;
+    el.classList.toggle('turned', turned);
+    el.classList.toggle('spinning', !still);
+    backsUp(turned);
+    if (still) {
+      for (const one of [cover, reverse]) one.style.transform = '';
+      inner.style.transform = a ? 'rotateY(180deg)' : '';
+      cover.classList.toggle('away', turned);
+      reverse.classList.toggle('seen', turned);
+      el.style.removeProperty('--round');
+      el.style.removeProperty('--glint');
+      for (const one of [cover, reverse]) light(one, 0);
+      return;
+    }
+    dress();
+    const rad = a * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad), up = Math.abs(sin), near = Math.min(total * 0.025, closest - axis) * up;
+    // It comes a little towards you if there's room, tips slightly, and turns. At rest the side that faces you is where it is when flat.
+    const base = `perspective(${far}px) translateZ(${near - t / 2}px) rotateX(${(3 * up).toFixed(2)}deg) rotateY(${a.toFixed(2)}deg)`, eye = far - near + t / 2;
+    cover.style.transform = `${base} translateZ(${t / 2}px)`;
+    reverse.style.transform = `${base} rotateY(180deg) translateZ(${t / 2}px)`;
+    spine.style.transform = `${base} rotateY(-90deg) translateZ(${axis}px)`;
+    mouth.style.transform = `${base} rotateY(90deg) translateZ(${w - axis}px)`;
+    inner.style.transform = `${base} translateZ(${cos * t / 2}px)`;
+    // A side is seen when you are in front of it.
+    cover.classList.toggle('away', cos * eye <= t / 2);
+    reverse.classList.toggle('seen', -cos * eye > t / 2);
+    spine.classList.toggle('seen', sin * eye > axis);
+    mouth.classList.toggle('seen', -sin * eye > w - axis);
+    light(cover, a > 180 ? a - 360 : a);
+    light(reverse, a - 180);
+    // The shadow is as wide as the cover looks, and a little less than that, so only its soft edge shows.
+    const seenAt = (x) => (x * cos * far) / (far - near + x * sin), from = seenAt(-axis), to = seenAt(w - axis);
+    const wide = Math.max(t, Math.abs(to - from) * (1 - 0.06 * up));
+    shadow.style.transform = `translate(${((from + to - wide) / 2 + axis).toFixed(1)}px, ${(up * h * 0.03).toFixed(1)}px) scale(${(wide / w).toFixed(4)}, ${(far / (far - near) * (1 - 0.06 * up)).toFixed(4)})`;
+    shadow.style.opacity = (1 - 0.35 * up).toFixed(3);
+    el.style.setProperty('--round', Math.max(0.25, 1 - up * 3).toFixed(2)); // round corners would leave gaps beside the spine
+    el.style.setProperty('--glint', `${(sin * 40).toFixed(1)}deg`);
+  };
+  /** From behind, the furthest of several records is the nearest. */
+  const backsUp = (turned) => [...inner.children].forEach((one, i, all) => { one.style.zIndex = turned ? all.length - i : ''; });
+  return { turn, showBack(picture) { reverse.firstElementChild.innerHTML = picture ? `<img alt="" decoding="sync" src="${picture}">` : ''; } };
+}
+
 /**
  * A cover with its medium behind it, as large as fits. `cover` is the cover's HTML, `src` its picture (or null), `ar` its shape.
  * pose(out, open) moves the medium: `out` 0 is inside, 1 is out; `open` is how far the item has come from the shelf.
@@ -151,9 +241,10 @@ export function makeKit(item, { cover, src, ar, width, height }) {
   el.className = `kit${boxed ? ' boxed' : ''}`;
   const size = (sw, sh) => `width:${sw}px;height:${sh}px`;
   el.style.cssText = size(w, h);
-  el.innerHTML = `<div class="kit-turn" style="transform-origin:${span * h / 2}px 50%"><div class="kit-cover">${cover}</div><div class="kit-back" aria-hidden="true"></div>${boxed ? `<div class="kit-carton" aria-hidden="true">${CARTON}</div>`
-    : inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)}">${p.html}</div>`).reverse().join('')}</div>`; // the front one last, so it's on top
-  const plane = el.firstElementChild, [front, reverse, ...media] = plane.children, backs = media.reverse();
+  const media = inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)}">${p.html}</div>`).reverse().join(''); // the front one last, so it's on top
+  el.innerHTML = boxed ? `<div class="kit-cover">${cover}</div><div class="kit-carton" aria-hidden="true">${CARTON}</div>`
+    : `<i class="kit-shadow"></i><i class="kit-side mouth"></i><div class="kit-in">${media}</div><div class="kit-cover">${cover}${LIGHT}</div><div class="kit-back" aria-hidden="true"><div></div>${LIGHT}</div><i class="kit-side spine"></i>`;
+  const front = el.querySelector('.kit-cover'), backs = [...el.querySelectorAll('.kit-medium, .kit-carton')].reverse();
 
   const kit = { el, cover: front, w, h, ar, src, total: span * h, item, pieces: inside.length };
   if (boxed) {
@@ -194,13 +285,8 @@ export function makeKit(item, { cover, src, ar, width, height }) {
     fadeIn(backs[0], next.content.firstElementChild);
   }
 
-  // It turns as one flat thing, so past the edge everything is mirrored; the styles for .turned undo that for each part.
-  kit.turn = (n) => {
-    const a = (((n % 2) + 2) % 2) * 180;
-    plane.style.transform = a ? `perspective(${Math.round(kit.total * 4)}px) rotateY(${a}deg)` : '';
-    el.classList.toggle('turned', a > 90 && a < 270);
-  };
-  kit.showBack = (picture) => { reverse.innerHTML = picture ? `<img alt="" decoding="sync" src="${picture}">` : ''; };
+  // boxed ones don't turn
+  Object.assign(kit, boxed ? { turn() {}, showBack() {} } : solid(kit, thickness(item, inside.length), (height - h) / 2 + 12));
 
   const shown = inside.map(() => ({ latest: 0, url: null }));
   async function show(n, painted, photo) {
@@ -239,4 +325,4 @@ export function makeKit(item, { cover, src, ar, width, height }) {
 
 /** Everything a kit shows apart from its cover's picture: when this changes, it has to be made again. */
 export const kitKey = (item) => JSON.stringify([mediumOf(item), item.format, item.title, item.hasArtwork, ...(item.format === 'digitalGame' ? [playTime(item), item.dlc] : []),
-  ...(item.format === 'vinyl' ? vinylRecords(item).map((r) => r.inches) : [])]);
+  ...(item.format === 'gameHardware' ? [drawingOf(item)] : []), ...(item.format === 'vinyl' ? vinylRecords(item).map((r) => r.inches) : [])]);

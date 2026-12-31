@@ -16,6 +16,7 @@ import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
+import { AS_PHOTO, drawingOf, drawnAs, gamesFor, hardwareColors, hardwarePicture, makeHardwareKit } from './hardware.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -62,7 +63,8 @@ let visible = []; // items currently shown, in display order
 // The cover sits in a square slot; tall formats (tapes, VHS, DVD) keep their real shape inside it,
 // bottom-aligned like cases on a shelf, so rows and titles still line up.
 function artHTML(item, { small = false, full = false, extra = '' } = {}) {
-  const f = FORMATS[item.format];
+  const f = FORMATS[item.format], drawn = drawingOf(item);
+  if (drawn) return `<div class="slot${small ? ' small' : ''}"><div class="art drawn${small ? ' small' : ''}"><img class="drawing" src="${hardwarePicture(drawn)}" alt="">${extra}</div></div>`;
   let img = '';
   if (item.hasArtwork) {
     // Whichever size is at hand shows until the right one has loaded (see loadArt).
@@ -540,6 +542,7 @@ function refreshPlay(id, whole = false) {
 
 /** What goes with the cover, which moves in by itself (see lift). Without a picture, the cover is where you add one. */
 function stageHTML(item) {
+  if (drawingOf(item)) return '<button class="stage-hit" data-action="slide" aria-label="Play it again or put it away" aria-pressed="true"></button>';
   if (item.hasArtwork) return `<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>
     <button class="fold-hit" data-action="fold" aria-expanded="false" aria-label="Open the gatefold" hidden><span class="fold-tip">${icon('gatefold')}Open</span></button>
     <button class="btn primary fold-add" data-action="add-inside" hidden>${icon('photo')}Add a Photo of the Inside</button>
@@ -586,7 +589,27 @@ function cartHTML(item) {
     </div>`;
 }
 
+/** What hardware looks like: its color, and the drawing or your photo. */
+function hardwareHTML(item) {
+  const drawn = drawnAs(item);
+  if (!drawn) return '';
+  const shown = !!drawingOf(item), colors = shown ? hardwareColors(drawn) : [], now = colors[drawn.color];
+  const chip = ({ css }) => `<i class="swatch" style="--c:${css}"></i>`;
+  const color = now ? `<details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${chip(now)}${esc(now.name)}</span>${icon('chevronDown')}</summary>
+        <div class="pick"><div class="swatches" role="group" aria-label="Color">${colors.map((c) => `<button data-vinyl-color="${esc(c.name)}" aria-label="${esc(c.name)}" title="${esc(c.name)}" aria-pressed="${c === now}">${chip(c)}</button>`).join('')}</div></div>
+        ${drawn.by === 'you' ? '<div class="pick"><button class="btn link-btn" data-vinyl-reset>Use the Color from the Title</button></div>' : ''}
+      </details>` : '';
+  if (!item.hasArtwork) return color && `<div class="group-title">Look</div><div class="group">${color}</div>`;
+  const src = store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id);
+  return `<div class="group-title">Look</div>
+    <div class="group">${color}
+      <div class="field look"><span class="look-photo"><img alt="Your photo" ${src ? `class="loaded" src="${src}"` : `data-art="${item.id}"`}></span>
+        <span class="looks" role="group" aria-label="What to show">${[['drawing', 'Drawing', shown], ['photo', 'Your Photo', !shown]].map(([key, name, on]) => `<button class="btn toggle" data-hardware="${key}" aria-pressed="${on}">${name}</button>`).join('')}</span></div>
+    </div>`;
+}
+
 function vinylHTML(item) {
+  if (item.format === 'gameHardware') return hardwareHTML(item);
   if (shellOf(item)) return cartHTML(item);
   if (item.format !== 'vinyl') return '';
   const count = recordCount(item);
@@ -634,6 +657,7 @@ function refreshVinyl() {
     section.innerHTML = html;
     if (open) section.querySelector('details')?.setAttribute('open', '');
     if (tool) section.querySelector('[data-vinyl-photo]')?.replaceWith(tool);
+    observeArtwork(section);
     if (had) ([...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1]) ?? section.querySelector('summary'))?.focus({ preventScroll: true });
   }
   if ((item.format === 'vinyl' || shellOf(item)) && lift.id === item.id) lift.kit?.paint();
@@ -641,6 +665,12 @@ function refreshVinyl() {
 
 /** Does what a click on one of the choices says. Returns false for a click on something else. */
 function changeVinyl(item, data) {
+  if (item.format === 'gameHardware') {
+    if (!data.vinylColor && !data.hardware) return false;
+    store.update(item.id, { vinylColor: data.vinylColor ?? (data.hardware === 'photo' ? AS_PHOTO : '') });
+    if (data.hardware) refreshDetailCover(item.id);
+    return true;
+  }
   if (shellOf(item)) {
     const { color, clear } = cartColor(item, shellOf(item));
     if (!data.vinylColor && !('vinylClear' in data)) return false;
@@ -1038,6 +1068,7 @@ async function setArtworkFromFile(id, file) {
     await store.setArtwork(id, blob);
     refreshDetailCover(id);
     refreshItem(id);
+    if (drawingOf(store.get(id))) toast('Photo saved. The drawing stays on the shelf.');
   } catch {
     toast('That image couldn’t be read.');
   }
@@ -1049,6 +1080,7 @@ function refreshDetailCover(id) {
     d.querySelector('.stage').insertAdjacentHTML('beforeend', stageHTML(store.get(id)));
     if (lift.id === id) refreshKit(true);
   }
+  refreshVinyl();
 }
 
 // ============ Inserts & extras ============
@@ -1937,6 +1969,8 @@ const lift = {
   id: null, // item whose cover is off the shelf
   kit: null, // the cover and its medium, see media.js
   key: '',
+  game: 0, // which of your games goes into a console
+  shown: false, // whether a console's show has played
   from: null, // where that cover sits on screen; null = fade instead of flying
   to: null,
   ar: 1, // the cover's real width ÷ height
@@ -2010,7 +2044,7 @@ function measureLift() {
 
 /** The cover's shape: from its picture on the shelf, which is there already, or else its format's until it has loaded. */
 function coverShape(item) {
-  const img = item.hasArtwork && liftSource()?.querySelector('.art img');
+  const img = item.hasArtwork && liftSource()?.querySelector('.art img:not(.drawing)');
   return img?.naturalWidth ? img.naturalWidth / img.naturalHeight : FORMATS[item.format].ar ?? 1;
 }
 
@@ -2026,15 +2060,19 @@ function buildKit() {
   const item = store.get(lift.id), at = stage();
   if (!item || !at) return;
   const box = getComputedStyle(at);
-  const before = lift.kit;
+  const before = lift.kit, drawn = drawingOf(item);
+  const room = {
+    width: Math.min(at.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight), 600),
+    height: at.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom),
+  };
   // Decode straight away: a blank first frame would show as a flicker.
-  lift.kit = makeKit(item, {
+  lift.kit = drawn ? makeHardwareKit(item, drawn, { ...room, tile: lift.from ? lift.from.w / lift.from.h : 1 }) : makeKit(item, {
     cover: artHTML(item, { full: true }).replace('<img ', '<img decoding="sync" '),
     src: item.hasArtwork ? store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id) : null,
     ar: lift.ar,
-    width: Math.min(at.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight), 600),
-    height: at.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom),
+    ...room,
   });
+  if (drawn) insertGame();
   lift.key = kitKey(item);
   lift.fold = null;
   refreshFold();
@@ -2046,6 +2084,15 @@ function buildKit() {
   if (lift.kit.el.parentElement === at) land();
   applySheet(sheet.spring.value);
   if (item.hasArtwork && !lift.kit.src) store.thumbURL(item).then((url) => { if (url && lift.kit?.item === item) { lift.kit.src = url; lift.kit.paint(); } }).catch(() => {});
+}
+
+/** One of your own games goes into the console, the next one each time. */
+async function insertGame() {
+  const { kit } = lift, games = gamesFor(kit.item, store.items), game = games[lift.game % games.length];
+  kit.insert(game, game && store.cachedThumbURL(game.id));
+  if (!game?.hasArtwork || store.cachedThumbURL(game.id)) return;
+  const url = await store.thumbURL(game).catch(() => null);
+  if (url && lift.kit === kit && games[lift.game % games.length] === game) kit.insert(game, url);
 }
 
 /** Redraws them when the open item changed in a way that shows. `whole`: its picture did. */
@@ -2101,7 +2148,7 @@ const turned = () => Math.round(lift.turn.target / 1000) % 2 !== 0;
 
 /** Turns it over, to the left (-1) or the right (1). */
 function turnOver(way, velocity) {
-  lift.turn.to((Math.round(lift.turn.target / 1000) + way) * 1000, { velocity, damping: 0.9, response: 0.5 });
+  lift.turn.to((Math.round(lift.turn.target / 1000) + way) * 1000, { velocity, damping: 0.84, response: 0.62 });
   placeTurn();
 }
 
@@ -2167,19 +2214,26 @@ function takeOff() {
 
 /** Runs when either spring comes to rest. */
 function arrived() {
-  if (!sheet.open || sheet.mode !== 'lift' || sheet.spring.value !== 1000 || lift.out.value !== lift.out.target) return;
+  if (!sheet.open || sheet.mode !== 'lift' || sheet.spring.value !== 1000 || (lift.out.value !== lift.out.target && !lift.kit.seconds)) return; // a show plays on in its place
   land();
   liftStopped();
 }
 
 function slideOut(out) {
   lift.wanted = out;
+  const seconds = lift.kit?.seconds;
+  if (seconds) {
+    if (out && !lift.out.value && lift.shown) { lift.game++; insertGame(); }
+    lift.shown = true;
+    lift.out.drive(out ? 1000 : 0, out ? seconds * (1 - lift.out.value / 1000) : Math.min(0.8, seconds * lift.out.value / 1000));
+    return;
+  }
   lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: lift.kit?.pieces > 1 ? 0.64 : 0.5 } : { damping: 1, response: 0.3 });
 }
 
 /** The way back, once the medium is nearly inside and the cover nearly closed and facing you. */
 function putBack() {
-  if (lift.out.value >= 500 || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
+  if (lift.out.value >= (lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
   if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.36 : 0.22 });
 }
 
@@ -2221,7 +2275,7 @@ function endLift() {
   lift.turn.stop();
   lift.turn.value = lift.turn.target = lift.turn.velocity = 0;
   lift.fold = null;
-  lift.opened = false;
+  lift.opened = lift.shown = false;
   hideLiftSource();
   $('sheet').style.opacity = '';
   liftStopped();
@@ -2277,6 +2331,7 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
     measureLift();
     if (!liftOf.fly) lift.from = null;
     lift.ar = coverShape(store.get(lift.id));
+    lift.game = Math.floor(Math.random() * 1000);
     buildKit();
     const { kit } = lift;
     if (lift.from) takeOff();
@@ -2348,7 +2403,8 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     lift.wanted = lift.opened = false;
     if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.26 });
     if (lift.turn.value !== facing()) lift.turn.to(facing(), { damping: 1, response: 0.3 });
-    if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
+    if (lift.kit.seconds && lift.out.value) lift.out.drive(0, Math.min(0.45, lift.kit.seconds * lift.out.value / 1000));
+    else if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
     else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
   else sheet.spring.to(0, { damping: 1, response: 0.22 });
@@ -3449,7 +3505,7 @@ function refreshForms() {
       b.innerHTML = icon(on ? 'starFill' : 'star');
       b.setAttribute('aria-checked', Number(b.dataset.star) === item.rating);
     }
-    if (item.hasArtwork !== !!lift.kit?.el.querySelector('img')) refreshDetailCover(item.id);
+    if (!drawingOf(item) && item.hasArtwork !== !!lift.kit?.el.querySelector('img')) refreshDetailCover(item.id);
     refreshTracks(item.id);
     refreshPlay(item.id);
     showPhysical(d, item);
