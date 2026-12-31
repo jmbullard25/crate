@@ -95,22 +95,23 @@ export const askedKey = (item, copy) => `${item.id} ${copy.id} ${copy.condition}
 
 /**
  * Owned records without a value, and what each needs: [{item, why}], where why is 'condition', 'pressing' (it isn't
- * linked to Discogs), 'none' (Discogs has no price; `asked` has the keys) or 'lookup'. Until the first lookup, those
- * that only need one are left out: that's all of them.
+ * linked to Discogs), 'price' (a game or the like, which Discogs doesn't have), 'none' (Discogs has no price; `asked` has the keys) or 'lookup'. Until the first lookup, those
+ * that only need one are left out: that's all of them. Likewise for games, until one has a value.
  */
 export function needsAttention(items, asked = new Set()) {
   const looked = asked.size > 0 || items.some((i) => copiesOf(i).some(fromDiscogs));
+  const onDiscogs = (i) => kindOf(i.format) === 'music' || (i.discogsID && kindOf(i.format) !== 'game');
+  const pricing = items.some((i) => !i.isWishlist && !onDiscogs(i) && copiesOf(i).some((c) => c.value != null));
   const list = [];
   for (const item of items) {
-    const kind = kindOf(item.format);
-    if (item.isWishlist || !(kind === 'music' || (item.discogsID && kind !== 'game'))) continue;
+    if (item.isWishlist || !hasValue(item) || !(onDiscogs(item) || pricing)) continue;
     const copies = copiesOf(item).filter((c) => c.value == null);
     if (!copies.length) continue;
-    const why = !item.discogsID ? 'pressing' : copies.some((c) => c.condition === 'unknown') ? 'condition'
+    const why = !onDiscogs(item) ? 'price' : !item.discogsID ? 'pressing' : copies.some((c) => c.condition === 'unknown') ? 'condition'
       : copies.every((c) => asked.has(askedKey(item, c))) ? 'none' : 'lookup';
     if (why !== 'lookup' || looked) list.push({ item, why });
   }
-  const order = ['condition', 'lookup', 'none', 'pressing'];
+  const order = ['condition', 'lookup', 'none', 'pressing', 'price'];
   return list.sort((a, b) => order.indexOf(a.why) - order.indexOf(b.why));
 }
 
@@ -145,10 +146,37 @@ export function usePrices(item, prices, copyID = null, today = new Date()) {
   }
 }
 
+/** Where a value is from: 'Discogs 2026-12-30', or with the lowest and highest sale in cents, 'PriceCharting 2026-12-30 299-2199'. */
+const VALUED = /^(\w+) (\d{4})-(\d\d)-(\d\d)(?: (\d{1,12})-(\d{1,12}))?$/;
+
+/** {low, high} of the sales that a value comes from. Without any, both are the value itself. */
+export function rangeOf(copy) {
+  const m = copy.valued.match(VALUED);
+  return m?.[5] ? { low: Math.min(+m[5], copy.value), high: Math.max(+m[6], copy.value) } : { low: copy.value, high: copy.value };
+}
+
 /** 'Discogs, Dec 30, 2026', or '' for a value you gave it yourself. */
 export function valuedText(copy) {
-  const [, source, y, m, d] = copy.valued.match(/^(\w+) (\d{4})-(\d\d)-(\d\d)$/) ?? [];
-  return source && copy.value != null ? `${source}, ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(y, m - 1, d))}` : '';
+  const [, source, y, m, d, low, high] = copy.valued.match(VALUED) ?? [];
+  if (!source || copy.value == null) return '';
+  return `${source}, ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(y, m - 1, d))}${low ? `: sold for ${money(+low)} to ${money(+high)}` : ''}`;
+}
+
+/**
+ * Low, median and high for everything you own that can be sold, in cents: Discogs' estimate for the records it knows,
+ * and your own values for the rest. {low, median, high, others: how many of the rest have a value, missing: how many don't}
+ */
+export function estimateAll(items, discogs) {
+  const sum = { low: discogs?.low ?? 0, median: discogs?.median ?? 0, high: discogs?.high ?? 0, others: 0, missing: 0 };
+  for (const i of items) {
+    if (i.isWishlist || !hasValue(i) || (discogs && i.discogsID && kindOf(i.format) !== 'game')) continue;
+    for (const c of copiesOf(i)) {
+      if (c.value == null) { sum.missing++; continue; }
+      const { low, high } = rangeOf(c);
+      sum.low += low; sum.median += c.value; sum.high += high; sum.others++;
+    }
+  }
+  return sum;
 }
 
 /** A row per copy for the insurance list. */

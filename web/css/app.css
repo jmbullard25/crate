@@ -791,6 +791,8 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .worth .summary-big { padding-top: 10px; padding-bottom: 20px; }
 .worth .sync-text { margin-bottom: 0; text-wrap: pretty; }
 .worth .add-actions { margin-top: 10px; }
+.valued-from { margin: 0; padding: 0 12px 10px; font-size: 13px; color: var(--text-2); text-align: right; text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.valued-from:empty { display: none; }
 dl.range { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; padding: 12px 0; text-align: center; }
 .range > div + div { border-left: 1px solid var(--separator); }
 .range dt { font-size: 13px; color: var(--text-2); }

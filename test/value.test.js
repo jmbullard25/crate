@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { arrangement, copiesOf, newItem, normalize, valueOf, withCopy, withoutCopy } from '../web/js/model.js';
 import { exportCSV, parseCollectionCSV } from '../web/js/io.js';
-import { askedKey, needsAttention, parseMoney, priceable, pricedInNotes, priceInNotes, priceLinks, usePrices, usePricesInNotes, worth } from '../web/js/value.js';
+import { askedKey, estimateAll, needsAttention, parseMoney, priceable, pricedInNotes, priceInNotes, priceLinks, rangeOf, valuedText, usePrices, usePricesInNotes, worth } from '../web/js/value.js';
 
 const two = () => {
   const item = newItem({ title: 'Rumours', format: 'vinyl', condition: 'nearMint', discogsID: 7, pricePaid: 1000, value: 2500 });
@@ -78,4 +78,17 @@ test('records that need attention, and why', () => {
   assert.deepEqual(list(asked)[1], ['new', 'none']);
   items[1].condition = 'nearMint'; // another grade may have a price
   assert.deepEqual(list(asked)[1], ['new', 'lookup']);
+  items.push(newItem({ title: 'priced game', format: 'videoGame', value: 1 }), newItem({ title: 'digital', format: 'digitalGame' }));
+  assert.deepEqual(list(asked).at(-1), ['game', 'price']);
+  assert.equal(list(asked).length, 4);
+});
+
+test('low, median and high for everything', () => {
+  const cart = newItem({ format: 'videoGame', value: 1000, valued: 'PriceCharting 2026-12-22 299-2199' });
+  assert.deepEqual(rangeOf(cart), { low: 299, high: 2199 });
+  assert.match(valuedText(cart), /^PriceCharting, .*2026: sold for \$2\.99 to \$21\.99$/);
+  const items = [cart, two(), newItem({ format: 'gameHardware', value: 500 }), newItem({ format: 'gameHardware' }),
+    newItem({ format: 'digitalGame', value: 1 }), newItem({ format: 'videoGame', value: 9, isWishlist: true })];
+  assert.deepEqual(estimateAll(items, { low: 100, median: 200, high: 300 }), { low: 899, median: 1700, high: 2999, others: 2, missing: 1 });
+  assert.deepEqual(estimateAll(items, null), { low: 3299, median: 4000, high: 5199, others: 3, missing: 2 }); // then the records' own values count
 });
