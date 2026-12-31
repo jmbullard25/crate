@@ -10,7 +10,7 @@ import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, valid
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
-import { askedKey, discogsPrices, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
+import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
 // ============ State ============
 
@@ -425,7 +425,8 @@ function moneyHTML(item, copy) {
   return `${item.isWishlist ? '' : moneyField('Price Paid', 'pricePaid', copy.pricePaid)}
       ${hasValue(item) ? moneyField('Value', 'value', copy.value) : ''}
       ${hasValue(item) && item.discogsID && sync.connected ? `<div class="field"><span data-valued>${esc(valuedText(copy))}</span><button class="btn link-btn suggest" data-action="suggest-value">Suggest from Discogs</button></div>`
-        : hasValue(item) ? `<div class="field"><span>Check Prices</span><span class="value price-links" data-price-links>${priceLinksHTML(item)}</span></div>` : ''}`;
+        : hasValue(item) ? `<div class="field"><span>Check Prices</span><span class="value price-links" data-price-links>${priceLinksHTML(item)}</span></div>
+      <p class="valued-from" data-valued>${esc(valuedText(copy))}</p>` : ''}`;
 }
 const priceLinksHTML = (item) => priceLinks(item).map((l) => `<a class="link-btn" href="${esc(l.url)}" target="_blank" rel="noopener">${l.name}</a>`).join('');
 
@@ -2294,12 +2295,24 @@ const WHY = {
   lookup: 'Not looked up yet',
   none: 'Discogs has no price for it. Enter a value yourself',
   pressing: 'Not linked to a Discogs pressing. Enter a value yourself',
+  price: 'No value yet. Its details have links to check prices',
 };
 const NEEDS_SHOWN = 5;
+let estimate = null; // the last one from Discogs, so that opening the window again shows it at once
 const asked = new Set(); // what Discogs had no price for, until the app is next opened
 
 function openValue(origin, { all = false } = {}) {
   const connected = sync.connected;
+  const estimateHTML = () => {
+    const all = estimateAll(store.items, estimate);
+    if (!estimate && !store.items.some((i) => !i.isWishlist && copiesOf(i).some((c) => c.value != null && rangeOf(c).low !== rangeOf(c).high))) return '';
+    const from = [estimate && `Records: recent sales on Discogs of ${estimate.records ? `the ${estimate.records.toLocaleString()}` : 'those'} in your collection there, not by condition as in the total above.`,
+      all.others && `${plural(all.others, estimate ? 'other item' : 'item')}: the values in Crate, with the lowest and highest sale where it knows them.`,
+      all.missing && `${plural(all.missing, 'item')} without a value ${all.missing === 1 ? 'isn’t' : 'aren’t'} counted.`];
+    return `<div class="group-title">Estimated Range</div>
+      <dl class="group range">${[['Low', 'low'], ['Median', 'median'], ['High', 'high']].map(([name, key]) => `<div><dt>${name}</dt><dd>${roughMoney(all[key])}</dd></div>`).join('')}</dl>
+      <p class="sync-text">${from.filter(Boolean).join(' ')}</p>`;
+  };
   const needsHTML = () => {
     const needs = connected ? needsAttention(store.items, asked) : [];
     if (!needs.length) return '';
@@ -2321,6 +2334,7 @@ function openValue(origin, { all = false } = {}) {
     return `${sums.valued ? `<div class="summary-big"><div class="n">${roughMoney(sums.value)}</div><div class="l">${left ? `for ${sums.valued.toLocaleString()} of ${plural(sums.copies, 'item')}` : `for ${plural(sums.copies, 'item')}`}${sums.paid ? `, ${roughMoney(sums.paid)} paid in all` : ''}</div></div>`
       : `<p class="sync-text">Open an item to enter what you paid and what it’s worth${connected ? ', or let Discogs suggest values for your records' : ''}. The totals show up here.</p>`}
       ${rows ? `<div class="group">${rows}</div>` : ''}
+      <div class="estimate">${estimateHTML()}</div>
       ${needsHTML()}
       ${noted ? `<div class="group-title">Prices in Your Notes</div>
         <p class="sync-text">${noted === 1 ? '1 item has a price in its notes' : `${noted.toLocaleString()} items have a price in their notes`}, such as “Price paid: 12.50”. Crate can fill in Price Paid from those. The notes stay as they are.</p>
@@ -2338,6 +2352,12 @@ function openValue(origin, { all = false } = {}) {
     bind: (body) => {
       const root = body.querySelector('.worth');
       const redraw = () => { root.innerHTML = draw(); observeArtwork(root); };
+      if (connected) {
+        discogsEstimate().then((e) => {
+          estimate = e;
+          if (root.isConnected) root.querySelector('.estimate').innerHTML = estimateHTML(); // only this part: a lookup may be under way
+        }, () => { /* offline or Discogs is busy: the last one stays */ });
+      }
       root.addEventListener('click', async (e) => {
         const button = e.target.closest('[data-value]');
         const a = button?.dataset.value;

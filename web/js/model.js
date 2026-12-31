@@ -74,7 +74,7 @@ export function normalize(raw) {
     copies: s(raw.copies),
     pricePaid: cents(raw.pricePaid),
     value: cents(raw.value),
-    valued: s(raw.valued), // where the value is from and when, such as 'Discogs 2026-12-30'; empty when typed in
+    valued: s(raw.valued), // where the value is from and when, such as 'Discogs 2026-12-30' (see VALUED in value.js); empty when typed in
     steamID: steamID > 0 ? steamID : null,
     playMinutes: playMinutes > 0 ? playMinutes : 0,
     dlc: s(raw.dlc), // one name per line

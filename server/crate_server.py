@@ -18,6 +18,7 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}], "tracks": [{"position", "title", "duration", "artist"}]}
   GET    /api/discogs/release/ID/image/N  the full-size image
   GET    /api/discogs/release/ID/prices   {"currency", "prices": {"mint": cents, "nearMint": cents, ...}}  what Discogs suggests for each grade
+  GET    /api/discogs/collection           {"currency", "low", "median", "high", "records"}  what past sales say your Discogs collection is worth, in cents
   GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
   GET    /api/products/DIGITS             {"products": [{"title", "category"}]}  what shops call it, for films and games
   GET / PUT / DELETE  /api/steam       {"connected"}; PUT {"key", "profile"} checks and keeps a Steam Web API key (never sent back)
@@ -44,7 +45,7 @@ import uuid
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 PAGE = 1000
 MAX_JSON = 32 * 1024 * 1024
@@ -251,6 +252,7 @@ class Discogs:
         self.file = Path(folder) / "discogs-token"
         self.lock = threading.Lock()
         self.next = 0
+        self.estimate = (0, None)  # (time, answer)
         self.releases = {}  # id -> (time, release), so choosing an image doesn't look the release up again
         self.opener = urllib.request.build_opener(_NoRedirect)
 
@@ -265,10 +267,12 @@ class Discogs:
             raise BadRequest("That doesn't look like a Discogs token.")
         self._api("/oauth/identity", token)
         keep_secret(self.file, token)
+        self.estimate = (0, None)  # it may be another account's
 
     def forget(self):
         self.file.unlink(missing_ok=True)
         self.releases.clear()
+        self.estimate = (0, None)
 
     def _get(self, url, headers, limit):
         request = urllib.request.Request(url, headers={"User-Agent": "CrateApp/1.0", **headers})
@@ -353,6 +357,33 @@ class Discogs:
             if type(value) in (int, float) and 0 <= value < 1e9:
                 prices[grade], currency = round(value * 100), str(price.get("currency") or "")
         return {"currency": currency, "prices": prices}
+
+    def collection(self):
+        """The low, median and high that Discogs shows for the collection of the token's owner."""
+        token = self.token()
+        if not token:
+            raise LookupFailed(403, "No Discogs token yet.")
+        at, answer = self.estimate
+        if answer and time.monotonic() - at < 600:
+            return answer
+        name = self._api("/oauth/identity", token).get("username")
+        if not isinstance(name, str) or not name:
+            raise LookupFailed(502, "Discogs had a problem.")
+        user = "/users/" + quote(name, safe="")
+        found = self._api(user + "/collection/value", token)
+        answer = {"currency": "USD", "records": self._api(user, token).get("num_collection")}
+        for theirs, ours in (("minimum", "low"), ("median", "median"), ("maximum", "high")):
+            # Text such as "$1,134.72", in the account's currency.
+            m = re.fullmatch(r"\s*([^\d\s]*)\s*([\d,]+(?:\.\d{1,2})?)\s*", str(found.get(theirs)))
+            if not m:
+                raise LookupFailed(502, "Discogs has no estimate for your collection.")
+            if m[1] != "$":
+                answer["currency"] = m[1] or "another currency"
+            answer[ours] = round(float(m[2].replace(",", "")) * 100)
+        if type(answer["records"]) is not int:
+            answer["records"] = None
+        self.estimate = (time.monotonic(), answer)
+        return answer
 
     def image(self, id_, n):
         images = self._images(id_)
@@ -693,6 +724,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(200, image, image_type(image))
             elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})/prices", url.path)):
                 return self.reply(200, self.discogs.prices(int(m[1])))
+            elif method == "GET" and url.path == "/api/discogs/collection":
+                return self.reply(200, self.discogs.collection())
             elif method == "GET" and (m := re.fullmatch(r"/api/(discogs/barcode|products)/([0-9]{8}|[0-9]{12,13})", url.path)):
                 return self.reply(200, self.products.find(m[2]) if m[1] == "products" else self.discogs.barcode(m[2]))
             elif url.path == "/api/steam":

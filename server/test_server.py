@@ -161,6 +161,7 @@ TRACKLIST = [
 
 class FakeDiscogs(BaseHTTPRequestHandler):
     seen = []
+    maximum = "$3,335.41"
 
     def do_GET(self):
         self.seen.append((self.path, self.headers.get("Authorization")))
@@ -183,7 +184,11 @@ class FakeDiscogs(BaseHTTPRequestHandler):
         elif self.headers.get("Authorization") != f"Discogs token={TOKEN}":
             status = 401
         elif self.path == "/oauth/identity":
-            status = 200
+            status, body = 200, b'{"username": "a b"}'
+        elif self.path == "/users/a%20b":
+            status, body = 200, b'{"num_collection": 69}'
+        elif self.path == "/users/a%20b/collection/value":
+            status, body = 200, json.dumps({"minimum": "$1,134.72", "median": "$1,884.88", "maximum": self.maximum}).encode()
         elif self.path == "/releases/7":
             images = [{"type": "secondary", "uri": here + "/img/back", "uri150": here + "/img/back150"},
                       {"type": "primary", "uri": here + "/img/front", "uri150": here + "/img/front150"},
@@ -264,6 +269,21 @@ class DiscogsTest(Base):
         self.assertEqual(self.call("GET", "/api/discogs/release/7/prices"), (200, {"currency": "USD", "prices": {"mint": 2500, "good": 300}}))
         self.assertEqual(self.call("GET", "/api/discogs/release/6/prices"), (200, {"currency": "", "prices": {}}))
         self.assertEqual(self.call("GET", "/api/discogs/release/5/prices")[0], 404)
+
+    def test_collection(self):
+        path = "/api/discogs/collection"
+        self.assertEqual(self.call("GET", path, password=None)[0], 401)
+        self.assertEqual(self.call("GET", path)[0], 403)
+        self.call("PUT", "/api/discogs", {"token": TOKEN})
+        for _ in range(2):
+            self.assertEqual(self.call("GET", path), (200, {"currency": "USD", "low": 113472, "median": 188488, "high": 333541, "records": 69}))
+        self.assertEqual(len([p for p, _ in FakeDiscogs.seen if p.endswith("/value")]), 1)  # the second answer was kept
+        self.addCleanup(setattr, FakeDiscogs, "maximum", FakeDiscogs.maximum)
+        for maximum, status, currency in (("CA$5.00", 200, "CA$"), (None, 502, None)):
+            FakeDiscogs.maximum = maximum
+            self.call("PUT", "/api/discogs", {"token": TOKEN})  # looks again
+            got, body = self.call("GET", path)
+            self.assertEqual((got, body.get("currency")), (status, currency))
 
     def test_products(self):
         self.server.RequestHandlerClass.products.URL = self.discogs.API + "/shop"
