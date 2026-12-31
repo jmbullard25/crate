@@ -16,7 +16,7 @@ import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
-import { AS_PHOTO, drawingOf, drawnAs, gamesFor, hardwareColors, hardwarePicture, makeHardwareKit } from './hardware.js';
+import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, swapsGames, turnsFor } from './hardware.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -552,6 +552,7 @@ function refreshPlay(id, whole = false) {
 
 /** What goes with the cover, which moves in by itself (see lift). Without a picture, the cover is where you add one. */
 function stageHTML(item) {
+  if (swapsGames(item)) return '<button class="stage-hit" data-action="swap" aria-label="Put in another game"></button>';
   if (drawingOf(item)) return '<button class="stage-hit" data-action="slide" aria-label="Play it again or put it away" aria-pressed="true"></button>';
   if (item.hasArtwork) return `<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>
     <button class="fold-hit" data-action="fold" aria-expanded="false" aria-label="Open the gatefold" hidden><span class="fold-tip">${icon('gatefold')}Open</span></button>
@@ -1002,6 +1003,9 @@ function bindDetail(root, id) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
       store.update(id, { vinylColor: item.format === 'vinyl' ? withRecordColor(item, vinylDisc, '') : '' });
+    } else if (t.dataset.action === 'swap') {
+      swapGame();
+      haptic();
     } else if (t.dataset.action === 'slide' && turned()) {
       turnOver(1);
     } else if (t.dataset.action === 'slide') {
@@ -1980,8 +1984,10 @@ const lift = {
   id: null, // item whose cover is off the shelf
   kit: null, // the cover and its medium, see media.js
   key: '',
-  game: 0, // which of your games goes into a console
+  game: null, // which of your games goes into a console; null until it's picked
   shown: false, // whether a console's show has played
+  held: 0, // where a console's show was when it began to leave; it stays there while the console goes, see leave in hardware.js
+  swapping: false, // whether its game is on the way out for the next one
   from: null, // where that cover sits on screen; null = fade instead of flying
   to: null,
   ar: 1, // the cover's real width ÷ height
@@ -2005,7 +2011,11 @@ const turnShown = () => facing() + (lift.turn.value - facing()) * (1 - tucked())
 const poseKit = () => {
   lift.kit?.turn(turnShown() / 1000);
   stage()?.classList.toggle('turning', turnShown() % 2000 !== 0);
-  lift.kit?.pose((lift.out.value / 1000) * (1 - tucked()), sheet.spring.value / 1000);
+  const { kit, held } = lift, out = lift.out.value, back = tucked();
+  if (kit?.leave) {
+    kit.pose((held || out) / 1000, sheet.spring.value / 1000);
+    kit.leave(out ? 1 - (held ? out / held : 1) * (1 - back) : held ? 1 : 0);
+  } else kit?.pose((out / 1000) * (1 - back), sheet.spring.value / 1000);
   lift.fold?.pose((lift.open.value / 1000) * (1 - tucked()));
 };
 
@@ -2021,7 +2031,14 @@ lift.open.onUpdate = (v) => {
   if (!lift.opened && v < 150 && lift.open.target === 0 && lift.out.target !== 1000) slideOut(true);
 };
 lift.open.onRest = () => { if (lift.fold && lift.opened) placeFoldHit(); };
-lift.out.onRest = () => arrived();
+lift.out.onRest = (v) => {
+  if (lift.held && v === (lift.wanted ? lift.held : 0)) { // gone, or back where it was
+    lift.held = 0;
+    poseKit();
+    if (lift.wanted && sheet.open && v < 1000) { slideOut(true); return; }
+  }
+  if (lift.swapping && !v && sheet.open) slideOut(true); else arrived();
+};
 lift.turn.onUpdate = () => { poseKit(); if (!sheet.open) putBack(); };
 lift.turn.onRest = (v) => { lift.turn.value = lift.turn.target = v - facing(); };
 
@@ -2097,13 +2114,20 @@ function buildKit() {
   if (item.hasArtwork && !lift.kit.src) store.thumbURL(item).then((url) => { if (url && lift.kit?.item === item) { lift.kit.src = url; lift.kit.paint(); } }).catch(() => {});
 }
 
-/** One of your own games goes into the console, the next one each time. */
+/** Which of your own games is in the console, or goes in `later` turns from now. */
+function nextGame(later = 0) {
+  const { games, first } = turnsFor(lift.kit.item, store.items);
+  lift.game ??= Math.floor(Math.random() * first);
+  return games[(lift.game + later) % games.length];
+}
+
+/** Puts it in, with its cover as soon as that's there. */
 async function insertGame() {
-  const { kit } = lift, games = gamesFor(kit.item, store.items), game = games[lift.game % games.length];
+  const { kit } = lift, game = nextGame();
   kit.insert(game, game && store.cachedThumbURL(game.id));
   if (!game?.hasArtwork || store.cachedThumbURL(game.id)) return;
   const url = await store.thumbURL(game).catch(() => null);
-  if (url && lift.kit === kit && games[lift.game % games.length] === game) kit.insert(game, url);
+  if (url && lift.kit === kit && nextGame() === game) kit.insert(game, url);
 }
 
 /** Redraws them when the open item changed in a way that shows. `whole`: its picture did. */
@@ -2230,13 +2254,37 @@ function arrived() {
   liftStopped();
 }
 
+/** The power goes off, the game comes out, and the next one goes in and plays. */
+function swapGame() {
+  const { kit, out } = lift, off = kit.swap * 1000;
+  if (lift.swapping) return;
+  lift.swapping = true;
+  const game = nextGame(1);
+  if (game?.hasArtwork) store.thumbURL(game).catch(() => {}); // so its cover is there in time
+  if (out.value > off) out.set(off);
+  out.drive(0, 0.75 * out.value / off);
+}
+
+const LEAVING = 0.38; // seconds
+
+/** A console goes back to how it sits on its shelf. */
+function leave() {
+  const { out } = lift;
+  if (!out.value) return;
+  lift.held ||= out.value;
+  out.drive(0, LEAVING * out.value / lift.held);
+}
+
 function slideOut(out) {
   lift.wanted = out;
+  lift.swapping = false;
   const seconds = lift.kit?.seconds;
   if (seconds) {
     if (out && !lift.out.value && lift.shown) { lift.game++; insertGame(); }
     lift.shown = true;
-    lift.out.drive(out ? 1000 : 0, out ? seconds * (1 - lift.out.value / 1000) : Math.min(0.8, seconds * lift.out.value / 1000));
+    if (!out) leave();
+    else if (lift.held && lift.out.value) lift.out.drive(lift.held, LEAVING * (1 - lift.out.value / lift.held) || 0.01);
+    else lift.out.drive(1000, seconds * (1 - lift.out.value / 1000));
     return;
   }
   lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: lift.kit?.pieces > 1 ? 0.64 : 0.5 } : { damping: 1, response: 0.3 });
@@ -2244,7 +2292,7 @@ function slideOut(out) {
 
 /** The way back, once the medium is nearly inside and the cover nearly closed and facing you. */
 function putBack() {
-  if (lift.out.value >= (lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
+  if (lift.out.value >= (lift.held ? lift.held * 0.55 : lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
   if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.36 : 0.22 });
 }
 
@@ -2269,7 +2317,7 @@ function applyLift(v) {
   }
   poseKit();
   if (!sheet.open && v < 3 && sheet.spring.target === 0 && sheet.spring.raf) { sheet.spring.set(0); sheet.spring.onRest?.(0); return; } // less than a pixel to go
-  if (sheet.open && lift.wanted && p > 0.74 && lift.out.target !== 1000) slideOut(true);
+  if (sheet.open && lift.wanted && !lift.swapping && p > 0.74 && lift.out.target !== 1000) slideOut(true);
 }
 
 function endLift() {
@@ -2286,7 +2334,8 @@ function endLift() {
   lift.turn.stop();
   lift.turn.value = lift.turn.target = lift.turn.velocity = 0;
   lift.fold = null;
-  lift.opened = lift.shown = false;
+  lift.opened = lift.shown = lift.swapping = false;
+  lift.held = 0;
   hideLiftSource();
   $('sheet').style.opacity = '';
   liftStopped();
@@ -2342,7 +2391,7 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
     measureLift();
     if (!liftOf.fly) lift.from = null;
     lift.ar = coverShape(store.get(lift.id));
-    lift.game = Math.floor(Math.random() * 1000);
+    lift.game = null;
     buildKit();
     const { kit } = lift;
     if (lift.from) takeOff();
@@ -2385,6 +2434,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
   if (sheet.mode === 'lift') { // from here on the medium goes in by itself, from where the finger left it and as fast
     const speed = lift.drag.value > 0 && velocity > 0 ? velocity / ($('sheet').offsetHeight * CLOSE_AT) : 0;
     const out = lift.out.value * (1 - tucked());
+    if (lift.kit?.leave) lift.held ||= lift.out.value;
     if (speed) lift.out.velocity = -Math.min(speed * lift.out.value, out * 20); // no faster than it can stop
     lift.turn.value = turnShown();
     lift.out.value = out;
@@ -2411,10 +2461,10 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     if (!flyBack) lift.from = null;
     if (lift.from) takeOff(); else land();
     hideLiftSource();
-    lift.wanted = lift.opened = false;
+    lift.wanted = lift.opened = lift.swapping = false;
     if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.26 });
     if (lift.turn.value !== facing()) lift.turn.to(facing(), { damping: 1, response: 0.3 });
-    if (lift.kit.seconds && lift.out.value) lift.out.drive(0, Math.min(0.45, lift.kit.seconds * lift.out.value / 1000));
+    if (lift.kit.seconds && lift.out.value) leave();
     else if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
     else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });

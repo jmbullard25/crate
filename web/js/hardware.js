@@ -1,6 +1,6 @@
 // Consoles and accessories that are drawn instead of shown as a photo: which drawing an item gets, and how that comes to life.
 import { consoleIn } from './barcode.js';
-import { DRAWINGS } from './traced.js';
+import { DRAWINGS } from './lively.js';
 
 const KINDS = { // by a console's usual name
   'Nintendo Switch 2': 'switch2', 'Nintendo Switch': 'switch', 'Super Nintendo': 'snes', NES: 'nes', 'Super Famicom': 'superFamicom', Famicom: 'famicom', 'Nintendo 64': 'n64',
@@ -11,8 +11,15 @@ const KINDS = { // by a console's usual name
   'Atari 5200': 'atari5200', 'Atari 7800': 'atari7800', 'Atari Lynx': 'lynx', 'Atari Jaguar': 'jaguar', 'Atari 2600': 'atari2600',
   'TurboGrafx-16': 'turboGrafx16', 'Neo Geo': 'neoGeo', '3DO': 'threeDO', Intellivision: 'intellivision', ColecoVision: 'colecoVision', 'Commodore 64': 'commodore64',
 };
-export const drawnConsoles = [...Object.keys(KINDS), 'PC'];
-const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy' }; // whose games go in
+const OTHERS = { // the same for those made to play the games of another
+  'Analogue Pocket': 'analoguePocket', 'Analogue 3D': 'analogue3D', 'Analogue Duo': 'analogueDuo', 'Analogue Super Nt': 'superNt', 'Analogue Mega Sg': 'megaSg', 'Analogue Nt mini': 'ntMini', 'ModRetro Chromatic': 'chromatic', 'ModRetro M64': 'm64',
+  'RetroN 5': 'retron5', 'RetroN 3': 'retron3', 'RetroN 77': 'retron77', 'RetroN 1': 'retron1', SupaBoy: 'supaboy', 'Evercade VS': 'evercadeVs', Evercade: 'evercade', Polymega: 'polymega', 'MiSTer FPGA': 'mister',
+  'Miyoo Mini': 'miyooMini', 'Anbernic RG35XX': 'rg35xx', 'Retroid Pocket': 'retroidPocket', 'Steam Deck': 'steamDeck',
+};
+export const drawnConsoles = [...Object.keys(KINDS), ...Object.keys(OTHERS), 'PC'];
+const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy',
+  analoguePocket: ['Game Boy Color', 'Game Boy'], chromatic: ['Game Boy Color', 'Game Boy'], superNt: 'Super Nintendo', supaboy: 'Super Nintendo', retron3: 'Super Nintendo', megaSg: 'Sega Genesis', ntMini: 'NES', retron5: 'NES', retron1: 'NES',
+  analogue3D: 'Nintendo 64', m64: 'Nintendo 64', analogueDuo: 'TurboGrafx-16', retron77: 'Atari 2600', evercade: 'Evercade', evercadeVs: 'Evercade' }; // whose games go in
 
 const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|les paul|stratocaster|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
 /** Models that share a name with one that's drawn, and look nothing like it. */
@@ -102,6 +109,7 @@ function kindOfHardware(item, title) {
   if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
   if (/quick ?shot.*python/.test(title)) return ['python'];
   if (ACCESSORY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name); // "Super Game Boy" isn't for a Game Boy
+  if (OTHERS[name]) return [OTHERS[name]];
   if (UNLIKE.test(title)) return null;
   if (name) return [KINDS[name]];
   return /\bpc\b|computer|desktop|tower/.test(head) ? ['pc'] : null;
@@ -129,12 +137,30 @@ export const AS_PHOTO = 'Photo';
 export const drawingOf = (item) => (item.vinylColor === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
 export const hardwareColors = ({ kind }) => (DRAWINGS[kind].colors ?? []).map(([name, one, two]) => ({ name, css: / and /.test(name) ? `linear-gradient(90deg, ${one} 50%, ${two} 50%)` : one }));
 
-/** Which games go in: yours for the same console, the ones with a cover if there are any. */
+/** Which games go in: yours for the same console, the ones with a cover if there are any. In a Pokémon edition of the Game Boy Color, your Pokémon games. */
 export function gamesFor(item, items) {
-  const name = NAMES[drawnAs(item)?.kind];
-  const all = name ? items.filter((i) => i.format === 'videoGame' && !i.isWishlist && consoleIn(i.artist)?.[0] === name) : [], covered = all.filter((i) => i.hasArtwork);
+  const kind = drawnAs(item)?.kind, name = NAMES[kind], mine = (...names) => items.filter((i) => i.format === 'videoGame' && !i.isWishlist && names.includes(consoleIn(i.artist)?.[0]));
+  const pokemon = (i) => /pok[eé]mon/i.test(i.title);
+  let all = name ? mine(...[name].flat()) : [];
+  if (kind === 'gbc' && pokemon(item)) { const those = mine(name, 'Game Boy').filter(pokemon); if (those.length) all = those; } // it plays the older ones too
+  const covered = all.filter((i) => i.hasArtwork);
   return covered.length ? covered : all;
 }
+
+/**
+ * The games that take turns in it: the ones above, and in a Game Boy Color all its others after those, since it plays both kinds.
+ * `first` is how many of them it can start with.
+ */
+export function turnsFor(item, items) {
+  const games = gamesFor(item, items), first = games.length;
+  if (drawnAs(item)?.kind !== 'gbc') return { games, first };
+  const plays = items.filter((i) => i.format === 'videoGame' && !i.isWishlist && ['Game Boy Color', 'Game Boy'].includes(consoleIn(i.artist)?.[0]) && !games.includes(i));
+  const covered = plays.filter((i) => i.hasArtwork);
+  return { games: [...games, ...(covered.length ? covered : plays)], first: first || plays.length };
+}
+
+/** Whether a click takes its game out and puts the next one in. */
+export const swapsGames = (item) => !!DRAWINGS[drawingOf(item)?.kind]?.swap;
 
 // ---------- On the page ----------
 
@@ -162,9 +188,12 @@ export function hardwarePicture(drawn) {
 }
 
 const WIDE = 240, HIGH = 150, INSET = 0.09; // the last one as in .drawn img
+const GAMES = ['cart', 'card', 'disc', 'umd']; // the parts that aren't the console's own
+const SLIDES = new Set(['hdmi', 'expansionPak', 'gcCard', 'ps1Card', 'ps2Card']); // what goes into something else simply comes out again
 /**
  * What makeKit in media.js returns, for a drawing. It comes off its tile whole, and pose(out) plays the show: `seconds` long, and just
  * as well backward. `tile` is the shape of the tile. insert(game, src) puts a game's cover, or else its name, on what goes in.
+ * `swap`, if it has one, is how far along the show the game is in and the power still off: from there it can come out for the next one.
  */
 export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   const d = DRAWINGS[drawn.kind], h = Math.floor(Math.min(height, width * HIGH / WIDE)), w = Math.round(h * WIDE / HIGH);
@@ -177,17 +206,40 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   // How it sat on its tile: that part of it, as large as fits.
   const [cx, cy, cw, ch] = d.crop, room = 1 - 2 * INSET, small = Math.min(room * h * tile / cw, room * h / ch);
   const from = { k: small / (w / WIDE), x: h * tile / 2 - (cx + cw / 2) * small, y: h / 2 - (cy + ch / 2) * small };
-  let at = 0;
+  let at = 0, frame = 0, rest = null, left = 0;
+  const playOn = () => {
+    if (!d.playOn || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const since = performance.now(), next = (now) => { frame = d.playOn(parts, Math.max(0, now - since) / 1000) ? requestAnimationFrame(next) : 0; if (!frame) d.pose(parts, at); };
+    frame = requestAnimationFrame(next);
+  };
   const label = svg.querySelector('[data-game]'), size = Number(label?.getAttribute('font-size'));
-  const kit = { el, cover, w, h, ar: w / h, src: true, total: w, item, pieces: 1, seconds: d.d, turn() {}, showBack() {}, forget() {}, paint: () => Promise.resolve(), painted: Promise.resolve() };
+  const kit = { el, cover, w, h, ar: w / h, src: true, total: w, item, pieces: 1, seconds: d.d, swap: d.swap && d.swap / d.d, turn() {}, showBack() {}, forget() { cancelAnimationFrame(frame); }, paint: () => Promise.resolve(), painted: Promise.resolve() };
   kit.pose = (all, open) => {
     svg.style.transform = open === 1 ? '' : `translate(${from.x * (1 - open)}px, ${from.y * (1 - open)}px) scale(${from.k + (1 - from.k) * open})`;
+    if (rest) rest.style.transform = svg.style.transform;
     cover.style.opacity = Math.max(0, Math.min(1, 1.15 - open * 1.4));
     const t = Math.max(0, Math.min(1, all)) * d.d;
-    if (t !== at) { at = t; d.pose(parts, t); }
+    if (t === at) return;
+    cancelAnimationFrame(frame);
+    at = t;
+    d.pose(parts, t);
+    if (t === d.d) playOn();
+  };
+  /** The way back isn't the show in reverse: the console as it sits on its shelf comes through, so its lights go out, and its game lifts away. */
+  kit.leave = (x) => {
+    if (x === left) return;
+    left = x;
+    if (SLIDES.has(drawn.kind)) { d.pose(parts, at * (1 - x * x * (3 - 2 * x))); return; }
+    if (!rest) svg.before(rest = draw(drawn, [0, 0, WIDE, HIGH]).svg);
+    rest.style.transform = svg.style.transform;
+    rest.style.opacity = Math.min(1, x / 0.3); // under it first: shadows and clear plastic would jump
+    const gone = Math.max(0, Math.min(1, (x - 0.15) / 0.75)), soft = gone * gone * (3 - 2 * gone);
+    svg.style.opacity = x ? 1 - soft : '';
+    for (const name of GAMES) if (parts[name] && drawn.kind !== 'evercadeVs') parts[name].style.translate = x ? `0 ${-22 * x * (2 - x)}px` : '';
   };
   kit.insert = (game, src) => {
     if (!label) return;
+    if (d.show?.(parts, game?.title, src || '')) d.pose(parts, at);
     svg.querySelector('.game-cover')?.remove();
     label.textContent = game && !src ? (game.title.length > 24 ? `${game.title.slice(0, 23)}…` : game.title) : '';
     label.setAttribute('font-size', size * Math.min(1, 13 / Math.max(1, label.textContent.length)));

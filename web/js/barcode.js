@@ -37,6 +37,13 @@ export function validBarcode(d) {
 
 // Newer and longer names first, because "Xbox" is also in "Xbox 360".
 const CONSOLES = [
+  // By others, for the games of those below. First, so that "Analogue Pocket for Game Boy" is what it is.
+  ['Analogue Pocket', /analogue pocket/], ['Analogue 3D', /analogue 3d/], ['Analogue Duo', /analogue duo/], ['Analogue Super Nt', /(analogue )?super nt( ?\+| plus)?/],
+  ['Analogue Mega Sg', /(analogue )?mega sg( ?\+| plus)?/], ['Analogue Nt mini', /(analogue )?nt mini( noir)?|analogue nt/],
+  ['ModRetro Chromatic', /mod ?retro chromatic|^chromatic$/], ['ModRetro M64', /mod ?retro m64|^m64$/],
+  ['RetroN 5', /(hyperkin )?retron ?5( hd)?/], ['RetroN 3', /(hyperkin )?retron ?3( hd| av)?/], ['RetroN 77', /(hyperkin )?retron ?77/], ['RetroN 1', /(hyperkin )?retron ?(1( hd| av)?|hd)/], ['SupaBoy', /(hyperkin )?supa ?boy( sfc| se| s)?/],
+  ['Evercade VS', /evercade vs(-r)?/], ['Evercade', /evercade( exp(-r)?)?/], ['Polymega', /polymega/], ['MiSTer FPGA', /mister fpga/],
+  ['Miyoo Mini', /miyoo mini(?! flip)( plus| ?\+)?/], ['Anbernic RG35XX', /(anbernic )?rg ?35 ?xx(?! ?(h|sp|pro)\b)( plus)?/], ['Retroid Pocket', /retroid pocket(?! flip)( \d)?/], ['Steam Deck', /(valve )?steam deck( oled| lcd)?/],
   ['Nintendo Switch 2', /(nintendo )?switch 2/], ['Nintendo Switch', /nintendo switch|\bswitch$|^switch\b/],
   ['Super Nintendo', /super (nintendo|nes)( entertainment system)?|\bsnes\b/],
   ['NES', /nintendo entertainment system|(nintendo )?\bnes\b/],
@@ -77,7 +84,7 @@ export function consoleNamed(text) {
 }
 
 const MAKERS = [['Nintendo', /nintendo|^nes$|famicom|game ?(boy|cube)|wii|virtual boy/i], ['PlayStation', /playstation|psp/i], ['Xbox', /xbox/i],
-  ['Sega', /sega/i], ['Atari', /atari/i], ['More', /./]];
+  ['Sega', /sega/i], ['Atari', /atari/i], ['Analogue', /analogue/i], ['Other Makers', /modretro|retron|supaboy|evercade|polymega|mister|miyoo|anbernic|retroid|steam deck/i], ['More', /./]];
 
 /**
  * What a console can be picked from, as [[heading, names]]: first those in the collection, spelled as they are there, then
