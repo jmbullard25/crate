@@ -462,6 +462,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .lift-layer .kit { will-change: transform; }
 .kit-cover, .kit-back, .kit-in, .kit-side, .kit-shadow, .kit-medium, .kit-carton { position: absolute; left: 0; top: 0; }
 .kit-cover, .kit-back, .kit-in, .kit-shadow { width: 100%; height: 100%; }
+.kit-in { z-index: 0; } /* keeps the order of several records to themselves, behind the cover and its back */
 .kit-cover { z-index: 1; } /* --corner: round on the shelf, square once it's open, see applyLift */
 .kit-cover .slot, .kit-cover .art { width: 100%; height: 100%; aspect-ratio: auto; }
 .kit-cover .art { box-shadow: var(--shadow-lift); border-radius: var(--corner, 0); }
