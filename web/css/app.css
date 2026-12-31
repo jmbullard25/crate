@@ -478,6 +478,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
   -webkit-mask: radial-gradient(circle closest-side, transparent 22%, #000 23%); mask: radial-gradient(circle closest-side, transparent 22%, #000 23%);
 }
 .kit .sheen.print { opacity: .5; }
+.kit .from-photo .sheen { display: none; } /* a photo has its own light */
 /* The color of a record */
 .vinyl-pick summary { list-style: none; cursor: pointer; }
 .vinyl-pick summary::-webkit-details-marker { display: none; }
@@ -485,7 +486,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .vinyl-pick[open] summary .icon { rotate: 180deg; }
 .vinyl-pick .value { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--text); }
 .vinyl-pick summary > span:first-child { width: auto; }
-.vinyl-pick .value .swatch { width: 18px; height: 18px; }
+.vinyl-pick .value .swatch { flex: none; width: 18px; height: 18px; }
 .vinyl-pick .pick { position: relative; padding: 10px 12px; font-size: 14px; color: var(--text-2); }
 .vinyl-pick .pick::before, .vinyl-pick + .field::before { content: ""; position: absolute; top: 0; left: 12px; right: 0; height: 1px; background: var(--separator); }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); margin: 4px -6px 0; }
@@ -495,6 +496,37 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .looks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .sheet.lift .looks .btn { padding: 0 12px; font-size: 14px; }
 .vinyl-pick .link-btn { background: none; padding: 0; }
+.vinyl-parts { display: flex; flex-wrap: wrap; align-items: center; margin: 4px -6px 0; }
+.vinyl-parts:empty { display: none; }
+.vinyl-parts:not(:empty) + .swatches { margin-top: 6px; border-top: 1px solid var(--separator); padding-top: 6px; }
+.vinyl-parts > button:not(.btn) { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; }
+.vinyl-parts .swatch { width: 34px; height: 34px; }
+.vinyl-parts [aria-pressed="true"] .swatch { outline: 3px solid var(--accent); outline-offset: 2px; }
+.vinyl-parts .icon { width: 20px; height: 20px; }
+.vinyl-parts .btn { margin-left: auto; padding: 0 6px; }
+.any-color { position: relative; height: 44px; display: grid; place-items: center; cursor: pointer; }
+.any-color::before { content: ""; width: 28px; height: 28px; border-radius: 50%; border: 5px solid transparent;
+  background: linear-gradient(var(--c), var(--c)) padding-box, conic-gradient(in oklch longer hue, oklch(.72 .17 0), oklch(.72 .17 360)) border-box; }
+.any-color.on::before { outline: 3px solid var(--accent); outline-offset: 2px; }
+.any-color:focus-within::before { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.any-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.vinyl-pick .btn.toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.looks-row { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.looks-row .looks { margin: 0; }
+.sheet.lift .looks-row > .btn { padding: 0 12px; font-size: 14px; }
+/* Drawing it from a photo */
+.vinyl-photo .pick-title { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
+.photo-row { display: flex; gap: 8px; overflow-x: auto; margin: 6px -12px 0; padding: 4px 12px; }
+.photo-row button { flex: none; width: 84px; height: 84px; border-radius: 8px; overflow: hidden; background: var(--bg-field); }
+.photo-row img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; outline: 1px solid var(--art-edge); outline-offset: -1px; }
+.photo-note { margin: 8px 0; text-wrap: pretty; }
+.photo-frame { position: relative; width: min(100%, 340px); aspect-ratio: 1; margin: 8px auto 10px; border-radius: 12px; overflow: hidden; background: #000; touch-action: none; cursor: grab; }
+.photo-frame:active { cursor: grabbing; }
+.photo-frame img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+.photo-frame i { position: absolute; inset: 7%; border-radius: 50%; box-shadow: 0 0 0 200px rgba(0,0,0,.55), inset 0 0 0 1.5px rgba(255,255,255,.9); pointer-events: none; }
+.photo-size { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.photo-size input { flex: 1; accent-color: var(--accent); }
+.photo-done { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .vinyl-pick + .field .value { padding: 10px 0; overflow-wrap: anywhere; }
 .cover-hint {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%);

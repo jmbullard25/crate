@@ -1,63 +1,7 @@
-// What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens, and the color of a record.
+// What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens. See vinyl.js for the color of a record.
 import { dlcList, FORMATS, playTime } from './model.js';
 import { N, paint } from './paint.js';
-
-// ---------- The color of a record ----------
-
-export const VINYL_COLORS = {
-  Black: '#17171a', White: '#f1efe9', Clear: '#dfe8ec', Gray: '#8d9299', Silver: '#b9bec5', Gold: '#c79a3a', Yellow: '#f3cc35', Orange: '#ee7a29',
-  Red: '#cf2b2b', Pink: '#f08fb1', Purple: '#7a45b8', Blue: '#2468c4', Turquoise: '#29b3b0', Green: '#2f9151', Brown: '#79492b',
-};
-export const VINYL_LOOKS = ['Solid', 'See-through', 'Splatter', 'Marbled', 'Split', 'Picture Disc'];
-export const hasTwoColors = (look) => ['Splatter', 'Marbled', 'Split'].includes(look);
-
-const ALSO = {
-  oxblood: 'Red', maroon: 'Red', crimson: 'Red', ruby: 'Red', cherry: 'Red', burgundy: 'Red', blood: 'Red', grey: 'Gray', smoke: 'Gray', smoky: 'Gray', smokey: 'Gray',
-  teal: 'Turquoise', aqua: 'Turquoise', cyan: 'Turquoise', violet: 'Purple', lavender: 'Purple', lilac: 'Purple', magenta: 'Pink', rose: 'Pink', peach: 'Orange',
-  amber: 'Orange', tangerine: 'Orange', copper: 'Orange', mustard: 'Yellow', lemon: 'Yellow', bone: 'White', cream: 'White', ivory: 'White', milky: 'White',
-  lime: 'Green', mint: 'Green', olive: 'Green', emerald: 'Green', navy: 'Blue', cobalt: 'Blue', sapphire: 'Blue', bronze: 'Brown', transparent: 'Clear', ultraclear: 'Clear',
-};
-const BY_WORD = { ...Object.fromEntries(Object.keys(VINYL_COLORS).map((c) => [c.toLowerCase(), c])), ...ALSO };
-// "Red Labels" or "Gold Foil Sleeve" is about something else than the record.
-const NOT_THE_RECORD = /[\w-]+( (foil|paper|center|centre|printed|text|print))* (labels?|sleeves?|covers?|jackets?|stamp(ed|er|ing)?|foil|lettering|text|print(ing)?|stickers?|obi|numbered|inserts?|logo)\b/g;
-
-/** Reads what Discogs says about a pressing, such as 'LP, Album · Blue Translucent'. `found` is false when it names no color. */
-export function readVinylColor(pressing) {
-  const [about, ...rest] = pressing.split(' · ');
-  const text = rest.join(' ').toLowerCase().replace(NOT_THE_RECORD, ' ').replace(/coke[ -]bottle( (clear|green))?/g, 'translucent green');
-  if (/picture disc/i.test(about) || /picture disc/.test(text)) return { look: 'Picture Disc', a: 'Black', b: 'White', found: true };
-  const found = [...new Set((text.match(/[a-z]+/g) ?? []).map((w) => BY_WORD[w]).filter(Boolean))];
-  const look = /splatter|speckle/.test(text) ? 'Splatter'
-    : /marble|swirl|smok|galaxy|cloud|haze/.test(text) ? 'Marbled'
-    : /\bsplit\b|\bhalf\b(?![ -]?speed)/.test(text) ? 'Split'
-    : /translucent|transparent|clear|see.?through/.test(text) ? 'See-through'
-    : found.length > 1 ? 'Marbled' : 'Solid';
-  if (look === 'See-through' && found.length > 1 && found.includes('Clear')) found.splice(found.indexOf('Clear'), 1); // "Clear Red" is one color
-  if (!found.length && look === 'See-through') found.push('Clear');
-  const a = found[0] ?? 'Black';
-  return { look, a, b: found[1] ?? (a === 'White' ? 'Black' : 'White'), found: found.length > 0 };
-}
-
-/** The color chosen by hand is kept as text: 'Splatter, Red, Black'. */
-export const packVinylColor = ({ look, a, b }) => [look, a, ...(hasTwoColors(look) ? [b] : [])].join(', ');
-function unpackVinylColor(text) {
-  const [look, a, b = a === 'White' ? 'Black' : 'White'] = text.split(',').map((t) => t.trim());
-  return VINYL_LOOKS.includes(look) && VINYL_COLORS[a] && VINYL_COLORS[b] ? { look, a, b, found: true } : null;
-}
-
-/** {look, a, b, by}: `by` is 'you', 'Discogs', or '' when nothing is known and it's drawn black. */
-export function vinylColor(item) {
-  const own = unpackVinylColor(item.vinylColor);
-  if (own) return { ...own, by: 'you' };
-  const read = readVinylColor(item.pressing);
-  return { ...read, by: read.found ? 'Discogs' : '' };
-}
-
-export function vinylColorName({ look, a, b }) {
-  if (look === 'Picture Disc') return look;
-  if (hasTwoColors(look)) return `${a} & ${b} ${look}`;
-  return look === 'See-through' && a !== 'Clear' ? `See-through ${a}` : a;
-}
+import { hexOf, vinylColor } from './vinyl.js';
 
 // ---------- What a game comes on ----------
 
@@ -243,11 +187,11 @@ export function makeKit(item, { cover, src, ar, width, height }) {
   }
   /** Draws a record or disc; resolves once that's done. */
   let latest = 0, url = null;
-  kit.paint = async () => {
+  kit.paint = async (color = vinylColor(item)) => { // or a color that's only being tried
     if (!medium?.kind) return;
-    const mine = ++latest;
-    const color = vinylColor(item);
-    const blob = await paintJob(kit.src, { kind: medium.kind, tint: of.tint, single: /(^|[ ,(])7"/.test(item.pressing), color: { ...color, first: VINYL_COLORS[color.a], second: VINYL_COLORS[color.b] } });
+    const mine = ++latest, { look, colors, clear, amount, photo } = color;
+    const alpha = (c) => (c === 'Clear' ? 0.42 : clear ? 0.72 : 1);
+    const blob = await paintJob(photo ?? kit.src, { kind: medium.kind, tint: of.tint, single: /(^|[ ,(])7"/.test(item.pressing), color: { look, amount, colors: colors.map((c) => ({ hex: hexOf(c), alpha: alpha(c) })) } });
     if (!blob || mine !== latest) return; // a newer color is on its way
     const next = URL.createObjectURL(blob), img = new Image();
     img.className = 'disc';
@@ -255,6 +199,7 @@ export function makeKit(item, { cover, src, ar, width, height }) {
     img.src = next;
     await img.decode().catch(() => {});
     if (mine !== latest) { URL.revokeObjectURL(next); return; }
+    back.classList.toggle('from-photo', !!photo); // which has its own light
     // A new color fades in over the old one.
     const old = [...first.children];
     first.append(img);
