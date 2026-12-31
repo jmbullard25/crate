@@ -28,6 +28,9 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/steam/games              {"games": [{"id", "name", "minutes"}]}  what that account owns; Steam leaves out DLC
   GET    /api/steam/apps?ids=1,2,3     {"apps": [{"id", "name", "type", "parent", "year"}]}  up to 100 at once
   GET    /api/steam/cover/ID           the game's box art
+  GET    /api/box-backs?title=TEXT&console=TEXT  {"ready", "backs": [{"file", "region", "redrawn"}]}  scans of the back of a game's box; the
+                                       console by LaunchBox's name. Not ready while the list is on its way, which takes a minute the first time
+  GET    /api/box-backs/image/FILE     one of those scans
 
 Every change to an item gives it the next revision number, so a device only asks for what's new since its last one.
 Devices send only the fields that changed: edits to different fields of one item, made on two devices, both survive.
@@ -42,13 +45,16 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from xml.etree import ElementTree
 
 PAGE = 1000
 MAX_JSON = 32 * 1024 * 1024
@@ -605,6 +611,150 @@ class Products:
             raise LookupFailed(502, "Couldn't reach UPCitemdb.")
 
 
+class BoxBacks:
+    """Backs of game boxes, from the LaunchBox Games Database. It has no way to search, only one large file with everything (115 MB, 600 unpacked),
+    so what's needed from it is kept in a small database of its own: not in crate.db, so not in backups. Nothing is fetched until a game asks."""
+    LIST = "https://gamesdb.launchbox-app.com/Metadata.zip"
+    IMAGES = "https://images.launchbox-app.com/"
+    FILE = re.compile(r"[0-9a-fA-F-]{36}\.(?:jpe?g|png|webp)")
+    KEEP = 90 * 86400  # seconds until the list is fetched again
+    MAX_LIST = 1024 * 1024 * 1024
+    KINDS = {"Box - Back": 0, "Box - Back - Reconstructed": 1}
+
+    def __init__(self, folder):
+        self.file = Path(folder) / "box-backs.db"
+        self.lock = threading.Lock()
+        self.working = False
+        self.failed = None  # when that last went wrong
+
+    @staticmethod
+    def key(title):
+        """"The Legend of Zelda: A Link to the Past / Four Swords" is also written "... and Four Swords"."""
+        plain = "".join(c for c in unicodedata.normalize("NFD", title.lower()) if not unicodedata.combining(c))
+        return "".join(w for w in re.split(r"[^a-z0-9]+", plain) if w not in ("the", "a", "an", "and"))
+
+    @staticmethod
+    def bare(title):
+        """Without what's in brackets: "Airwolf (Acclaim)"."""
+        return re.sub(r"\s*\([^)]*\)", "", title)
+
+    def find(self, title, console):
+        try:
+            age = time.time() - self.file.stat().st_mtime
+        except FileNotFoundError:
+            age = None
+        if age is None or age > self.KEEP:
+            with self.lock:
+                recently = self.failed is not None and time.monotonic() - self.failed < 600
+                if not self.working and not recently:
+                    self.working = True
+                    threading.Thread(target=self._refresh, daemon=True).start()
+                elif age is None and not self.working:
+                    raise LookupFailed(502, "Couldn't get the list of games from LaunchBox.")
+            if age is None:
+                return {"ready": False, "backs": []}
+        db = sqlite3.connect(f"{self.file.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            for name in dict.fromkeys((self.key(title), self.key(self.bare(title)))):
+                # Games really called that, before those that are also known by it.
+                rows = db.execute("""SELECT file, region, kind FROM backs JOIN names USING (game) WHERE console = ? AND name = ? AND how =
+                    (SELECT min(how) FROM names WHERE console = ? AND name = ?) ORDER BY kind, backs.rowid LIMIT 50""", (console, name) * 2).fetchall()
+                if rows:
+                    return {"ready": True, "backs": [{"file": f, "region": r, "redrawn": bool(k)} for f, r, k in rows]}
+        finally:
+            db.close()
+        return {"ready": True, "backs": []}
+
+    def _refresh(self):
+        archive, partial = self.file.with_suffix(".zip"), self.file.with_suffix(".partial")
+        try:
+            self._download(archive)
+            partial.unlink(missing_ok=True)
+            self._build(archive, partial)
+            partial.replace(self.file)
+            self.failed = None
+        except Exception as e:  # the old list, if there is one, stays
+            self.failed = time.monotonic()
+            print(f"LaunchBox's list of games: {e}", file=sys.stderr, flush=True)
+        finally:
+            archive.unlink(missing_ok=True)
+            partial.unlink(missing_ok=True)
+            self.working = False
+
+    def _download(self, target):
+        request = urllib.request.Request(self.LIST, headers={"User-Agent": "CrateApp/1.0"})
+        size = 0
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=60) as res, open(target, "wb") as out:
+            while chunk := res.read(1024 * 1024):
+                size += len(chunk)
+                if size > self.MAX_LIST:
+                    raise ValueError("too large")
+                out.write(chunk)
+
+    def _build(self, archive, target):
+        db = sqlite3.connect(target, isolation_level=None)
+        try:
+            db.executescript("""PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY; BEGIN;
+                CREATE TABLE games (game INTEGER PRIMARY KEY, console TEXT);
+                CREATE TABLE called (game INTEGER, name TEXT, how INTEGER);
+                CREATE TABLE backs (game INTEGER, file TEXT, region TEXT, kind INTEGER);""")
+            with zipfile.ZipFile(archive) as z, z.open("Metadata.xml") as xml:
+                for entry in self._entries(xml):
+                    self._keep(db, entry)
+            db.execute("COMMIT")
+            db.executescript("""BEGIN;
+                CREATE TABLE names (console TEXT, name TEXT, how INTEGER, game INTEGER, PRIMARY KEY (console, name, how, game)) WITHOUT ROWID;
+                INSERT OR IGNORE INTO names SELECT console, name, how, game FROM called JOIN games USING (game)
+                    WHERE name != '' AND game IN (SELECT game FROM backs);
+                DROP TABLE called; DROP TABLE games;
+                CREATE INDEX backs_game ON backs (game);
+                COMMIT; VACUUM;""")
+            if not db.execute("SELECT 1 FROM names LIMIT 1").fetchone():
+                raise ValueError("nothing in it")
+        finally:
+            db.close()
+
+    @staticmethod
+    def _entries(xml):
+        """The entries one by one, each forgotten after its turn: all of them together don't fit in a NAS's memory."""
+        events = ElementTree.iterparse(xml, events=("start", "end"))
+        _, root = next(events)
+        depth = 0
+        for event, element in events:
+            depth += 1 if event == "start" else -1
+            if depth == 0 and event == "end":
+                yield element
+                root.clear()
+
+    def _keep(self, db, entry):
+        text = lambda tag: (entry.findtext(tag) or "").strip()
+        game = text("DatabaseID")
+        if entry.tag not in ("Game", "GameAlternateName", "GameImage") or not re.fullmatch(r"[0-9]{1,15}", game):
+            return
+        if entry.tag == "Game":
+            name = text("Name")
+            db.execute("INSERT OR IGNORE INTO games VALUES (?, ?)", (game, text("Platform")))
+            db.executemany("INSERT INTO called VALUES (?, ?, ?)", [(game, self.key(name), 0), (game, self.key(self.bare(name)), 2)])
+        elif entry.tag == "GameAlternateName":
+            db.execute("INSERT INTO called VALUES (?, ?, 1)", (game, self.key(text("AlternateName"))))
+        elif text("Type") in self.KINDS and self.FILE.fullmatch(text("FileName")):
+            db.execute("INSERT INTO backs VALUES (?, ?, ?, ?)", (game, text("FileName"), text("Region"), self.KINDS[text("Type")]))
+
+    def image(self, file):
+        request = urllib.request.Request(self.IMAGES + file, headers={"User-Agent": "CrateApp/1.0"})
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(request, timeout=30) as res:
+                image = res.read(MAX_ARTWORK + 1)
+        except urllib.error.HTTPError as e:
+            e.close()
+            raise LookupFailed(404 if e.code == 404 else 502, "LaunchBox doesn't have that picture." if e.code == 404 else "LaunchBox had a problem.")
+        except OSError:
+            raise LookupFailed(502, "Couldn't reach LaunchBox.")
+        if len(image) > MAX_ARTWORK or not image_type(image):
+            raise LookupFailed(502, "LaunchBox sent something that isn't a usable image.")
+        return image
+
+
 class _Transaction:
     def __init__(self, library):
         self.library = library
@@ -807,6 +957,18 @@ class Handler(SimpleHTTPRequestHandler):
             elif method == "GET" and (m := re.fullmatch(r"/api/steam/cover/([1-9][0-9]{0,9})", url.path)):
                 image = self.steam.cover(int(m[1]))
                 return self.reply(200, image, image_type(image))
+            elif url.path == "/api/box-backs" and method == "GET":
+                query = parse_qs(url.query)
+                title, console = (query.get(k, [""])[0].strip() for k in ("title", "console"))
+                if not (0 < len(title) <= 300 and 0 < len(console) <= 100):
+                    raise BadRequest("title or console is missing or too long")
+                return self.reply(200, self.box_backs.find(title, console))
+            elif method == "GET" and url.path.startswith("/api/box-backs/image/"):
+                file = url.path.removeprefix("/api/box-backs/image/")
+                if not BoxBacks.FILE.fullmatch(file):
+                    raise BadRequest("not a picture's name")
+                image = self.box_backs.image(file)
+                return self.reply(200, image, image_type(image))
             return self.reply(404, {"error": "not found"})
         except BadRequest as e:
             return self.reply(400, {"error": str(e)})
@@ -819,7 +981,7 @@ def make_server(library, password, web, port, host=""):
     # before it notices. With this much it raises RecursionError, which is answered like any other bad request.
     threading.stack_size(16 * 1024 * 1024)
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
-    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "credentials": credentials, "web": str(web)})
+    handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "box_backs": BoxBacks(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)
 
 
