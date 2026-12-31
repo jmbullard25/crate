@@ -5,37 +5,46 @@ import { N, paint } from './paint.js';
 // ---------- The color of a record ----------
 
 export const VINYL_COLORS = {
-  Black: '#17171a', White: '#f1efe9', Clear: '#dfe8ec', Gray: '#8d9299', Silver: '#b9bec5', Gold: '#c79a3a', Yellow: '#f3cc35', Orange: '#ee7a29',
-  Red: '#cf2b2b', Pink: '#f08fb1', Purple: '#7a45b8', Blue: '#2468c4', Turquoise: '#29b3b0', Green: '#2f9151', Brown: '#79492b',
+  Black: '#17171a', Gray: '#8d9299', Silver: '#b9bec5', White: '#f1efe9', Clear: '#dfe8ec', Cream: '#eee0bd', Tan: '#cfa87a', Brown: '#79492b',
+  Gold: '#c79a3a', Yellow: '#f3cc35', Orange: '#ee7a29', Red: '#cf2b2b', Maroon: '#6f1a28',
+  'Light Pink': '#ecd6df', Pink: '#f2a6c1', 'Hot Pink': '#ea4f93', Lavender: '#b9a5dc', Purple: '#7a45b8',
+  Navy: '#1d2f5e', Blue: '#2468c4', 'Sky Blue': '#2c97dc', 'Light Blue': '#a9d3ec', Turquoise: '#29b3b0', Mint: '#a9dfc4', Lime: '#a4d233', Green: '#2f9151', 'Dark Green': '#1d4d36',
 };
-export const VINYL_LOOKS = ['Solid', 'See-through', 'Splatter', 'Marbled', 'Split', 'Picture Disc'];
-export const hasTwoColors = (look) => ['Splatter', 'Marbled', 'Split'].includes(look);
+export const VINYL_LOOKS = ['Solid', 'See-through', 'Swirl', 'Marbled', 'Splatter', 'Split', 'Picture Disc'];
+export const hasTwoColors = (look) => ['Swirl', 'Splatter', 'Marbled', 'Split'].includes(look);
 
 const ALSO = {
-  oxblood: 'Red', maroon: 'Red', crimson: 'Red', ruby: 'Red', cherry: 'Red', burgundy: 'Red', blood: 'Red', grey: 'Gray', smoke: 'Gray', smoky: 'Gray', smokey: 'Gray',
-  teal: 'Turquoise', aqua: 'Turquoise', cyan: 'Turquoise', violet: 'Purple', lavender: 'Purple', lilac: 'Purple', magenta: 'Pink', rose: 'Pink', peach: 'Orange',
-  amber: 'Orange', tangerine: 'Orange', copper: 'Orange', mustard: 'Yellow', lemon: 'Yellow', bone: 'White', cream: 'White', ivory: 'White', milky: 'White',
-  lime: 'Green', mint: 'Green', olive: 'Green', emerald: 'Green', navy: 'Blue', cobalt: 'Blue', sapphire: 'Blue', bronze: 'Brown', transparent: 'Clear', ultraclear: 'Clear',
+  Black: 'onyx', Gray: 'grey, smoke, smoky, smokey, charcoal', White: 'milky, milky clear', Clear: 'transparent, ultraclear, ultra clear, crystal', Cream: 'bone, ivory, eggshell, vanilla', Tan: 'beige, sand, khaki',
+  Brown: 'bronze, chocolate', Gold: 'golden', Yellow: 'mustard, lemon, canary', Orange: 'amber, tangerine, copper, peach, pumpkin', Red: 'crimson, ruby, cherry, blood, blood red, scarlet', Maroon: 'oxblood, burgundy, dark red, deep red, wine',
+  'Light Pink': 'pale pink, baby pink, pastel pink, soft pink', Pink: 'rose', 'Hot Pink': 'magenta, neon pink, fuchsia, dark pink', Lavender: 'lilac, light purple, pale purple', Purple: 'violet, grape',
+  Navy: 'navy blue, dark blue, midnight blue, deep blue', Blue: 'cobalt, sapphire, royal blue', 'Sky Blue': 'bright blue, cyan', 'Light Blue': 'baby blue, pale blue, powder blue, ice blue, pastel blue', Turquoise: 'teal, aqua',
+  Mint: 'mint green, light green, pale green, seafoam, seafoam green, pastel green', Lime: 'lime green, neon green', Green: 'emerald, emerald green', 'Dark Green': 'forest green, olive, olive green, deep green',
 };
-const BY_WORD = { ...Object.fromEntries(Object.keys(VINYL_COLORS).map((c) => [c.toLowerCase(), c])), ...ALSO };
+const BY_WORD = {};
+for (const c of Object.keys(VINYL_COLORS)) for (const word of [c.toLowerCase(), ...(ALSO[c]?.split(', ') ?? [])]) BY_WORD[word] = c;
+// Longer names first, because "blue" is also in "sky blue".
+const COLOR_NAMES = new RegExp(`\\b(${Object.keys(BY_WORD).sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
+const colorsIn = (text) => [...new Set((text.match(COLOR_NAMES) ?? []).map((w) => BY_WORD[w]))];
 // "Red Labels" or "Gold Foil Sleeve" is about something else than the record.
 const NOT_THE_RECORD = /[\w-]+( (foil|paper|center|centre|printed|text|print))* (labels?|sleeves?|covers?|jackets?|stamp(ed|er|ing)?|foil|lettering|text|print(ing)?|stickers?|obi|numbered|inserts?|logo)\b/g;
 
 /** Reads what Discogs says about a pressing, such as 'LP, Album · Blue Translucent'. `found` is false when it names no color. */
 export function readVinylColor(pressing) {
   const [about, ...rest] = pressing.split(' · ');
-  const text = rest.join(' ').toLowerCase().replace(NOT_THE_RECORD, ' ').replace(/coke[ -]bottle( (clear|green))?/g, 'translucent green');
+  const text = rest.join(' ').toLowerCase().replace(NOT_THE_RECORD, ' ').replace(/-/g, ' ').replace(/coke bottle( (clear|green))?/g, 'translucent green');
   if (/picture disc/i.test(about) || /picture disc/.test(text)) return { look: 'Picture Disc', a: 'Black', b: 'White', found: true };
-  const found = [...new Set((text.match(/[a-z]+/g) ?? []).map((w) => BY_WORD[w]).filter(Boolean))];
   const look = /splatter|speckle/.test(text) ? 'Splatter'
-    : /marble|swirl|smok|galaxy|cloud|haze/.test(text) ? 'Marbled'
+    : /swirl|cyclone|cornetto|colou?r[ -]in[ -]colou?r|a[ -]?side ?\/ ?b[ -]?side/.test(text) ? 'Swirl'
+    : /marble|smok|galaxy|cloud|haze/.test(text) ? 'Marbled'
     : /\bsplit\b|\bhalf\b(?![ -]?speed)/.test(text) ? 'Split'
-    : /translucent|transparent|clear|see.?through/.test(text) ? 'See-through'
-    : found.length > 1 ? 'Marbled' : 'Solid';
+    : /translucent|transparent|clear|see.?through/.test(text) ? 'See-through' : '';
+  // What's in brackets is mostly the color's fancy name: "White [Cream]" is one color.
+  let found = colorsIn(text.replace(/[[(][^\])]*[\])]/g, ' '));
+  if (found.length < (hasTwoColors(look) ? 2 : 1)) found = colorsIn(text);
   if (look === 'See-through' && found.length > 1 && found.includes('Clear')) found.splice(found.indexOf('Clear'), 1); // "Clear Red" is one color
   if (!found.length && look === 'See-through') found.push('Clear');
   const a = found[0] ?? 'Black';
-  return { look, a, b: found[1] ?? (a === 'White' ? 'Black' : 'White'), found: found.length > 0 };
+  return { look: look || (found.length > 1 ? 'Marbled' : 'Solid'), a, b: found[1] ?? (a === 'White' ? 'Black' : 'White'), found: found.length > 0 };
 }
 
 /** The color chosen by hand is kept as text: 'Splatter, Red, Black'. */

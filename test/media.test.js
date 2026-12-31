@@ -13,7 +13,8 @@ test('the color of a record as Discogs words it', () => {
   for (const [text, name] of [
     ['LP, Album · Blue Translucent', 'See-through Blue'], ['LP · Clear Red', 'See-through Red'], ['LP · Clear', 'Clear'], ['LP · Coke Bottle Clear', 'See-through Green'],
     ['LP · Red with Black Splatter', 'Red & Black Splatter'], ['LP · Black & White Marbled', 'Black & White Marbled'], ['LP · Half White/Half Pink', 'White & Pink Split'],
-    ['LP · White [Cream]', 'White'], ['LP · Oxblood, 180g', 'Red'], ['LP, Picture Disc', 'Picture Disc'],
+    ['LP · White [Cream]', 'White'], ['LP · Oxblood, 180g', 'Maroon'], ['LP, Club Edition, Stereo · Pink & Sky Blue Swirl', 'Pink & Sky Blue Swirl'], ['LP · Gray w/ White Swirl [Storm Cloud] 180g', 'Gray & White Swirl'],
+    ['LP · Brown Opaque, 180g', 'Brown'], ['LP · Baby-Blue', 'Light Blue'], ['LP · Forest Green Translucent', 'See-through Dark Green'], ['LP · Blue/White', 'Blue & White Marbled'], ['LP · Red [Red With Black Splatter]', 'Red & Black Splatter'], ['LP, Picture Disc', 'Picture Disc'],
   ]) assert.equal(named(text), name, text);
 });
 
