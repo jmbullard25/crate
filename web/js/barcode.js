@@ -40,6 +40,7 @@ const CONSOLES = [
   ['Nintendo Switch 2', /(nintendo )?switch 2/], ['Nintendo Switch', /nintendo switch|\bswitch$|^switch\b/],
   ['Super Nintendo', /super (nintendo|nes)( entertainment system)?|\bsnes\b/],
   ['NES', /nintendo entertainment system|(nintendo )?\bnes\b/],
+  ['Super Famicom', /(nintendo )?super famicom/], ['Famicom', /(nintendo )?(famicom|family computer)/], // "NES/Famicom" is an NES, above
   ['Nintendo 64', /nintendo 64|\bn64\b/], ['GameCube', /(nintendo )?game ?cube/], ['Wii U', /(nintendo )?wii ?u/], ['Wii', /(nintendo )?wii/],
   ['Game Boy Advance', /(nintendo )?game ?boy advance|\bgba\b/], ['Game Boy Color', /(nintendo )?game ?boy colou?r|\bgbc\b/],
   ['Game Boy', /(nintendo )?game ?boy/], ['Nintendo 3DS', /(nintendo )?(new )?\b[23]ds( xl)?/], ['Nintendo DS', /(nintendo )?\bdsi?\b/],
@@ -75,7 +76,7 @@ export function consoleNamed(text) {
   return null;
 }
 
-const MAKERS = [['Nintendo', /nintendo|^nes$|game ?(boy|cube)|wii|virtual boy/i], ['PlayStation', /playstation|psp/i], ['Xbox', /xbox/i],
+const MAKERS = [['Nintendo', /nintendo|^nes$|famicom|game ?(boy|cube)|wii|virtual boy/i], ['PlayStation', /playstation|psp/i], ['Xbox', /xbox/i],
   ['Sega', /sega/i], ['Atari', /atari/i], ['More', /./]];
 
 /**
