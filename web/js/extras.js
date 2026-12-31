@@ -89,6 +89,17 @@ export function insideOf(pictures) {
   return both ? { both } : { left: of('left'), right: of('right') };
 }
 
+/** Whether there's a back to turn it to. */
+export const canTurn = (item) => item.hasArtwork && hasExtras(item) && item.format !== 'other';
+
+/**
+ * The picture of the back cover, or null. When none is labelled it's the first of Discogs' that has the cover's shape (`ar`):
+ * people there add the front, then the back, then the rest.
+ */
+export function backOf(pictures, ar) {
+  return pictures.find((p) => p.kind === 'back') ?? pictures.find((p) => !p.id && !p.kind && Math.abs(p.w / p.h / ar - 1) < 0.12) ?? null;
+}
+
 /** Whether a picture has the shape of an open cover. */
 export const isSpread = ({ w, h }) => w / h > 1.85 && w / h < 2.15;
 

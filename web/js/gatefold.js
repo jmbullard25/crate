@@ -13,7 +13,7 @@ export function makeFold(kit, room) {
   el.className = 'fold';
   el.setAttribute('aria-hidden', 'true');
   el.style.cssText = `width:${w}px;height:${h}px;visibility:hidden`;
-  const cover = kit.el.firstElementChild;
+  const cover = kit.cover;
   let pages, front = null;
   const show = ({ both, left, right } = {}) => {
     const of = (own) => (both ? { src: both, whole: true } : own && { src: own });
