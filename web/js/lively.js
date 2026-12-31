@@ -1,6 +1,6 @@
 // A little more life for the consoles: what goes in sways on its way down, the console gives a hair when it lands,
 // lights wake up, and what has a screen plays a few seconds of the game that's in it. On top of the poses in consoles.js and traced.js.
-import { DRAWINGS } from './thirdparty.js';
+import { DRAWINGS } from './generic.js';
 
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const mix = (a, b, k) => a + (b - a) * k;

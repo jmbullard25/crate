@@ -40,8 +40,10 @@ function colorIn(kind, title, usual) {
   return best >= 0 ? best : usual ? colorIn(kind, usual) : Math.max(0, colors.findIndex(([name]) => name === USUAL[kind]));
 }
 
+/** Who mostly makes controllers, also when the name doesn't say that it is one: "8BitDo Ultimate". */
+const PADS_BY = /\b(8bitdo|mobapad|gulikit|gamesir|nyxi|easysmx|flydigi|powera|scuf|hori(pad)?|binbok|bigbig ?won|victrix|nacon|afterglow)\b/;
 /** Made by others, or a special model: not like the one that's drawn. Then what only goes with one. */
-const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
+const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|mobapad|gulikit|nyxi|easysmx|flydigi|binbok|bigbig ?won|victrix|nacon|turtle ?beach|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
 const GEAR = /\b(charg\w*|cables?|cords?|docks?|stands?|mounts?|cases?|bags?|pouch|skins?|covers?|shells?|grips?|batter\w*|adapt\w*|converters?|extension|holders?|straps?|receivers?|parts?|box only|manual|cleaning|cleaner|link|multi-?tap|film|paper|replacement)\b/;
 const PAD = /controller|control(ler)? ?pad|game ?pad|joy ?pad|\bpad\b/;
 /** Which accessory it is: [its drawing, the color it usually has], from what it's called and the console it's for. */
@@ -107,15 +109,24 @@ const lower = (title) => title.toLowerCase().normalize('NFD').replace(/[\u0300-\
 /** What a title is about, without what comes with it. */
 const headOf = (title) => title.replace(/[[(].*?[\])]/g, ' ').split(/\b(?:with|w\/|plus|and|for|includes?)\s|[+&]/)[0].trim() || title;
 /** Whether it's called something that goes with a console, rather than one. */
-export const isAccessory = (item) => ACCESSORY.test(headOf(lower(item.title)));
+export const isAccessory = (item) => !!anyOf(item) || [ACCESSORY, PADS_BY].some((re) => re.test(headOf(lower(item.title))));
+
+/** The one drawing for all controllers without their own, and the one for everything else that goes with a console. */
+export const GENERIC = { anyPad: 'Other Controller', anyGear: 'Other Accessory' };
+/** Which of those was picked by hand: kept in `vinylColor` before the color, "Other Controller, White". */
+const anyOf = ({ vinylColor }) => Object.keys(GENERIC).find((kind) => vinylColor?.split(', ')[0] === GENERIC[kind]);
+const generic = (head) => [(PAD.test(head) || PADS_BY.test(head) || /joy ?stick|fight ?stick|arcade stick|advantage|remote|joy-?con|wii ?mote/.test(head)) && !GEAR.test(head) && !/pa[ck]k\b/.test(head) ? 'anyPad' : 'anyGear'];
+/** What to keep in `vinylColor` for a color chosen by hand, or for none. */
+export const packHardwareColor = (item, color = '') => [GENERIC[anyOf(item)], color].filter(Boolean).join(', ');
 
 /** Which drawing it gets and the color that has if the title says nothing, or null. */
 function kindOfHardware(item, title) {
-  const head = headOf(title);
+  const head = headOf(title), any = anyOf(item);
+  if (any) return [any];
   const name = (consoleIn(head) ?? consoleIn(item.artist) ?? consoleIn(title))?.[0];
-  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
+  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return [name === 'Wii' ? 'hdmi' : 'anyGear'];
   if (/quick ?shot.*python/.test(title)) return ['python'];
-  if (ACCESSORY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name); // "Super Game Boy" isn't for a Game Boy
+  if (ACCESSORY.test(head) || PADS_BY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name) ?? generic(head); // "Super Game Boy" isn't for a Game Boy
   if (OTHERS[name]) return [OTHERS[name]];
   if (UNLIKE.test(title)) return null;
   if (name) return [KINDS[name]];
@@ -133,7 +144,7 @@ export function drawnAs(item) {
   if (found.size > 2000) found.clear();
   if (!found.has(key)) {
     const title = lower(item.title), [kind, usual] = kindOfHardware(item, title) ?? [];
-    const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor) : -1;
+    const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor.split(', ').at(-1)) : -1;
     found.set(key, kind ? { kind, color: own >= 0 ? own : colorIn(kind, title, usual), by: own >= 0 ? 'you' : '' } : item.hasArtwork ? null : { kind: 'other', color: 0, by: '' });
   }
   return found.get(key);
