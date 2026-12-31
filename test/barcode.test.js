@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 globalThis.matchMedia ??= () => ({ matches: false });
-const { barcodeDigits, barcodeKey, consoleChoices, fromDiscogs, ownConsole, parseProduct, tidyBarcode, validBarcode } = await import('../web/js/barcode.js');
+const { barcodeDigits, barcodeKey, consoleChoices, consoleNamed, fromDiscogs, ownConsole, parseProduct, tidyBarcode, validBarcode } = await import('../web/js/barcode.js');
 
 test('numbers', () => {
   assert.equal(barcodeDigits('04252614', 'UPCE'), '042100005264');
@@ -52,6 +52,8 @@ test('a console is picked from your own names first, then the usual ones you don
   const rest = [...choices].slice(1).flatMap(([, names]) => names);
   for (const name of ['NES', 'Game Boy', 'Nintendo 64', 'PC']) assert.ok(!rest.includes(name), name);
   assert.ok(choices.get('Nintendo').includes('Game Boy Color') && choices.get('Sega').includes('Sega 32X') && choices.get('More').includes('3DO'));
+  assert.ok(choices.get('Nintendo').includes('Famicom') && choices.get('Nintendo').includes('Super Famicom'), 'not the same as an NES');
+  assert.deepEqual(['Famicom', 'Super Famicom', 'NES/Famicom', 'NES'].map(consoleNamed), ['Famicom', 'Super Famicom', 'NES', 'NES']);
   assert.deepEqual(consoleChoices(['Gamecube'], 'gamecube')[0][1].toSorted(), ['Gamecube', 'gamecube'].toSorted(), 'an item keeps its own spelling');
   assert.ok(!new Map(consoleChoices([])).has('Your Consoles'));
 });
