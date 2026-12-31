@@ -50,7 +50,10 @@ const CONSOLES = [
   ['Xbox 360', /(microsoft )?xbox ?360/], ['Xbox', /(microsoft )?xbox/],
   ['Sega Genesis', /(sega )?genesis|mega drive/], ['Sega Dreamcast', /(sega )?dreamcast/], ['Sega Saturn', /sega saturn/],
   ['Sega CD', /sega cd/], ['Sega Master System', /(sega )?master system/], ['Sega Game Gear', /(sega )?game gear/],
-  ['Atari 2600', /atari( 2600)?/],
+  ['Sega 32X', /(sega )?(genesis )?32x/],
+  ['Atari 5200', /atari 5200/], ['Atari 7800', /atari 7800/], ['Atari Lynx', /atari lynx/], ['Atari Jaguar', /atari jaguar/], ['Atari 2600', /atari( 2600)?/],
+  ['TurboGrafx-16', /turbografx(-| )?(16)?/], ['Neo Geo', /neo ?geo( aes)?/], ['Virtual Boy', /(nintendo )?virtual boy/], ['3DO', /(panasonic )?3do/],
+  ['Intellivision', /(mattel )?intellivision/], ['ColecoVision', /colecovision/], ['Commodore 64', /commodore 64|\bc64\b/],
 ];
 
 /** Usual names, newest first. */
@@ -81,7 +84,7 @@ export function ownConsole(name, items) {
 
 // ---------- shop names ----------
 
-const VIDEO = [['bluRay', /blu-?ray|\b4k\b|ultra hd/i], ['dvd', /\bdvds?\b/i], ['vhs', /\bvhs\b/i], ['laserDisc', /laser ?disc/i]];
+const VIDEO = [['uhd', /\b4k\b|ultra hd|\buhd\b/i], ['bluRay', /blu-?ray/i], ['hdDVD', /\bhd[ -]?dvd\b/i], ['dvd', /\bdvds?\b/i], ['vhs', /\bvhs\b/i], ['betamax', /\bbetamax\b/i], ['laserDisc', /laser ?disc/i]];
 const MUSIC = [['cassette', /\bcassette\b/i], ['vinyl', /\bvinyl\b|\blp\b/i], ['cd', /\bcds?\b|compact disc/i]];
 // What shops put in brackets that isn't part of the name.
 const NOISE = /\b(dvds?|blu-?ray|4k|ultra hd|uhd|digital|vhs|laser ?disc|discs?|cds?|lp|vinyl|cassette|wide ?screen|full ?screen|new|sealed|used|pre-?owned|refurbished|region|ntsc|pal|video ?games?|\d{4}|e10\+?|rated|esrb)\b/i;
@@ -144,8 +147,8 @@ export function fromDiscogs(r) {
   };
 }
 
-const MB_FORMATS = [['vinyl', /vinyl|shellac|acetate/i], ['cassette', /cassette/i], ['eightTrack', /8-track/i], ['reelToReel', /reel/i], ['miniDisc', /minidisc/i],
-  ['bluRay', /blu-ray/i], ['dvd', /dvd/i], ['vhs', /vhs/i], ['laserDisc', /laserdisc/i], ['cd', /cd/i]];
+const MB_FORMATS = [['vinyl', /vinyl|shellac|acetate/i], ['cassette', /cassette/i], ['eightTrack', /8-track/i], ['reelToReel', /reel/i], ['miniDisc', /minidisc/i], ['dcc', /\bdcc\b/i],
+  ['bluRay', /blu-ray/i], ['hdDVD', /hd-?dvd/i], ['dvd', /dvd/i], ['vhs', /vhs/i], ['betamax', /betamax/i], ['laserDisc', /laserdisc/i], ['cd', /cd/i]];
 
 export function fromMusicBrainz(r) {
   const media = (r.media ?? []).map((m) => m.format).filter(Boolean).join(', ');

@@ -348,6 +348,7 @@ async function hardware(item, custom, safe) {
 
 // ---------- libretro ----------
 const LIBRETRO = [
+  ['commodore 64', 'Commodore - 64'], // before the Nintendo 64
   ['snes', 'Nintendo - Super Nintendo Entertainment System'], ['super nintendo', 'Nintendo - Super Nintendo Entertainment System'],
   ['nes', 'Nintendo - Nintendo Entertainment System'], ['entertainment system', 'Nintendo - Nintendo Entertainment System'],
   ['64', 'Nintendo - Nintendo 64'], ['gamecube', 'Nintendo - GameCube'], ['wii u', 'Nintendo - Wii U'], ['wii', 'Nintendo - Wii'],

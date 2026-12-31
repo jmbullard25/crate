@@ -1,6 +1,6 @@
 # Crate
 
-Catalogue your physical media — vinyl, cassettes, CDs, 8-tracks, reel-to-reel, MiniDisc, VHS, DVD, Blu-ray, LaserDisc, video games and game hardware, and digital games.
+Catalogue your physical media — vinyl, cassettes, CDs, 8-tracks, reel-to-reel, MiniDisc, DCC, VHS, Betamax, DVD, HD DVD, Blu-ray, 4K Ultra HD, LaserDisc, video games and game hardware, and digital games.
 
 Two versions live in this repo:
 
