@@ -9,7 +9,7 @@ import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
-import { discogsPrices, hasValue, inventory, money, parseMoney, priceable, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
+import { discogsPrices, hasValue, inventory, money, parseMoney, priceable, priceLinks, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
 // ============ State ============
 
@@ -423,8 +423,10 @@ const moneyField = (label, field, cents) => `<label class="field"><span>${label}
 function moneyHTML(item, copy) {
   return `${item.isWishlist ? '' : moneyField('Price Paid', 'pricePaid', copy.pricePaid)}
       ${hasValue(item) ? moneyField('Value', 'value', copy.value) : ''}
-      ${hasValue(item) && item.discogsID && sync.connected ? `<div class="field"><span data-valued>${esc(valuedText(copy))}</span><button class="btn link-btn suggest" data-action="suggest-value">Suggest from Discogs</button></div>` : ''}`;
+      ${hasValue(item) && item.discogsID && sync.connected ? `<div class="field"><span data-valued>${esc(valuedText(copy))}</span><button class="btn link-btn suggest" data-action="suggest-value">Suggest from Discogs</button></div>`
+        : hasValue(item) ? `<div class="field"><span>Check Prices</span><span class="value price-links" data-price-links>${priceLinksHTML(item)}</span></div>` : ''}`;
 }
+const priceLinksHTML = (item) => priceLinks(item).map((l) => `<a class="link-btn" href="${esc(l.url)}" target="_blank" rel="noopener">${l.name}</a>`).join('');
 
 /** Prices follow the item everywhere but in the field being typed in. */
 function refreshMoney() {
@@ -438,6 +440,8 @@ function refreshMoney() {
       if (!el.dataset.money) el.textContent = valuedText(copy);
       else if (el !== document.activeElement) el.value = money(copy[el.dataset.money]);
     }
+    const links = priceLinksHTML(item); // the title may have changed
+    for (const el of d.querySelectorAll('[data-price-links]')) if (el.dataset.now !== links) { el.innerHTML = links; el.dataset.now = links; }
   }
 }
 
