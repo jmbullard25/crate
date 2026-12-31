@@ -1959,8 +1959,8 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
 $('scrim').addEventListener('click', (e) => { if (e.detail < 2) closeSheet(); }); // a double-click on a cover shouldn't open and close it
 $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
 
-// Drag the sheet by its grabber/header: 1:1 tracking, rubber-band above the top,
-// and a velocity-projected decision to dismiss or settle back.
+// Drag the sheet by its grabber/header, or an opened item by its page once that's scrolled to the top: 1:1 tracking,
+// rubber-band above the top, and a velocity-projected decision to dismiss or settle back.
 (() => {
   const tracker = new VelocityTracker();
   let start = null;
@@ -1988,10 +1988,10 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
     }
     if (!dragging) return;
     tracker.add(e.clientY);
-    let v = start.value + dy;
-    if (v < 0) v = rubberband(v, height());
-    pulled().set(v);
+    follow(start.value + dy);
   });
+
+  const follow = (v) => pulled().set(v < 0 ? rubberband(v, height()) : v);
 
   const end = (e) => {
     if (!start || e.pointerId !== start.id) return;
@@ -1999,6 +1999,9 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
     start = null;
     dragging = false;
     if (!wasDragging) { if (pulled().value !== 0 && sheet.open) pulled().to(0); return; }
+    release();
+  };
+  const release = () => {
     const velocity = tracker.velocity();
     const projected = pulled().value + project(velocity);
     if (projected > height() * 0.45 && velocity > -100) {
@@ -2011,6 +2014,62 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
   };
   $('sheet').addEventListener('pointerup', end);
   $('sheet').addEventListener('pointercancel', end);
+
+  // By the page. Touch events, because only those can keep the browser from scrolling once it's clear which way the finger goes.
+  const body = $('sheet-body');
+  let touch = null, pulling = false, listening = false;
+
+  const move = (e) => {
+    if (!touch || (!pulling && e.touches.length !== 1)) return;
+    const at = [...e.touches].find((t) => t.identifier === touch.id);
+    if (!at) return;
+    if (!pulling) {
+      const dx = at.clientX - touch.x, dy = at.clientY - touch.y;
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      // Anything but a downward pull from the very top is ordinary scrolling.
+      if (dy <= Math.abs(dx) || body.scrollTop > 0 || !e.cancelable || !sheet.open) { touch = null; return; }
+      pulling = true;
+      touch.y = at.clientY; // no jump by the few px it took to tell
+      touch.value = lift.drag.value;
+      lift.drag.stop();
+      tracker.reset();
+      if (body.contains(document.activeElement)) document.activeElement.blur(); // puts the keyboard away, and keeps what was typed
+    }
+    e.preventDefault();
+    tracker.add(at.clientY);
+    follow(touch.value + at.clientY - touch.y);
+  };
+  const letGo = (e) => {
+    if (!touch || [...e.touches].some((t) => t.identifier === touch.id)) return;
+    const was = pulling;
+    touch = null;
+    pulling = false;
+    if (!was || !sheet.open) return;
+    if (e.type === 'touchcancel') { lift.drag.to(0, { velocity: 0, damping: 1, response: 0.35 }); return; }
+    tracker.add(e.changedTouches[0].clientY); // a finger that stopped before letting go isn't a flick
+    release();
+  };
+  body.addEventListener('touchstart', (e) => {
+    if (pulling) return; // a second finger
+    const t = e.touches[0];
+    const can = e.touches.length === 1 && sheet.open && sheet.mode === 'lift' && isNarrow() && body.scrollTop <= 0
+      && !e.target.closest('.sheet-head, .photo-frame, input[type="range"]') // these are dragged themselves
+      && e.target !== document.activeElement && !(e.target.scrollTop > 0); // a field you're typing in, or notes that scroll
+    touch = can ? { id: t.identifier, x: t.clientX, y: t.clientY } : null;
+    // If the page is redrawn meanwhile, what was touched is gone from it and only hears of the end itself.
+    if (can) for (const type of ['touchend', 'touchcancel']) e.target.addEventListener(type, letGo, { once: true });
+  }, { passive: true });
+  body.addEventListener('touchend', letGo);
+  body.addEventListener('touchcancel', letGo);
+  // Only there at the top, as in bindPull, so scrolling the rest of the page never waits for it.
+  const listen = () => {
+    const top = body.scrollTop <= 0;
+    if (top === listening) return;
+    listening = top;
+    if (top) body.addEventListener('touchmove', move, { passive: false }); else body.removeEventListener('touchmove', move);
+  };
+  body.addEventListener('scroll', listen, { passive: true });
+  listen();
 })();
 
 // ============ Add item ============
