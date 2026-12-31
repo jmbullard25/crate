@@ -1,5 +1,6 @@
 // Finding what's listed twice, and making one item of it. Only suggests: whoever owns the things decides.
 import { consoleNamed } from './barcode.js';
+import { joinExtras } from './extras.js';
 import { copiesOf, CONDITIONS, dlcList, extraCopies, FORMAT_KEYS, FORMATS, isDigital, kindOf, quantity, SORTS, withCopy } from './model.js';
 
 /** A name without what people write differently: capitals, accents, punctuation, "&", and a leading "The". */
@@ -82,6 +83,7 @@ export function mergeOf(group, { single = false } = {}) {
   const next = { ...keep };
   const first = (read) => [keep, ...others].find(read);
   for (const f of FILLED) next[f] = first((i) => i[f])?.[f] ?? keep[f];
+  next.extras = joinExtras([keep, ...others]);
   next.rating = first((i) => i.rating)?.rating ?? 0;
   next.isFavorite = group.some((i) => i.isFavorite);
   next.playMinutes = Math.max(...group.map((i) => i.playMinutes));

@@ -12,12 +12,13 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/changes?since=REV    {"library", "rev", "more", "items": [...]}
   POST   /api/changes              {"items": [{"id", "set": {changed fields}} or {"id", "deleted": true}]}
   GET / PUT / DELETE  /api/artwork/ID
+  GET / PUT  /api/picture/ID           your own pictures of inserts and gatefolds, named in the items' "extras"; they never change
   GET    /api/apple-music?term=TEXT    Apple's album search (iPhones can't ask it directly)
   GET    /api/apple-music?album=ID     that album's songs
   GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
-  GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}], "tracks": [{"position", "title", "duration", "artist"}],
-                                          "formats": [{"name", "text", "qty", "descriptions": []}]}
-  GET    /api/discogs/release/ID/image/N  the full-size image
+  GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type", "key", "width", "height"}], "tracks": [{"position", "title", "duration", "artist"}],
+                                          "formats": [{"name", "text", "qty", "descriptions": []}], "gatefold": whether it says so anywhere}
+  GET    /api/discogs/release/ID/image/N  the full-size image, N counting from 0
   GET    /api/discogs/release/ID/prices   {"currency", "prices": {"mint": cents, "nearMint": cents, ...}}  what Discogs suggests for each grade
   GET    /api/discogs/collection           {"currency", "low", "median", "high", "records"}  what past sales say your Discogs collection is worth, in cents
   GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
@@ -54,7 +55,7 @@ MAX_ARTWORK = 10 * 1024 * 1024
 KEEP_BACKUPS = 14
 UUID_RE = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
 
-TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies", "dlc", "valued", "pressing", "vinylColor")
+TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies", "dlc", "valued", "pressing", "vinylColor", "extras")
 DEFAULTS = {**dict.fromkeys(TEXT, ""), "format": "other", "year": None, "condition": "unknown",
             "sleeveCondition": "unknown", "discogsID": None, "steamID": None, "playMinutes": 0, "pricePaid": None, "value": None, "rating": 0, "isFavorite": False, "isWishlist": False}
 
@@ -125,6 +126,7 @@ class Library:
                 data TEXT NOT NULL, artwork TEXT);
             CREATE INDEX IF NOT EXISTS items_rev ON items (rev);
             CREATE TABLE IF NOT EXISTS artwork (id TEXT PRIMARY KEY, image BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, used INTEGER NOT NULL, image BLOB NOT NULL);
         """)
         self.db.execute("INSERT OR IGNORE INTO meta VALUES ('library', ?), ('rev', 0)", (str(uuid.uuid4()),))
         self.library = self.db.execute("SELECT value FROM meta WHERE key = 'library'").fetchone()[0]
@@ -199,6 +201,23 @@ class Library:
                     self.db.execute("DELETE FROM artwork WHERE id = ?", (id_,))
                 self.db.execute("UPDATE items SET artwork = ?, rev = ? WHERE id = ?", (version, self._next_rev(), id_))
         return version
+
+    def get_picture(self, id_):
+        with self.transaction():
+            row = self.db.execute("SELECT image FROM pictures WHERE id = ?", (id_,)).fetchone()
+        return row and row[0]
+
+    def add_picture(self, id_, image):
+        with self.transaction():
+            self.db.execute("INSERT OR IGNORE INTO pictures VALUES (?, ?, ?)", (id_, int(time.time()), image))
+
+    def forget_pictures(self, days=30):
+        """Drops pictures that no item has anymore. Not at once: an item deleted by mistake may come back."""
+        with self.transaction():
+            now = int(time.time())
+            self.db.execute("""UPDATE pictures SET used = ? WHERE EXISTS
+                (SELECT 1 FROM items WHERE deleted = 0 AND instr(items.data, pictures.id))""", (now,))
+            self.db.execute("DELETE FROM pictures WHERE used < ?", (now - days * 86400,))
 
     def backup(self):
         """One copy a day, if anything changed since the last one."""
@@ -321,9 +340,17 @@ class Discogs:
         images = [i for i in release.get("images") or [] if str(i.get("uri", "")).startswith(self.IMAGES)]
         return sorted(images, key=lambda i: i.get("type") != "primary")
 
+    @staticmethod
+    def image_key(uri):
+        """Names an image, so that a device can remember what's on it. The start of the address is a signature, which may change."""
+        return hashlib.sha256(uri.split("/w:")[-1].partition("/")[2].encode() or uri.encode()).hexdigest()[:12]
+
     def release(self, id_):
-        return {"url": f"https://www.discogs.com/release/{id_}",
-                "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", "")} for i in self._images(id_)[:8]],
+        release = self._release(id_)
+        return {"gatefold": bool(re.search(r"gate[ -]?fold", f"{release.get('notes')} {release.get('formats')}", re.I)),
+                "url": f"https://www.discogs.com/release/{id_}",
+                "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", ""), "key": self.image_key(i["uri"]),
+                            "width": i.get("width"), "height": i.get("height")} for i in self._images(id_)[:40]],
                 "tracks": tracklist(self._release(id_).get("tracklist")),
                 "formats": [{**{k: str(f.get(k) or "") for k in ("name", "text", "qty")}, "descriptions": [str(d) for d in f.get("descriptions") or []]}
                             for f in self._release(id_).get("formats") or [] if isinstance(f, dict)]}
@@ -697,6 +724,16 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.reply(415, {"error": "artwork must be a JPEG, PNG or WebP image"})
                     version = self.library.set_artwork(id_, image)
                     return self.reply(404, {"error": "no such item"}) if version is False else self.reply(200, {"artwork": version})
+            elif url.path.startswith("/api/picture/") and method in ("GET", "PUT"):
+                id_ = item_id(url.path.removeprefix("/api/picture/"))
+                if method == "GET":
+                    image = self.library.get_picture(id_)
+                    return self.reply(200, image, image_type(image)) if image else self.reply(404, {"error": "no such picture"})
+                image = self.body(MAX_ARTWORK)
+                if not image_type(image):
+                    return self.reply(415, {"error": "a picture must be a JPEG, PNG or WebP image"})
+                self.library.add_picture(id_, image)
+                return self.reply(200, {})
             elif url.path == "/api/apple-music" and method == "GET":
                 query = parse_qs(url.query)
                 if album := query.get("album", [""])[0]:
@@ -718,7 +755,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self.discogs.forget()
                 if method != "POST":
                     return self.reply(200, {"connected": bool(self.discogs.token())})
-            elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})(?:/image/([0-9]))?", url.path)):
+            elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})(?:/image/([0-9]{1,2}))?", url.path)):
                 if m[2] is None:
                     return self.reply(200, self.discogs.release(int(m[1])))
                 image = self.discogs.image(int(m[1]), int(m[2]))
@@ -782,6 +819,7 @@ def main():
         while True:
             try:
                 library.backup()
+                library.forget_pictures()  # after the backup, which still has them
             except Exception as e:  # keep serving even if a backup fails (e.g. the disk is full)
                 print(f"Backup failed: {e}", file=sys.stderr, flush=True)
             time.sleep(3600)
