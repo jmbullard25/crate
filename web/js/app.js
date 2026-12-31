@@ -640,10 +640,12 @@ async function lookUpTracks(id) {
   let outcome = 'none';
   try {
     const found = await findTracks({ ...item });
+    await settled();
     // Another device may have been quicker.
     if (found && store.get(id)?.tracks === before) await store.update(id, { tracks: JSON.stringify(found) });
     if (!found && before) toast('No track list found, so this one was kept');
   } catch {
+    await settled();
     outcome = 'failed';
     if (before) toast('Couldn’t look up the track list');
   }
@@ -1480,8 +1482,18 @@ const flip = {
   to: null,
   ar: 1, // the cover's real width ÷ height
   drag: new Spring(0, { damping: 1, response: 0.35 }), // phones: pulled down by the header
+  moving: false,
+  waiting: [], // work held back until it stops, see settled
 };
 flip.drag.onUpdate = () => { if (sheet.mode === 'flip') applySheet(sheet.spring.value); };
+
+/** Resolves once nothing is flipping. Redrawing the page part-way would drop frames. */
+const settled = () => (flip.moving ? new Promise((resolve) => { flip.waiting.push(resolve); }) : Promise.resolve());
+
+function flipStopped() {
+  flip.moving = false;
+  for (const resolve of flip.waiting.splice(0)) resolve();
+}
 
 const flipSource = () => flip.id && $('collection').querySelector(`[data-id="${CSS.escape(flip.id)}"]`);
 
@@ -1522,10 +1534,10 @@ function applyFlip(v) {
   const p = v / 1000;
   const shown = Math.max(0, Math.min(1, p));
   $('scrim').style.opacity = String(shown);
+  el.style.pointerEvents = '';
   const pull = flip.drag.value * p;
   if (!flip.from) {
     front.hidden = true;
-    el.style.visibility = '';
     el.style.opacity = String(shown);
     el.style.transform = `translateY(${pull}px) scale(${0.94 + 0.06 * p})`;
     return;
@@ -1533,7 +1545,6 @@ function applyFlip(v) {
   el.style.opacity = '';
   if (p === 1) { // at rest: no 3D, so text is crisp and fields behave normally
     front.hidden = true;
-    el.style.visibility = '';
     el.style.transform = pull ? `translateY(${pull}px)` : '';
     return;
   }
@@ -1543,18 +1554,23 @@ function applyFlip(v) {
   // The front opens out from the shelf's crop to the whole cover. Only its height has to match the
   // back: they swap edge-on, where width can't be seen.
   const uncrop = Math.min(1, shown * 4);
-  const frontW = Math.max(1, from.w * (h / from.h) * (1 - uncrop) + h * flip.ar * uncrop);
+  const shape = (from.w / from.h) * (1 - uncrop) + flip.ar * uncrop;
   const cx = mix(from.x + from.w / 2, to.x + to.w / 2), cy = mix(from.y + from.h / 2, to.y + to.h / 2) + pull - 28 * Math.sin(Math.PI * shown); // a slight arc
   const angle = 180 * p;
   const back = angle > 90;
   front.hidden = back;
-  el.style.visibility = back ? '' : 'hidden';
+  // The back is see-through until its turn, not hidden, so it has already been drawn when the faces swap.
+  el.style.opacity = back ? '' : '0';
+  el.style.pointerEvents = back ? '' : 'none';
   if (back) {
     el.style.transform = `translate(${cx - to.x - to.w / 2}px, ${cy - to.y - to.h / 2}px) perspective(1600px) rotateY(${angle - 180}deg) scale(${w / to.w}, ${h / to.h})`;
   } else {
-    front.style.width = `${frontW}px`;
-    front.style.height = `${h}px`;
-    front.style.transform = `translate(${cx - frontW / 2}px, ${cy - h / 2}px) perspective(1600px) rotateY(${angle}deg)`;
+    // Laid out once at full size and scaled from there: a new size would mean drawing the cover again.
+    const width = `${Math.round(to.h * shape)}px`, height = `${to.h}px`;
+    if (front.style.width !== width) front.style.width = width;
+    if (front.style.height !== height) front.style.height = height;
+    front.style.setProperty('--grow', to.h / from.h);
+    front.style.transform = `translate(${cx - (to.h * shape) / 2}px, ${cy - to.h / 2}px) perspective(1600px) rotateY(${angle}deg) scale(${h / to.h})`;
   }
 }
 
@@ -1565,7 +1581,8 @@ function endFlip() {
   hideFlipSource();
   $('flip-front').hidden = true;
   $('flip-front').innerHTML = '';
-  $('sheet').style.visibility = '';
+  $('sheet').style.opacity = $('sheet').style.pointerEvents = '';
+  flipStopped();
 }
 
 sheet.spring.onUpdate = (v) => applySheet(v);
@@ -1614,8 +1631,14 @@ function openSheet({ html, bind, tall = false, wide = false, flip: flipOf = null
     paintFlipFront();
     sheet.spring.set(0);
     hideFlipSource();
-    sheet.spring.onRest = null;
-    sheet.spring.to(1000, flip.from ? { damping: 0.88, response: 0.46 } : { damping: 1, response: 0.3 });
+    flip.moving = true;
+    sheet.spring.onRest = flipStopped;
+    // Both faces are drawn in the first frame. Setting off after it keeps that from eating the start of the turn.
+    const start = flip.start = () => {
+      if (flip.start !== start || !sheet.open || sheet.mode !== 'flip') return;
+      sheet.spring.to(1000, flip.from ? { damping: 0.88, response: 0.46 } : { damping: 1, response: 0.3 });
+    };
+    if (reducedMotion.matches) start(); else requestAnimationFrame(() => requestAnimationFrame(start));
   } else if (sheet.mode === 'sheet') {
     el.style.opacity = '';
     el.style.transformOrigin = '';
@@ -1655,6 +1678,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
   if (immediate || reducedMotion.matches) { sheet.spring.set(sheet.mode === 'sheet' ? sheet.height : 0); finish(); return; }
   sheet.spring.onRest = () => { if (!sheet.open) finish(); };
   if (sheet.mode === 'flip') {
+    flip.moving = true;
     // The cover may have moved, changed or scrolled away since it was opened.
     flip.drag.stop();
     measureFlip();
@@ -2783,6 +2807,7 @@ function bindEvents() {
 
   store.subscribe((detail) => {
     if (detail.undo) return;
+    if (detail.fields?.every((f) => f === 'tracks')) return; // only the open item shows those, and lookUpTracks draws them
     refreshCopies(detail.copies);
     refreshOwn();
     refreshMoney();

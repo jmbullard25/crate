@@ -260,6 +260,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 
 /* ============ Collection ============ */
 .collection {
+  will-change: transform; /* its own layer: else Safari redraws every cover as an item opens over them */
   flex: 1; overflow-y: auto; overflow-x: hidden; outline: none;
   padding: var(--toolbar-h, 64px) 0 calc(24px + var(--safe-b));
   scroll-padding-top: var(--toolbar-h, 64px);
@@ -535,7 +536,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 
 /* ============ Sheet / dialog ============ */
 .layer { position: fixed; inset: 0; z-index: 50; }
-.scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; }
+.scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; will-change: opacity; }
 .sheet {
   position: absolute; left: 0; right: 0; bottom: 0; margin: 0 auto;
   max-width: 640px; max-height: calc(100dvh - 40px - var(--safe-t));
@@ -566,7 +567,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .sheet.flip {
   inset: var(--safe-t) 0 var(--safe-b); margin: auto; max-width: none; max-height: none;
   width: calc(100vw - 24px); height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b));
-  border-radius: 14px; box-shadow: var(--shadow-sheet);
+  border-radius: 14px; box-shadow: var(--shadow-sheet); will-change: transform, opacity;
 }
 .sheet.flip .sheet-body { padding-bottom: 0; border-radius: inherit; }
 @supports (corner-shape: squircle) { .sheet.flip { corner-shape: squircle; border-radius: 22px; } }
@@ -577,9 +578,10 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 @media (max-width: 759px) { .sheet.flip .btn, .sheet.flip .stars button { min-height: 44px; } }
 .sheet.flip .sheet-head { position: sticky; top: 0; z-index: 2; background: var(--bg-grouped); touch-action: none; }
 .sheet.flip .sheet-head h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.flip-front { position: absolute; left: 0; top: 0; pointer-events: none; contain: layout size; }
+.flip-front { position: absolute; left: 0; top: 0; pointer-events: none; contain: layout size; will-change: transform; }
 .flip-front .slot, .flip-front .art { width: 100%; height: 100%; aspect-ratio: auto; }
-.flip-front .art { box-shadow: var(--shadow-lift); }
+.flip-front .art { box-shadow: var(--shadow-lift); border-radius: calc(8px * min(var(--grow, 1), 4)); } /* scaled down to start with, see applyFlip */
+.flip-front .fmt { zoom: var(--grow, 1); }
 .lifted .art { visibility: hidden; }
 @media (min-width: 760px) {
   .sheet.flip { --side: min(780px, 100vw - 48px, 100dvh - 48px); width: var(--side); height: var(--side); min-width: 640px; } /* square, like a sleeve */

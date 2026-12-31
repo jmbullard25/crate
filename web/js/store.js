@@ -116,7 +116,7 @@ export const store = {
     const item = this.get(id);
     if (!item) return;
     Object.assign(item, changes);
-    emit({ id });
+    emit({ id, fields: Object.keys(changes) });
     await db.putItems([item]);
   },
 
