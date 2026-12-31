@@ -1943,6 +1943,16 @@ async function refreshAll() {
   await Promise.race([updateApp(), limit(10_000)]).catch(() => {});
 }
 
+let appVersion = null;
+
+/** Finds the version of Crate that's open. Read once, at the start: a newer one may arrive later, but isn't used until Crate reloads. */
+async function readVersion() {
+  try {
+    const res = await fetch('sw.js');
+    if (res.ok) appVersion = /^const VERSION = 'crate-v(\d+)'/m.exec(await res.text())?.[1] ?? null;
+  } catch { /* offline, and not kept on this device */ }
+}
+
 async function updateApp() {
   const reg = await navigator.serviceWorker?.getRegistration();
   if (!reg) return;
@@ -2106,7 +2116,7 @@ function measureLift() {
   const art = liftSource()?.querySelector('.art'), r = art?.getBoundingClientRect();
   const view = $('collection').getBoundingClientRect();
   const onScreen = r && r.width && r.bottom > view.top && r.top < view.bottom;
-  lift.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+  lift.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height, corner: parseFloat(getComputedStyle(art).borderTopLeftRadius) || 0 } : null;
 }
 
 /** The cover's shape: from its picture on the shelf, which is there already, or else its format's until it has loaded. */
@@ -2346,13 +2356,15 @@ function applyLift(v) {
   el.style.transform = p !== 1 ? `translateY(${(1 - p) * 22 + pull}px) scale(${0.96 + 0.04 * p})` : pull ? `translateY(${pull}px)` : '';
   if (kit && from && kit.el.parentElement === $('lift')) {
     const mix = (a, b) => a + (b - a) * p;
-    const arc = -26 * Math.sin(Math.PI * shown);
-    kit.el.style.transform = `translate(${mix(from.x, to.x)}px, ${mix(from.y, to.y) + arc + pull}px) scale(${mix(from.h / kit.h, 1)})`;
+    const arc = -26 * Math.sin(Math.PI * shown), scale = mix(from.h / kit.h, 1);
+    kit.el.style.transform = `translate(${mix(from.x, to.x)}px, ${mix(from.y, to.y) + arc + pull}px) scale(${scale})`;
     // It opens out from the shelf's crop to the whole cover along the way.
     const uncrop = ease(shown / 0.8);
     const width = `${Math.round(kit.h * ((from.w / from.h) * (1 - uncrop) + kit.ar * uncrop))}px`;
     const { cover } = kit;
     if (cover.style.width !== width) cover.style.width = width;
+    // Its corners are as round as on the shelf when it leaves, and square like the real thing by then too.
+    kit.el.style.setProperty('--corner', `${(from.corner * (1 - uncrop) / scale).toFixed(1)}px`);
   }
   poseKit();
   if (!sheet.open && v < 3 && sheet.spring.target === 0 && sheet.spring.raf) { sheet.spring.set(0); sheet.spring.onRest?.(0); return; } // less than a pixel to go
@@ -3126,6 +3138,7 @@ function openMenu(trigger, items, at) {
   menu.innerHTML = items.map((it) => {
     if (it === '-') return '<div class="menu-sep" role="separator"></div>';
     if (it.label) return `<div class="menu-label">${esc(it.label)}</div>`;
+    if (it.note) return `<div class="menu-note">${esc(it.note)}</div>`;
     return `<button class="menu-item ${it.danger ? 'danger' : ''}" role="menuitem" data-key="${esc(it.key)}">
       ${it.icon ? icon(it.icon) : ''}<span>${esc(it.text)}</span>${it.checked ? `<span class="tick">${icon('check')}</span>` : ''}</button>`;
   }).join('');
@@ -3200,6 +3213,7 @@ function moreMenu() {
     ...(sync.status === 'off' ? [] : ['-',
       { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) },
       ...(sync.connected ? [{ key: 'discogs', text: 'Discogs Covers…', icon: 'search', run: () => openDiscogs($('more-btn')) }] : [])]),
+    ...(appVersion ? ['-', { note: `Version ${appVersion}` }] : []),
   ];
 }
 
@@ -4063,6 +4077,7 @@ async function boot() {
   paintIcons();
   bindEvents();
   renderAll();
+  readVersion();
   try {
     await store.load();
   } catch {

@@ -462,22 +462,22 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .lift-layer .kit { will-change: transform; }
 .kit-cover, .kit-back, .kit-in, .kit-side, .kit-shadow, .kit-medium, .kit-carton { position: absolute; left: 0; top: 0; }
 .kit-cover, .kit-back, .kit-in, .kit-shadow { width: 100%; height: 100%; }
-.kit-cover { z-index: 1; --corner: calc(8px * min(var(--grow, 1), 1.5) * var(--round, 1)); } /* scaled down to start with, see applyLift */
+.kit-cover { z-index: 1; } /* --corner: round on the shelf, square once it's open, see applyLift */
 .kit-cover .slot, .kit-cover .art { width: 100%; height: 100%; aspect-ratio: auto; }
-.kit-cover .art { box-shadow: var(--shadow-lift); border-radius: var(--corner); }
+.kit-cover .art { box-shadow: var(--shadow-lift); border-radius: var(--corner, 0); }
 .kit-cover .fmt { zoom: var(--grow, 1); }
-.kit-back { z-index: 1; --corner: calc(8px * var(--round, 1)); visibility: hidden; border-radius: var(--corner); background: var(--case, color-mix(in srgb, var(--tint) 14%, #e9e4da)); box-shadow: var(--shadow-lift); }
+.kit-back { z-index: 1; visibility: hidden; border-radius: var(--corner, 0); background: var(--case, color-mix(in srgb, var(--tint) 14%, #e9e4da)); box-shadow: var(--shadow-lift); }
 .kit:not(.paper) .kit-back div:empty { box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 0 0 0 5px rgba(0,0,0,.12), inset 0 0 44px rgba(0,0,0,.2); }
 .kit-back div, .kit-back img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .kit-back.seen, .kit-side.seen, .spinning .kit-shadow { visibility: visible; }
 .kit-cover.away, .kit-side, .kit-shadow { visibility: hidden; }
 /* Turning over, see solid() in media.js. The shadow stays on the ground, so it's a piece of its own then. */
 .spinning .kit-cover .art, .spinning .kit-back { box-shadow: none; }
-.kit-shadow { transform-origin: 0 50%; border-radius: 8px; background: rgba(0,0,0,.12); box-shadow: var(--shadow-lift); }
+.kit-shadow { transform-origin: 0 50%; background: rgba(0,0,0,.12); box-shadow: var(--shadow-lift); }
 .kit-side { --folds: linear-gradient(to right, rgba(0,0,0,.38), rgba(0,0,0,.12) 30%, rgba(255,255,255,.12) 55%, rgba(0,0,0,.3)); height: 100%; border-radius: 1px; background: var(--folds) var(--case, color-mix(in srgb, var(--tint) 40%, #cfc8bb)); }
 .kit-side.spine { z-index: 2; }
 .paper .mouth { background: linear-gradient(to right, #cfc8bb 24%, #1c1a18 24% 76%, #e4ddd0 76%); }
-.kit-light { position: absolute; inset: 0; overflow: hidden; border-radius: var(--corner); pointer-events: none; visibility: hidden; }
+.kit-light { position: absolute; inset: 0; overflow: hidden; border-radius: var(--corner, 0); pointer-events: none; visibility: hidden; }
 .spinning .kit-cover:not(.away) .kit-light, .spinning .kit-back.seen .kit-light { visibility: visible; }
 .kit-light i { position: absolute; inset: 0; opacity: 0; background: #000; }
 .kit-light i + i { background: linear-gradient(100deg, transparent 22%, rgba(255,255,255,.55) 46%, rgba(255,255,255,.7) 50%, rgba(255,255,255,.4) 56%, transparent 80%); }
@@ -506,7 +506,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .field.look { padding-top: 8px; padding-bottom: 8px; justify-content: space-between; }
 .field.look .looks { flex: 1; margin: 0; justify-content: flex-end; }
 .field.look .btn { white-space: nowrap; }
-.kit-carton { z-index: 2; width: 100%; height: 100%; border-radius: 4px; overflow: hidden; box-shadow: var(--shadow-lift); }
+.kit-carton { z-index: 2; width: 100%; height: 100%; border-radius: var(--corner, 0); overflow: hidden; box-shadow: var(--shadow-lift); }
 .kit-carton svg { display: block; width: 100%; height: 100%; }
 .kit .turn { border-radius: 50%; box-shadow: 0 5px 14px rgba(0,0,0,.28); }
 .kit .turn:empty, .kit .turn:empty + .sheen { visibility: hidden; }
@@ -526,17 +526,17 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .fold { position: absolute; left: 0; top: 0; z-index: 2; transform-origin: 0 0; }
 .fold-page, .fold-front { position: absolute; top: 0; width: 100%; height: 100%; }
 .fold-page { background: color-mix(in srgb, var(--tint) 14%, #e9e4da); overflow: hidden; box-shadow: var(--shadow-lift); }
-.fold-page.right { left: 0; border-radius: 0 5px 5px 0; }
-.fold-page.left { right: 100%; border-radius: 5px 0 0 5px; transform-origin: 100% 50%; }
+.fold-page.right { left: 0; }
+.fold-page.left { right: 100%; transform-origin: 100% 50%; }
 .fold-front { left: 0; transform-origin: 0 50%; }
 .fold-front .slot, .fold-front .art { width: 100%; height: 100%; aspect-ratio: auto; }
-.fold-front .art { box-shadow: var(--shadow-lift); }
+.fold-front .art { box-shadow: var(--shadow-lift); border-radius: 0; }
 .fold-page img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; }
 .fold-page img.whole { width: 200%; }
 .fold-page img.whole.right { left: -100%; }
 .fold-page i { position: absolute; inset: 0; background: linear-gradient(to right, rgba(0,0,0,.34), rgba(0,0,0,.08) 4%, transparent 12%), rgb(0 0 0 / var(--shade, 0)); }
 .fold-page.left i { background: linear-gradient(to left, rgba(0,0,0,.34), rgba(0,0,0,.08) 4%, transparent 12%), rgb(0 0 0 / var(--shade, 0)); }
-.fold-hit { position: absolute; border-radius: 8px; }
+.fold-hit { position: absolute; }
 .fold-hit[hidden], .stage:not(.landed) .fold-hit, .fold-add[hidden], .back-add[hidden], .stage:not(.landed) .back-add { display: none; }
 .fold-hit:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .fold-tip {
@@ -961,7 +961,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 
 /* ============ Menu (popover anchored to its trigger) ============ */
 .menu {
-  position: fixed; z-index: 60; min-width: 220px; padding: 5px;
+  position: fixed; z-index: 60; min-width: 220px; padding: 5px; max-height: calc(100dvh - 16px); overflow-y: auto;
   background: color-mix(in srgb, var(--bg-elevated) 86%, transparent);
   -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
   border-radius: 12px; box-shadow: 0 0 0 1px var(--separator), 0 10px 40px rgba(0,0,0,.2);
@@ -980,6 +980,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .menu-item.danger { color: var(--danger); }
 .menu-sep { height: 1px; background: var(--separator); margin: 5px 8px; }
 .menu-label { font-size: 11px; font-weight: 600; color: var(--text-3); padding: 6px 10px 2px; }
+.menu-note { font-size: 12px; color: var(--text-2); padding: 4px 10px; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 
 /* ============ Toast ============ */
 .toast {
