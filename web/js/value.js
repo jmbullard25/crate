@@ -126,6 +126,16 @@ export async function discogsPrices(id) {
   return prices;
 }
 
+/** What past sales say the collection you keep on Discogs is worth: {low, median, high, records}, in cents. Null when your server can't tell. */
+export async function discogsEstimate() {
+  let found;
+  try { found = await (await sync.request('discogs/collection')).json(); } catch (e) {
+    if (e.status === 403 || e.status === 404) return null; // no token, or an older server
+    throw e;
+  }
+  return found.currency === CURRENCY ? found : null; // looking up values says what to do about the currency
+}
+
 /** Gives copies the price for their grade: all that are open to it, or just the one asked for. Changes the item. */
 export function usePrices(item, prices, copyID = null, today = new Date()) {
   const valued = `Discogs ${[today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-')}`;
