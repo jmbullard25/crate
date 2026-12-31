@@ -1,5 +1,5 @@
 // What a collection is worth: suggestions from Discogs, prices that imports left in the notes, and the totals.
-import { CONDITIONS, copiesOf, FORMAT_KEYS, FORMATS, isDigital, kindOf, withCopyChanged } from './model.js';
+import { CONDITIONS, copiesOf, FORMAT_KEYS, FORMATS, isDigital, kindOf, originalityText, withCopyChanged } from './model.js';
 import { sync } from './sync.js';
 
 export const CURRENCY = 'USD';
@@ -182,5 +182,5 @@ export function estimateAll(items, discogs) {
 /** A row per copy for the insurance list. */
 export const inventory = (items) => items.filter((i) => !i.isWishlist).flatMap((i) => copiesOf(i).map((c, n, all) => ({
   item: i, copy: c, number: all.length > 1 ? n + 1 : 0,
-  about: [i.year, i.label, i.catalogNumber, i.barcode && `Barcode ${i.barcode}`, c.condition !== 'unknown' && CONDITIONS[c.condition].name].filter(Boolean).join(' · '),
+  about: [i.year, i.label, i.catalogNumber, i.barcode && `Barcode ${i.barcode}`, c.condition !== 'unknown' && CONDITIONS[c.condition].name, originalityText(i.format, c)].filter(Boolean).join(' · '),
 })));

@@ -84,6 +84,11 @@ class ServerTest(Base):
         self.assertEqual(data["dateAdded"], "2026-01-02T03:04:05.000Z")
         self.assertEqual(self.pull(changes["rev"])["items"], [])
 
+    def test_originality_is_kept(self):
+        self.push({"id": A, "set": {"title": "Game Boy Color", "originality": "modified", "mods": "LCD screen"}})
+        data = self.pull()["items"][0]["data"]
+        self.assertEqual((data["originality"], data["mods"]), ("modified", "LCD screen"))
+
     def test_copies_are_kept(self):
         copies = json.dumps([{"id": "2", "condition": "good", "notes": "from the fair"}])
         self.push({"id": A, "set": {"title": "One", "copies": copies}}, {"id": B, "set": {"title": "Two"}})

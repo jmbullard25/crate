@@ -36,6 +36,13 @@ export const CONDITIONS = {
   poor:         { name: 'Poor (P)',             short: 'P' },
 };
 
+/** Whether a console or accessory is as it left the factory. `mods` says what was changed, one thing per line. */
+export const ORIGINALITY = {
+  '':       { name: 'Not Noted' },
+  original: { name: 'All Original' },
+  modified: { name: 'Modified' },
+};
+
 /** crypto.randomUUID only exists on HTTPS pages; a server on the home network is often plain HTTP. */
 export function newID() {
   const b = crypto.getRandomValues(new Uint8Array(16));
@@ -71,6 +78,8 @@ export function normalize(raw) {
     genre: s(raw.genre),
     condition: CONDITIONS[raw.condition] ? raw.condition : 'unknown',
     sleeveCondition: CONDITIONS[raw.sleeveCondition] ? raw.sleeveCondition : 'unknown',
+    originality: Object.hasOwn(ORIGINALITY, s(raw.originality)) ? s(raw.originality) : '',
+    mods: s(raw.mods),
     discogsID: discogsID > 0 ? discogsID : null,
     location: s(raw.location),
     notes: s(raw.notes),
@@ -94,12 +103,12 @@ export function normalize(raw) {
 }
 
 // ---------- Several copies of one item ----------
-// The item's own condition, shelf, notes, price, value and date are its first copy's. Any others are in `copies`: JSON kept as text,
-// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, location, notes, dateAdded, pricePaid, value, valued}]
+// The item's own condition, originality, mods, shelf, notes, price, value and date are its first copy's. Any others are in `copies`: JSON kept as text,
+// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued}]
 
 const copyFields = (raw) => {
-  const { condition, sleeveCondition, location, notes, dateAdded, pricePaid, value, valued } = normalize(raw);
-  return { condition, sleeveCondition, location, notes, dateAdded, pricePaid, value, valued };
+  const { condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued } = normalize(raw);
+  return { condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued };
 };
 
 /** The copies after the first one, also for something that's on the wishlist for now. */
@@ -109,6 +118,19 @@ export function extraCopies(item) {
     const list = JSON.parse(item.copies);
     return Array.isArray(list) ? list.filter((c) => c && typeof c === 'object').map((c, n) => ({ id: String(c.id ?? n + 2), ...copyFields(c) })) : [];
   } catch { return []; }
+}
+
+/** Only hardware says whether it's original. */
+export const hasOriginality = (format) => format === 'gameHardware';
+
+/**
+ * 'All Original', 'Modified: LCD screen, New shell' or '' when it isn't noted. What was changed is kept, but not
+ * shown, while a copy is called original.
+ */
+export function originalityText(format, copy) {
+  if (!hasOriginality(format) || !copy.originality) return '';
+  const mods = copy.originality === 'modified' ? copy.mods.split('\n').map((m) => m.trim()).filter(Boolean).join(', ') : '';
+  return ORIGINALITY[copy.originality].name + (mods && `: ${mods}`);
 }
 
 /** Every copy you own, the first one with '' as its id. Something on the wishlist counts as one. */
@@ -196,7 +218,7 @@ function cmpStr(a, b) { return collator.compare(a, b); }
 export function matches(item, query) {
   if (!query) return true;
   const q = query.toLowerCase();
-  return [item.title, item.artist, item.label, item.catalogNumber, item.barcode, item.genre, item.dlc, ...copiesOf(item).flatMap((c) => [c.location, c.notes]),
+  return [item.title, item.artist, item.label, item.catalogNumber, item.barcode, item.genre, item.dlc, ...copiesOf(item).flatMap((c) => [c.location, c.notes, originalityText(item.format, c)]),
           FORMATS[item.format].name, item.year ? String(item.year) : '']
     .some((f) => f.toLowerCase().includes(q));
 }
