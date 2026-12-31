@@ -1,5 +1,6 @@
 // Consoles and accessories that are drawn instead of shown as a photo: which drawing an item gets, and how that comes to life.
 import { consoleIn } from './barcode.js';
+import { dyes } from './cart.js';
 import { DRAWINGS } from './lively.js';
 
 const KINDS = { // by a console's usual name
@@ -187,6 +188,45 @@ export function hardwarePicture(drawn) {
   return pictures.get(key);
 }
 
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/, six = (hex) => (hex.length === 4 ? hex.replace(/[0-9a-f]/g, '$&$&') : hex);
+/** Where a shape is in its drawing. Only a page can measure one. */
+function boxOf(shape) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.style.cssText = 'position:absolute;visibility:hidden;width:1px;height:1px';
+  const copy = svg.appendChild(shape.cloneNode());
+  document.body.append(svg);
+  const box = copy.getBBox();
+  svg.remove();
+  return box;
+}
+/** Gives the cartridge around a label the color its game has in Crate, see cartColor in cart.js. null: as it was drawn. */
+function dye(label, look) {
+  const cart = label.closest('[data-p]'), shell = cart.querySelector('path, rect');
+  for (const old of cart.querySelectorAll('.see-in')) old.remove();
+  const shapes = [...cart.querySelectorAll('path, rect, text')].filter((el) => el !== label);
+  const paints = shapes.flatMap((el) => ['fill', 'stroke'].map((kind) => {
+    const was = el.dataset[kind] ?? el.getAttribute(kind);
+    if (!HEX.test(was ?? '')) return null;
+    el.dataset[kind] = was;
+    el.setAttribute(kind, was);
+    el.removeAttribute(`${kind}-opacity`);
+    return { el, kind, was: six(was) };
+  })).filter(Boolean);
+  if (!look) return;
+  const to = dyes(paints.map(({ was }) => was), look);
+  for (const { el, kind, was } of paints) if (to[was]) {
+    el.setAttribute(kind, to[was]);
+    if (look.clear) el.setAttribute(`${kind}-opacity`, el === shell ? 0.58 : 0.45);
+  }
+  if (!look.clear) return;
+  // See-through: the light behind it, and its board.
+  const { x, y, width, height } = boxOf(shell), back = shell.cloneNode(), board = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  Object.entries({ x: x + width * 0.09, y: y + height * 0.1, width: width * 0.82, height: height * 0.86, rx: 1, fill: '#24583f' }).forEach(([name, value]) => board.setAttribute(name, value));
+  back.setAttribute('fill', '#d3d7dc');
+  back.removeAttribute('fill-opacity');
+  for (const el of [back, board]) { el.classList.add('see-in'); delete el.dataset.fill; shell.before(el); }
+}
+
 const WIDE = 240, HIGH = 150, INSET = 0.09; // the last one as in .drawn img
 const GAMES = ['cart', 'card', 'disc', 'umd']; // the parts that aren't the console's own
 const SLIDES = new Set(['hdmi', 'expansionPak', 'gcCard', 'ps1Card', 'ps2Card']); // what goes into something else simply comes out again
@@ -237,8 +277,9 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
     svg.style.opacity = x ? 1 - soft : '';
     for (const name of GAMES) if (parts[name] && drawn.kind !== 'evercadeVs') parts[name].style.translate = x ? `0 ${-22 * x * (2 - x)}px` : '';
   };
-  kit.insert = (game, src) => {
+  kit.insert = (game, src, look) => {
     if (!label) return;
+    dye(label, look);
     if (d.show?.(parts, game?.title, src || '')) d.pose(parts, at);
     svg.querySelector('.game-cover')?.remove();
     label.textContent = game && !src ? (game.title.length > 24 ? `${game.title.slice(0, 23)}…` : game.title) : '';
