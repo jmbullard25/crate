@@ -7,7 +7,8 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
-import { backOf, canFold, canTurn, guessInside, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, likeness, ownPictures, picturesOf, readExtras, withGatefold, withKind, withoutPicture, withPictures } from './extras.js';
+import { backOf, canFold, canTurn, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures } from './extras.js';
+import { findSides, isSquare, RULES, SIZE } from './inside.js';
 import { makeFold } from './gatefold.js';
 import { openViewer } from './viewer.js';
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
@@ -1005,7 +1006,10 @@ function bindDetail(root, id) {
     } else if (t.dataset.action === 'gatefold') {
       const on = !isGatefold(item);
       if (!on && lift.opened) openFold(false);
-      store.update(id, withGatefold(item, on));
+      store.update(id, withGatefold(item, on)).then(() => {
+        const now = store.get(id);
+        if (on && now && photosOf(now).length && !readExtras(now).list.some((e) => KINDS[e.kind]?.inside)) findInside(id);
+      });
       haptic();
     } else if (t.dataset.action === 'own') {
       moveItems(new Set([id]), false, id);
@@ -1108,8 +1112,8 @@ function extrasHTML(item) {
   const pictures = picturesOf(item, photosOf(item)), looking = photoLookups.get(item.discogsID) === 'busy';
   const add = (inside) => `<button class="${inside}" data-action="add-extras">${icon('plus')}Add Photos</button>`;
   const tiles = pictures.map((p, n) => `<button class="extra" data-picture="${n}" style="--ar:${Math.max(0.6, Math.min(2.1, p.w / p.h || 1)).toFixed(3)}" aria-label="${esc(kindName(p.kind) || `Picture ${n + 1}`)}">
-    <span><img alt="" loading="lazy" referrerpolicy="no-referrer" ${p.id ? `data-own="${p.id}"` : `src="${esc(p.thumb)}"`}></span>${p.kind ? `<small>${kindName(p.kind)}</small>` : ''}</button>`).join('');
-  const folds = canFold(item) && item.hasArtwork ? `<button class="btn toggle" data-action="gatefold" aria-pressed="${isGatefold(item)}">${icon('gatefold')}Gatefold</button>` : '';
+    <span><img alt="" loading="lazy" referrerpolicy="no-referrer" ${p.id ? `data-own="${p.id}"` : p.from ? `data-path="${p.path}"` : `src="${esc(p.thumb)}"`}></span>${p.kind ? `<small>${kindName(p.kind)}</small>` : ''}</button>`).join('');
+  const folds = canFold(item) && item.hasArtwork ? `<button class="btn toggle" data-action="gatefold" aria-pressed="${isGatefold(item)}">${icon('gatefold')}Gatefold</button>${readExtras(item).maybe && !isGatefold(item) ? '<small>Other pressings are. Is yours?</small>' : ''}` : '';
   const strip = pictures.length || looking ? `<div class="extras">${tiles}${looking ? '<i class="extra-wait" aria-hidden="true"></i>'.repeat(3) : ''}${add('extra-add')}</div>` : '';
   return `<div class="group-title">Inserts & Extras</div>${strip}
     <div class="extras-foot">${strip ? '' : `<button class="btn" data-action="add-extras">${icon('plus')}Add Photos</button>`}${folds}
@@ -1128,12 +1132,12 @@ function refreshExtras() {
     if (left) section.querySelector('.extras')?.scrollTo(left, 0);
     if (had) [...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1])?.focus({ preventScroll: true });
   }
-  for (const img of section.querySelectorAll('img[data-own]:not([src])')) pictureURL({ id: img.dataset.own }).then((url) => { img.src = url; }, () => {});
+  for (const img of section.querySelectorAll('img:not([src])')) pictureURL({ id: img.dataset.own, path: img.dataset.path }).then((url) => { img.src = url; }, () => {});
   refreshFold();
   refreshBack();
 }
 
-/** Asks Discogs which photos it has of this pressing, and looks for the inside of a gatefold among them. */
+/** Asks Discogs which photos it has of this pressing, and works out what they show if that wasn't done yet. */
 async function lookUpPhotos(id) {
   const { discogsID } = store.get(id) ?? {};
   if (!discogsID || !hasExtras(store.get(id))) return;
@@ -1146,30 +1150,65 @@ async function lookUpPhotos(id) {
     photoLookups.set(discogsID, found);
   }
   refreshExtras();
-  let item = store.get(id);
-  if (!item) return;
-  const { gatefold: named } = photoLookups.get(discogsID);
+  const item = store.get(id), known = photoLookups.get(discogsID);
+  if (!item || !known.photos) return;
   // Kept with the item, so that it opens right away the next time.
-  if (named && canFold(item) && !isGatefold(item) && readExtras(item).gatefold == null) await store.update(id, withGatefold(item, true));
-  item = { ...store.get(id) };
-  const inside = await guessInside(item, photosOf(item), named, async (p) => looksLikeCover(item, p)).catch(() => null);
-  const now = store.get(id);
-  if (inside && now && now.extras === item.extras) { await settled(); await store.update(id, withKind(now, inside, 'both')); }
+  if (known.gatefold && canFold(item) && !isGatefold(item) && readExtras(item).gatefold == null) await store.update(id, withGatefold(item, true));
+  if ((readExtras(item).looked ?? 0) < RULES) await findInside(id);
 }
 
-/** Whether the right half of a wide photo is the front cover: then it shows the outside. */
-async function looksLikeCover(item, photo) {
-  const gray = async (blob, half) => {
-    const bitmap = await createImageBitmap(blob), size = 24;
-    const context = Object.assign(document.createElement('canvas'), { width: size, height: size }).getContext('2d', { willReadFrequently: true });
-    const from = half ? bitmap.width / 2 : 0;
-    context.drawImage(bitmap, from, 0, bitmap.width - from, bitmap.height, 0, 0, size, size);
-    const { data } = context.getImageData(0, 0, size, size);
-    return Array.from({ length: size * size }, (_, i) => data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11);
-  };
-  const cover = await store.getArtworkBlob(item.id);
-  if (!cover) return false;
-  return likeness(await gray(cover), await gray(await (await fetch(await pictureURL(photo))).blob(), true)) > 0.6;
+/** A photo as the few pixels that inside.js compares. */
+async function smallPixels(blob, wide = false) {
+  const bitmap = await createImageBitmap(blob), width = wide ? SIZE * 2 : SIZE;
+  const context = Object.assign(document.createElement('canvas'), { width, height: SIZE }).getContext('2d', { willReadFrequently: true });
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(bitmap, 0, 0, width, SIZE);
+  bitmap.close();
+  return context.getImageData(0, 0, width, SIZE);
+}
+
+/** Loads the photos that are worth comparing, a few at a time. */
+async function withPixels(photos, wanted) {
+  const queue = photos.filter((p, n) => !p.main && (isSpread(p) || isSquare(p)) && wanted(p, n)), pixels = new Map();
+  await Promise.all([1, 2, 3].map(async () => {
+    for (let p; (p = queue.shift());) pixels.set(p, await sync.request(p.path).then((r) => r.blob()).then((b) => smallPixels(b, isSpread(p))).catch(() => null));
+  }));
+  return photos.map((p) => ({ ...p, pixels: pixels.get(p) }));
+}
+
+const finding = new Set(); // ids of the items whose photos are being compared
+/** Works out which photos show the back and the inside, also by those of other pressings, and keeps that with the item. */
+async function findInside(id) {
+  const item = store.get(id);
+  if (!item || finding.has(id)) return;
+  finding.add(id);
+  try {
+    const known = photoLookups.get(item.discogsID), main = known.photos.find((p) => p.main);
+    const cover = main ? await (await sync.request(main.path)).blob() : await store.getArtworkBlob(id);
+    const front = cover && await smallPixels(cover), photos = await withPixels(known.photos, (_, n) => n < 14);
+    const state = () => (canFold(store.get(id)) ? readExtras(store.get(id)).gatefold ?? (known.gatefold || null) : false);
+    const keep = async (found, more) => {
+      await settled();
+      const now = store.get(id);
+      if (now && now.discogsID === item.discogsID) await store.update(id, withFound(now, found, more));
+    };
+    if (item.format !== 'vinyl') { await keep(findSides({ photos, front, gatefold: state() }), { looked: RULES }); return; }
+    // What your own pressing's photos say can be shown while the others are looked up, which takes a while.
+    await keep(findSides({ photos, front, gatefold: state() }));
+    const others = [];
+    for (const other of await discogs.pressings(item.discogsID)) {
+      if (!store.get(id)) return;
+      const { gatefold, photos: theirs } = await discogs.pictures(other);
+      let squares = 0;
+      others.push({ id: other, gatefold, photos: await withPixels(theirs, (p, n) => (isSpread(p) ? n < 12 : n < 5 && squares++ < 3)) });
+    }
+    if (!store.get(id)) return;
+    const near = others.filter((o) => o.gatefold).length;
+    await keep(findSides({ photos, others, front, gatefold: state() }), { looked: RULES, maybe: state() == null && near > 0 && near >= others.length / 3 });
+  } catch { /* offline or busy: the next time it's opened */ } finally {
+    finding.delete(id);
+    if (lift.id === id) refreshExtras();
+  }
 }
 
 function pickExtras(id, kind) {
@@ -1211,7 +1250,7 @@ function showPictures(id, at) {
     foot: (n) => {
       const p = list[n], item = store.get(id), kind = kindOfNow(p);
       return `<label><span>Shows</span><select data-kind><option value="">Not Labeled</option>${kindsFor(item).map((k) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${KINDS[k].name}</option>`).join('')}</select></label>
-        ${p.id ? `<button class="btn" data-remove aria-label="Remove this picture">${icon('trash')}</button>` : `<a class="btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Discogs</a>`}`;
+        ${p.id ? `<button class="btn" data-remove aria-label="Remove this picture">${icon('trash')}</button>` : `<a class="btn" href="https://www.discogs.com/release/${p.from ?? item.discogsID}" target="_blank" rel="noopener">${p.from ? 'Another Pressing' : 'Discogs'}</a>`}`;
     },
     onFoot: (e, n) => {
       const item = store.get(id), p = list[n];
@@ -2110,7 +2149,7 @@ function turnOver(way, velocity) {
 function refreshBack() {
   const { kit } = lift, item = sheet.mode === 'lift' && kit && store.get(lift.id);
   if (!item || !canTurn(item)) return;
-  const p = backOf(picturesOf(item, photosOf(item)), kit.ar), key = p?.id ?? p?.path ?? '';
+  const p = backOf(picturesOf(item, photosOf(item))), key = p?.id ?? p?.path ?? '';
   if (kit.back !== key) {
     kit.back = key;
     if (!p) kit.showBack(null);
@@ -2126,7 +2165,7 @@ function refreshBack() {
 function placeTurn() {
   const at = stage(), add = at?.querySelector('.back-add'), { kit } = lift;
   if (!add || !kit) return;
-  add.hidden = !turned() || !!kit.back || photoLookups.get(store.get(lift.id)?.discogsID) === 'busy';
+  add.hidden = !turned() || !!kit.back || finding.has(lift.id) || photoLookups.get(store.get(lift.id)?.discogsID) === 'busy';
   add.style.left = `${restingPlace().x + kit.total - kit.w / 2}px`;
   at.querySelector('.stage-hit').setAttribute('aria-label', turned() ? 'Turn to the front' : 'What’s inside');
   placeFoldHit();
