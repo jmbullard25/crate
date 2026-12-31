@@ -16,6 +16,7 @@ import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
+import { countOf, findGear, gearFor, likeIt, partOf } from './gear.js';
 import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, swapsGames, turnsFor } from './hardware.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
@@ -2647,6 +2648,9 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
 
 // ============ Add item ============
 
+const PARTS = { console: 'Console', accessory: 'Accessory' }; // what Hardware is when adding it
+const chosenGear = (title, artist, color) => drawnAs({ format: 'gameHardware', title, artist, vinylColor: color, hasArtwork: false });
+
 /** `scan` is what a scanned barcode turned up: {code, match, trouble}, see openScan. */
 function openAdd(origin, scan) {
   const found = scan?.match;
@@ -2657,21 +2661,22 @@ function openAdd(origin, scan) {
   const start = found?.fields ?? { artist: here?.field === 'artist' ? here.name : '', genre: here?.field === 'genre' ? here.name : '' };
   const listFor = (f) => (kindOf(f) === 'game' ? 'dl-add-console' : 'dl-add-artist');
   const consolesHere = [...new Set([...store.suggestions('artist', (i) => kindOf(i.format) === 'game'), ...consoleNames.map((c) => ownConsole(c, store.items)), 'PC'])];
-  const tiles = FORMAT_KEYS.map((k) => {
-    const f = FORMATS[k];
-    return `<button type="button" class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
-  }).join('');
+  let part = found?.fields.title ? partOf(found.fields) : 'console', color = ''; // of hardware: which of its two tiles, and a color picked by hand
+  const tile = (k, name, look, of = '') => `<button type="button" class="fmt-tile" role="radio" data-format="${k}" ${of && `data-part="${of}"`} aria-checked="${k === format && (!of || of === part)}" style="--tint:${FORMATS[k].tint}">${icon(look)}${name}</button>`;
+  const tiles = FORMAT_KEYS.map((k) => (k === 'gameHardware' ? tile(k, PARTS.console, 'console', 'console') + tile(k, PARTS.accessory, 'joystick', 'accessory') : tile(k, FORMATS[k].name, FORMATS[k].icon))).join('');
+  const formatName = () => (format === 'gameHardware' ? PARTS[part] : FORMATS[format].name);
 
   openSheet({
     origin,
     still: !!scan,
     focus: found ? undefined : '[name="title"]',
-    html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
+    html: `<div data-adding><div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
       <form class="add" autocomplete="off">
         ${scan ? scannedHTML(scan) : `<button type="button" class="btn large scan-open" data-scan>${icon('barcode')}Scan Barcode</button>`}
-        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${FORMATS[format].name}</span>${icon('chevronDown')}</summary>` : ''}
+        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${formatName()}</span>${icon('chevronDown')}</summary>` : ''}
         <div class="formats" role="radiogroup" aria-label="Format">${tiles}</div>
         ${found?.fields.format ? '</details>' : ''}
+        <div class="gear-now" data-gear-now></div>
         <div class="group-title">Details</div>
         <div class="group">
           <label class="field"><span>Title</span><input name="title" value="${esc(start.title)}" placeholder="Required" required enterkeyhint="done"></label>
@@ -2687,15 +2692,62 @@ function openAdd(origin, scan) {
           <button type="button" class="btn" data-another ${start.title ? '' : 'disabled'}>${scan ? 'Add & Scan Next' : 'Add Another'}</button>
           <button type="submit" class="btn primary" ${start.title ? '' : 'disabled'}>Add</button>
         </div>
-      </form>`,
+      </form></div>
+      <div class="gear" data-gear hidden></div>`,
     bind: (body) => {
       const form = body.querySelector('form');
       const title = form.elements.title;
       const buttons = form.querySelectorAll('[data-another], [type="submit"]');
       const have = form.querySelector('[data-have]');
       const scanned = !!form.querySelector('.scan-have'); // the barcode already told
+      const now = form.querySelector('[data-gear-now]');
+      const showTiles = () => {
+        for (const b of form.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b.dataset.format === format && (!b.dataset.part || b.dataset.part === part));
+        const picked = form.querySelector('[data-format-name]');
+        if (picked) picked.textContent = formatName();
+      };
+      /** Under the formats: how the console or accessory will look, or the way to pick one. */
+      const showGear = () => {
+        let html = '';
+        if (format === 'gameHardware') {
+          const drawn = title.value.trim() ? chosenGear(title.value, form.elements.artist.value, color) : null;
+          if (drawn && drawn.kind !== 'other') {
+            const is = partOf({ title: title.value });
+            if (is !== part) { part = is; showTiles(); }
+            const colors = hardwareColors(drawn);
+            html = `<div class="group"><button type="button" class="gear-picked" data-pick-gear><span class="gear-pic"><img src="${hardwarePicture(drawn)}" alt=""></span><span class="txt"><strong>${esc(gearFor(drawn.kind, form.elements.artist.value)?.title)}</strong>${colors.length > 1 ? `<span>${esc(colors[drawn.color].name)}</span>` : ''}</span><span class="gear-change">Change</span></button>
+              ${colors.length > 1 ? `<div class="swatches" role="group" aria-label="Color">${colors.map((c, i) => `<button type="button" data-gear-color="${esc(c.name)}" aria-label="${esc(c.name)}" title="${esc(c.name)}" aria-pressed="${i === drawn.color}"><i class="swatch" style="--c:${c.css}"></i></button>`).join('')}</div>` : ''}</div>`;
+          } else html = `<button type="button" class="btn large gear-open" data-pick-gear>${part === 'accessory' ? 'Choose an Accessory…' : 'Choose a Console…'}</button>`;
+        }
+        if (now.html === html) return;
+        const at = now.contains(document.activeElement) ? document.activeElement.dataset.gearColor : undefined;
+        now.innerHTML = now.html = html;
+        if (at) now.querySelector(`[data-gear-color="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
+      };
+      let filled = ''; // the console that came with a pick
+      const pickGear = () => openGear(body, part, {
+        named: (name) => { title.value = name; color = ''; sync(); title.focus(); },
+        picked: (entry) => {
+          title.value = entry.title;
+          const { artist } = form.elements;
+          if (entry.console) artist.value = filled = ownConsole(entry.console, store.items);
+          else if (artist.value === filled) artist.value = ''; // the last one's console says nothing about this one
+          part = entry.part;
+          color = '';
+          showTiles();
+          sync();
+          haptic();
+          form.querySelector('[type="submit"]').focus({ preventScroll: true });
+          body.scrollTop += now.getBoundingClientRect().top - body.getBoundingClientRect().top - 12; // past the formats, down to what was picked
+        },
+      });
+      now.addEventListener('click', (e) => {
+        const dab = e.target.closest('[data-gear-color]');
+        if (dab) { color = dab.dataset.gearColor; sync(); haptic(); } else if (e.target.closest('[data-pick-gear]')) pickGear();
+      });
       const sync = () => {
         buttons.forEach((b) => { b.disabled = !title.value.trim(); });
+        showGear();
         const html = scanned ? '' : haveHTML({ title: title.value, artist: form.elements.artist.value, year: parseInt(form.elements.year.value, 10) || null, format });
         if (have.now !== html) have.innerHTML = have.now = html; // only news is read out
       };
@@ -2722,15 +2774,17 @@ function openAdd(origin, scan) {
         const t = e.target.closest('[data-format]');
         if (!t) return;
         format = t.dataset.format;
-        for (const b of body.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b === t);
+        part = t.dataset.part ?? part;
+        showTiles();
         const picked = body.querySelector('[data-format-name]');
-        if (picked) { picked.textContent = FORMATS[format].name; picked.closest('details').open = false; }
+        if (picked) picked.closest('details').open = false;
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
         form.elements.artist.setAttribute('list', listFor(format));
         body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
         body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
         sync();
         haptic();
+        if (t.dataset.part && !scan) pickGear();
       });
       const add = async (keepOpen) => {
         if (!title.value.trim()) return;
@@ -2741,6 +2795,7 @@ function openAdd(origin, scan) {
           genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
           year: parseInt(form.elements.year.value, 10) || null,
           format,
+          ...(format === 'gameHardware' && color && hardwareColors(chosenGear(title.value, form.elements.artist.value, '')).some((c) => c.name === color) && { vinylColor: color }),
           isWishlist: form.elements.wishlist.checked,
         });
         buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice
@@ -2754,8 +2809,9 @@ function openAdd(origin, scan) {
           title.value = '';
           form.elements.year.value = '';
           // Keep artist, genre & format: entering several by one artist is the common case.
+          color = '';
           sync();
-          title.focus();
+          (now.querySelector('[data-pick-gear]') ?? title).focus();
         } else {
           closeSheet();
           if (!state.query && inSection(item, state.section)) {
@@ -2775,15 +2831,70 @@ function openAdd(origin, scan) {
   });
 }
 
+/**
+ * Shows the consoles or accessories to pick from in place of the form in `body`, which keeps what's in it.
+ * picked(entry) gets the one that was picked, see gear.js; named(text) what was searched for when it isn't among them.
+ */
+function openGear(body, part, { picked, named }) {
+  const form = body.querySelector('[data-adding]'), gear = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
+  const swap = (on) => {
+    form.hidden = on;
+    gear.hidden = !on;
+    $('sheet').classList.toggle('tall', on);
+    $('sheet').classList.toggle('wide', on);
+    $('sheet').setAttribute('aria-label', body.querySelector(on ? '[data-gear] h2' : '[data-adding] h2').textContent);
+    if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
+    body.scrollTop = on ? 0 : scrolled;
+  };
+  const what = part === 'accessory' ? 'accessories' : 'consoles';
+  gear.innerHTML = `<div class="gear-head"><div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>${part === 'accessory' ? 'Choose an Accessory' : 'Choose a Console'}</h2><span class="spacer"></span></div>
+      <label class="search"><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Search ${what}" autocomplete="off" enterkeyhint="search" aria-label="Search ${what}"></label></div>
+    <div data-gear-list></div>`;
+  const input = gear.querySelector('input'), list = gear.querySelector('[data-gear-list]');
+  const had = new Map(); // how many of each you have
+  const entries = new Map([...findGear('console'), ...findGear('accessory')].flatMap((g) => g.entries).map((e) => [e.title, e]));
+  // Drawn as they come near: all of them at once takes a phone over a second.
+  const near = new IntersectionObserver((seen) => {
+    for (const { target, isIntersecting } of seen) if (isIntersecting) {
+      near.unobserve(target);
+      const e = entries.get(target.dataset.gearTitle);
+      target.querySelector('img').src = hardwarePicture(chosenGear(e.title, e.console, ''));
+    }
+  }, { root: body, rootMargin: '250px' });
+  const show = () => {
+    const query = input.value.trim(), groups = findGear(part, query);
+    list.innerHTML = `${groups.map((g) => `<section><h3>${esc(g.heading)}</h3><div class="gear-grid">${g.entries.map((e) => {
+      if (!had.has(e)) had.set(e, countOf(likeIt({ title: e.title, artist: e.console }, store.items)));
+      const n = had.get(e);
+      return `<button type="button" class="gear-tile" data-gear-title="${esc(e.title)}"><span class="gear-pic"><img alt="" decoding="async"></span><span class="name">${esc(e.title)}</span>${n ? `<span class="own">${n > 1 ? `You have ${n}` : 'You have it'}</span>` : ''}</button>`;
+    }).join('')}</div></section>`).join('')}
+      <div class="gear-none"><p>${groups.length ? 'Not here?' : `Nothing here fits “${esc(query)}”.`}</p><button type="button" class="btn" data-gear-name>${query ? `Add “${esc(query)}” by Name` : 'Type the Name'}</button></div>`;
+    near.disconnect();
+    for (const one of list.querySelectorAll('.gear-tile')) near.observe(one);
+  };
+  show();
+  input.addEventListener('input', () => { show(); body.scrollTop = 0; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (input.value.trim()) list.querySelector('.gear-tile, [data-gear-name]')?.click(); } });
+  gear.onclick = (e) => {
+    const one = e.target.closest('[data-gear-title]');
+    if (one) { swap(false); picked(entries.get(one.dataset.gearTitle)); }
+    else if (e.target.closest('[data-gear-name]')) { swap(false); named(input.value.trim()); }
+    else if (e.target.closest('[data-gear-back]')) { swap(false); body.querySelector(`[data-part="${part}"]`)?.focus({ preventScroll: true }); }
+  };
+  swap(true);
+  if (matchMedia('(hover: hover)').matches) input.focus({ preventScroll: true }); else $('sheet').focus({ preventScroll: true }); // no keyboard over the pictures
+}
+
 /** Says so when what's being typed is here already. Several versions are only counted: which one to add to isn't clear. */
 function haveHTML(typed) {
   const { same, other, wanted } = alreadyHere(typed, store.items);
-  const [item] = [...same, ...other, ...wanted];
+  const like = typed.format === 'gameHardware' && !same.length ? likeIt(typed, store.items) : []; // the same thing by another name or in another color
+  const [item] = [...same, ...like, ...other, ...wanted];
   if (!item) return '';
   const n = same.reduce((sum, i) => sum + quantity(i), 0);
-  const text = n > 1 ? `You already have ${n} of these.` : n ? 'You already have this.' : other.length ? `You have this as ${FORMATS[item.format].name}.` : 'This is on your wishlist.';
+  const text = like.length ? (countOf(like) > 1 ? `You already have ${countOf(like)} like this.` : 'You already have one like this.') : n > 1 ? `You already have ${n} of these.` : n ? 'You already have this.' : other.length ? `You have this as ${FORMATS[item.format].name}.` : 'This is on your wishlist.';
   return `<div class="have-note"><span><strong>${text}</strong><small>${esc([displayTitle(item), item.artist, item.year].filter(Boolean).join(' · '))}</small></span>
-    <span class="scan-have-actions"><button type="button" class="btn" data-open-item="${esc(item.id)}">Open It</button>${same.length === 1 && !isDigital(item.format) ? `<button type="button" class="btn" data-add-copy="${esc(item.id)}">Add a Copy</button>` : ''}</span></div>`;
+    <span class="scan-have-actions"><button type="button" class="btn" data-open-item="${esc(item.id)}">Open It</button>${same.length + like.length === 1 && !isDigital(item.format) ? `<button type="button" class="btn" data-add-copy="${esc(item.id)}">Add a Copy</button>` : ''}</span></div>`;
 }
 
 // ============ Scan a barcode ============
@@ -3785,6 +3896,8 @@ function onKey(e) {
   if (e.key === 'Escape') {
     if (menuTrigger) { closeMenu(); return; }
     if (navOpen()) { closeNav(); return; }
+    const back = sheet.open && $('sheet').querySelector('.gear:not([hidden]) [data-gear-back]');
+    if (back) { back.click(); return; }
     if (sheet.open) { closeSheet(); return; }
     if (typing) { e.target.blur(); return; }
     if (state.selecting) { exitSelecting(); return; }
