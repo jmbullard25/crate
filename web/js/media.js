@@ -61,13 +61,13 @@ export function vinylColorName({ look, a, b }) {
 
 // ---------- What a game comes on ----------
 
-const CONSOLES = [ // the first that fits
+const CONSOLES = [ // the first that fits; "NES/Famicom" is an NES, so those come before their Japanese versions
   [/switch ?2/, 'switch2'], [/switch/, 'card'], [/\bvita\b/, 'vita'], [/\b3ds\b/, 'ds3'], [/\b(2ds|ds|dsi)\b/, 'ds'],
-  [/super famicom/, 'superFamicom'], [/super (nintendo|nes)|\bsnes\b/, 'snes'], [/nintendo 64|\bn64\b/, 'n64'],
+  [/super (nintendo|nes)|\bsnes\b/, 'snes'], [/super famicom/, 'superFamicom'], [/nintendo 64|\bn64\b/, 'n64'],
   [/game ?boy advance|\bgba\b/, 'gameBoyAdvance'], [/game ?boy colou?r|\bgbc\b/, 'gameBoyColor'], [/game ?boy|\bgb\b/, 'gameBoy'],
   [/game ?cube/, 'miniDVD'], [/\bpsp\b|playstation portable|\bumd\b/, 'umd'],
   [/\bwii\b|\bwii ?u\b|dreamcast|saturn|sega[ -]cd|mega[ -]?cd|cd-?i\b|playstation|\bps ?[1-5x]\b|xbox|3do|turbografx-cd|neo geo cd|amiga cd|jaguar cd/, 'disc'],
-  [/famicom/, 'famicom'], [/\bnes\b|nintendo entertainment/, 'nes'], [/virtual boy/, 'virtualBoy'],
+  [/\bnes\b|nintendo entertainment/, 'nes'], [/famicom/, 'famicom'], [/virtual boy/, 'virtualBoy'],
   [/master system/, 'masterSystem'], [/game gear/, 'gameGear'], [/turbografx|pc engine|hucard/, 'huCard'], [/neo geo(?! pocket)/, 'neoGeo'],
   [/lynx/, 'lynx'], [/jaguar/, 'jaguar'], [/atari st\b|amiga|ms-?dos|\bdos\b|macintosh|3\.5/, 'floppy'], [/commodore|\bc64\b|apple ii|atari (400|800)|5\.25/, 'floppy5'],
   [/atari/, 'atari'], [/intellivision/, 'intellivision'],

@@ -36,12 +36,12 @@ test('a color set by hand wins, and nonsense is ignored', () => {
 
 test('what a game comes on', () => {
   for (const [medium, ...names] of [
-    ['nes', 'NES', 'Nintendo Entertainment System'], ['famicom', 'Famicom'], ['snes', 'SNES', 'Super Nintendo'], ['superFamicom', 'Super Famicom'], ['n64', 'Nintendo 64'],
+    ['nes', 'NES', 'Nintendo Entertainment System', 'NES/Famicom', 'Famicom/NES'], ['famicom', 'Famicom'], ['snes', 'SNES', 'Super Nintendo', 'SNES/Super Famicom', 'Super Nintendo/Super Famicom'], ['superFamicom', 'Super Famicom'], ['n64', 'Nintendo 64'],
     ['gameBoy', 'Game Boy', 'GB'], ['gameBoyColor', 'Game Boy Color', 'Gameboy Colour', 'GBC'], ['gameBoyAdvance', 'Game Boy Advance', 'GBA', 'Nintendo Gameboy Advance'],
     ['ds', 'Nintendo DS'], ['ds3', 'Nintendo 3DS'], ['card', 'Nintendo Switch'], ['switch2', 'Nintendo Switch 2'], ['vita', 'PlayStation Vita'], ['umd', 'PSP'],
     ['miniDVD', 'GameCube'], ['disc', 'Sega CD', 'PS2', 'PlayStation', 'Wii', 'Wii U', 'Xbox 360', '3DO', 'PC', ''],
-    ['cartridge', 'Sega Genesis', 'Sega 32X', 'ColecoVision', 'Neo Geo Pocket'], ['masterSystem', 'Sega Master System'], ['gameGear', 'Sega Game Gear'], ['virtualBoy', 'Virtual Boy'],
-    ['huCard', 'TurboGrafx-16'], ['neoGeo', 'Neo Geo'], ['atari', 'Atari 2600', 'Atari 7800'], ['lynx', 'Atari Lynx'], ['jaguar', 'Atari Jaguar'],
+    ['cartridge', 'Sega Genesis', 'Genesis/Mega Drive', 'Sega Mega Drive/Genesis', 'Sega 32X', 'ColecoVision', 'Neo Geo Pocket'], ['masterSystem', 'Sega Master System'], ['gameGear', 'Sega Game Gear'], ['virtualBoy', 'Virtual Boy'],
+    ['huCard', 'TurboGrafx-16', 'TurboGrafx-16/PC Engine'], ['neoGeo', 'Neo Geo'], ['atari', 'Atari 2600', 'Atari 7800'], ['lynx', 'Atari Lynx'], ['jaguar', 'Atari Jaguar'],
     ['intellivision', 'Intellivision'], ['floppy', 'Amiga', 'MS-DOS'], ['floppy5', 'Commodore 64'],
   ]) for (const name of names) assert.equal(gameMedium(name), medium, name);
   assert.deepEqual(['videoGame', 'gameHardware', 'other', 'cd'].map((format) => mediumOf(newItem({ format, artist: 'NES' }))), ['nes', 'box', 'box', 'cd']);
