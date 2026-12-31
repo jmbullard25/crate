@@ -1,13 +1,17 @@
 """Run with: python3 -m unittest discover server"""
 import base64
 import http.client
+import io
 import json
+import os
 import tempfile
 import threading
+import time
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import crate_server
 from crate_server import KEEP_BACKUPS, Library, make_server
@@ -452,6 +456,110 @@ class SteamTest(Base):
         self.assertEqual([item["data"][k] for k in ("steamID", "playMinutes", "dlc")], [10, 90, "One\nTwo"])
         for bad in ({"playMinutes": -1}, {"playMinutes": None}, {"steamID": "10"}, {"dlc": []}):
             self.assertEqual(self.call("POST", "/api/changes", {"items": [{"id": A, "set": bad}]})[0], 400)
+
+
+SCAN = "0123abcd-0000-4000-8000-00000000000{}.jpg"
+
+
+class FakeLaunchBox(BaseHTTPRequestHandler):
+    seen, list = [], b""
+
+    def do_GET(self):
+        self.seen.append(self.path)
+        body = {"/Metadata.zip": self.list, "/img/" + SCAN.format(1): JPEG, "/img/" + SCAN.format(2): b"<html>"}.get(self.path, b"")
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def launchbox_list():
+    game = lambda n, name, console="Nintendo Entertainment System": f"<Game><Name>{name}</Name><DatabaseID>{n}</DatabaseID><Platform>{console}</Platform></Game>"
+    also = lambda n, name: f"<GameAlternateName><AlternateName>{name}</AlternateName><DatabaseID>{n}</DatabaseID></GameAlternateName>"
+    image = lambda n, scan, region="North America", kind="Box - Back", file=None: (f"<GameImage><DatabaseID>{n}</DatabaseID><FileName>{file or SCAN.format(scan)}</FileName>"
+                                                                                  f"<Type>{kind}</Type><Region>{region}</Region></GameImage>")
+    xml = "<LaunchBox>" + "".join([
+        game(1, "Pok\u00e9mon &amp; Friends"), game(2, "Airwolf (Acclaim)"), game(3, "Tetris"), game(4, "Tetris", "Nintendo Game Boy"), game(5, "Blocks"), game(6, "No Back"),
+        also(5, "Tetris"), also(5, "Bricks"),
+        image(1, 1, kind="Box - Back - Reconstructed"), image(1, 2, "Japan"), image(1, 3, kind="Box - Front"), image(1, 0, file="../../secret.jpg"),
+        image(2, 4), image(3, 5), image(4, 6), image(5, 7)]) + "</LaunchBox>"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("Metadata.xml", xml)
+    return out.getvalue()
+
+
+class BoxBacksTest(Base):
+    def setUp(self):
+        super().setUp()
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeLaunchBox)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.server_close)
+        self.addCleanup(fake.shutdown)
+        FakeLaunchBox.seen.clear()
+        FakeLaunchBox.list = launchbox_list()
+        self.boxes = self.server.RequestHandlerClass.box_backs
+        self.boxes.LIST = f"http://127.0.0.1:{fake.server_port}/Metadata.zip"
+        self.boxes.IMAGES = f"http://127.0.0.1:{fake.server_port}/img/"
+
+    def find(self, title, console="Nintendo Entertainment System"):
+        return self.call("GET", "/api/box-backs?" + urlencode({"title": title, "console": console}))
+
+    def settle(self):
+        for _ in range(500):
+            if not self.boxes.working:
+                return
+            time.sleep(0.01)
+        self.fail("still working")
+
+    def files(self, *args):
+        return [b["file"][-5] for b in self.find(*args)[1]["backs"]]
+
+    def test_finding(self):
+        self.assertEqual(self.call("GET", "/api/box-backs?title=x&console=y", password=None)[0], 401)
+        self.assertEqual(FakeLaunchBox.seen, [])  # nothing is fetched until a game asks
+        self.assertEqual(self.find("Tetris"), (200, {"ready": False, "backs": []}))
+        self.settle()
+        self.assertEqual(self.find("pokemon and friends!")[1], {"ready": True, "backs": [
+            {"file": SCAN.format(2), "region": "Japan", "redrawn": False}, {"file": SCAN.format(1), "region": "North America", "redrawn": True}]})
+        self.assertEqual(self.files("Airwolf"), ["4"])
+        self.assertEqual(self.files("Tetris"), ["5"])  # not the one that's also known by that name
+        self.assertEqual(self.files("The Tetris (1989)", "Nintendo Game Boy"), ["6"])
+        self.assertEqual(self.files("Bricks"), ["7"])
+        for nothing in ("No Back", "Tetri", "???"):
+            self.assertEqual(self.find(nothing), (200, {"ready": True, "backs": []}))
+        self.assertEqual(FakeLaunchBox.seen, ["/Metadata.zip"])
+        self.assertEqual([p.name for p in self.library.folder.glob("box-backs*")], ["box-backs.db"])
+        for bad in ("", "title=x", "console=x", "title=%20&console=x", "console=x&title=" + "x" * 301):
+            self.assertEqual(self.call("GET", "/api/box-backs?" + bad)[0], 400)
+
+    def test_no_list(self):
+        FakeLaunchBox.list = b"not a zip"
+        self.assertFalse(self.find("Tetris")[1]["ready"])
+        self.settle()
+        self.assertEqual(self.find("Tetris")[0], 502)
+        self.assertEqual(len(FakeLaunchBox.seen), 1)  # it isn't asked again right away
+        self.assertEqual(list(self.library.folder.glob("box-backs*")), [])
+
+    def test_old_list(self):
+        self.find("Tetris")
+        self.settle()
+        os.utime(self.boxes.file, (1, 1))
+        FakeLaunchBox.list = b""
+        self.assertEqual(self.files("Tetris"), ["5"])  # the old one does until there's a new one
+        self.settle()
+        self.assertEqual(self.files("Tetris"), ["5"])
+        self.assertEqual(len(FakeLaunchBox.seen), 2)
+
+    def test_images(self):
+        self.assertEqual(self.call("GET", "/api/box-backs/image/" + SCAN.format(1)), (200, JPEG))
+        self.assertEqual(self.call("GET", "/api/box-backs/image/" + SCAN.format(2))[0], 502)
+        self.assertEqual(self.call("GET", "/api/box-backs/image/" + SCAN.format(3))[0], 404)
+        for bad in ("x.jpg", "../Metadata.zip", SCAN.format(1) + "?a", "%2e%2e/" + SCAN.format(1)):
+            self.assertIn(self.call("GET", "/api/box-backs/image/" + bad)[0], (200,) if "?" in bad else (400,))
 
 
 if __name__ == "__main__":

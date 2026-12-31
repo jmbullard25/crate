@@ -7,7 +7,8 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
-import { backOf, canFold, canTurn, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures, waitingFor } from './extras.js';
+import { findBack } from './boxes.js';
+import { backOf, canFold, canTurn, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures, waitingFor, wantsBoxBack, withBoxBack } from './extras.js';
 import { findSides, isSquare, RULES, SIZE } from './inside.js';
 import { makeFold } from './gatefold.js';
 import { openViewer } from './viewer.js';
@@ -915,6 +916,8 @@ function bindDetail(root, id) {
   if (!trackList(store.get(id)) && trackLookups.get(id) !== 'none') lookUpTracks(id);
   lookUpPressing(id);
   lookUpPhotos(id);
+  lookUpBox(id);
+  refreshExtras(); // your own pictures need no looking up
   detail.addEventListener('toggle', (e) => { if (e.target.matches('.vinyl-pick')) stage()?.classList.toggle('stay', e.target.open); }, true); // the record stays in sight while you color it
 
   vinylPart = 0;
@@ -949,12 +952,14 @@ function bindDetail(root, id) {
     }
     const copy = e.target.closest('[data-copy]');
     if (copy) store.updateCopy(id, copy.dataset.copy, { [field]: value }); else store.update(id, { [field]: value });
+    if (field === 'title' || field === 'artist') lookUpBox(id);
     if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
       const item = store.get(id);
       refreshCreator(detail, item);
       if (!item.hasArtwork) refreshKit(true); // the placeholder has the format's shape
       lookUpPressing(id);
       lookUpPhotos(id);
+      lookUpBox(id);
       refreshExtras();
       refreshTracks(id);
       refreshPlay(id, true);
@@ -1128,15 +1133,17 @@ function extrasHTML(item) {
   const pictures = picturesOf(item, photosOf(item));
   // Everything below stays where it is while Discogs is asked: the strip is there from the start, and stays if nothing is found.
   const looking = item.discogsID && sync.connected && [undefined, 'busy'].includes(photoLookups.get(item.discogsID));
-  const wait = looking ? waitingFor(item).map((ar) => `<i class="extra-wait" style="--ar:${ar}" aria-hidden="true"></i>`).join('') : '';
+  const box = boxLookups.get(item.id); // likewise for the back of a game's box
+  const wait = looking || box?.busy ? (looking ? waitingFor(item) : [1]).map((ar) => `<i class="extra-wait" style="--ar:${ar}" aria-hidden="true"></i>`).join('') : '';
   const add = (inside) => `<button class="${inside}" data-action="add-extras">${icon('plus')}Add Photos</button>`;
   const tiles = pictures.map((p, n) => `<button class="extra" data-picture="${n}" style="--ar:${Math.max(0.6, Math.min(2.1, p.w / p.h || 1)).toFixed(3)}" aria-label="${esc(kindName(p.kind) || `Picture ${n + 1}`)}">
     <span><img alt="" loading="lazy" referrerpolicy="no-referrer" ${p.id ? `data-own="${p.id}"` : p.from ? `data-path="${p.path}"` : `src="${esc(p.thumb)}"`}></span>${p.kind ? `<small>${kindName(p.kind)}</small>` : ''}</button>`).join('');
   const folds = canFold(item) && item.hasArtwork ? `<button class="btn toggle" data-action="gatefold" aria-pressed="${isGatefold(item)}">${icon('gatefold')}Gatefold</button>${readExtras(item).maybe && !isGatefold(item) ? '<small>Other pressings are. Is yours?</small>' : ''}` : '';
-  const strip = pictures.length || item.discogsID ? `<div class="extras">${tiles}${wait}${add('extra-add')}</div>` : '';
+  const strip = pictures.length || item.discogsID || box ? `<div class="extras">${tiles}${wait}${add('extra-add')}</div>` : '';
   return `<div class="group-title">Inserts & Extras</div>${strip}
     <div class="extras-foot">${strip ? '' : `<button class="btn" data-action="add-extras">${icon('plus')}Add Photos</button>`}${folds}
-      ${item.discogsID ? `<a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Data provided by Discogs.</a>` : ''}</div>`;
+      ${item.discogsID ? `<a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Data provided by Discogs.</a>` : ''}
+      ${box || readExtras(item).list.some((e) => e.by === 'LaunchBox') ? '<a class="link-btn" href="https://gamesdb.launchbox-app.com" target="_blank" rel="noopener">Box backs from LaunchBox.</a>' : ''}</div>`;
 }
 
 const pictureKey = (img) => img.dataset.own ?? img.dataset.path ?? img.getAttribute('src');
@@ -1178,6 +1185,38 @@ async function lookUpPhotos(id) {
   // Kept with the item, so that it opens right away the next time.
   if (known.gatefold && canFold(item) && !isGatefold(item) && readExtras(item).gatefold == null) await store.update(id, withGatefold(item, true));
   if ((readExtras(item).looked ?? 0) < RULES) await findInside(id);
+}
+
+const boxLookups = new Map(); // id -> the title and console that were looked up, and whether that's still going on
+/** Looks for a scan of the back of a game's box, and keeps it with the item like a picture of your own. */
+async function lookUpBox(id) {
+  const asked = () => { const i = store.get(id); return i && sync.connected && wantsBoxBack(i) ? JSON.stringify([i.title, i.artist]) : null; };
+  const key = asked();
+  if (!key || boxLookups.get(id)?.key === key) return;
+  const mine = { key, busy: true };
+  boxLookups.set(id, mine);
+  refreshExtras();
+  const current = () => boxLookups.get(id) === mine && asked() === key;
+  try {
+    let found;
+    // The first time ever, the server needs a minute to get the list of games.
+    while ((found = await findBack(store.get(id))) === 'later') {
+      await new Promise((r) => setTimeout(r, 5000));
+      if (!current() || lift.id !== id || !sheet.open) throw new Error('not open anymore');
+    }
+    if (!found) return;
+    const blob = await downscaleImage(found.blob, 1200), bitmap = await createImageBitmap(blob), picture = { id: newID(), w: bitmap.width, h: bitmap.height };
+    bitmap.close();
+    await settled();
+    if (!current()) return;
+    await store.putPicture(picture.id, blob);
+    if (current()) await store.update(id, withBoxBack(store.get(id), picture));
+  } catch { // offline or busy: the next time it's opened
+    if (boxLookups.get(id) === mine) boxLookups.delete(id);
+  } finally {
+    mine.busy = false;
+    if (lift.id === id) refreshExtras();
+  }
 }
 
 /** A photo as the few pixels that inside.js compares. */
@@ -2218,7 +2257,7 @@ function refreshBack() {
 function placeTurn() {
   const at = stage(), add = at?.querySelector('.back-add'), { kit } = lift;
   if (!add || !kit) return;
-  add.hidden = !turned() || !!kit.back || finding.has(lift.id) || photoLookups.get(store.get(lift.id)?.discogsID) === 'busy';
+  add.hidden = !turned() || !!kit.back || finding.has(lift.id) || boxLookups.get(lift.id)?.busy || photoLookups.get(store.get(lift.id)?.discogsID) === 'busy';
   add.style.left = `${restingPlace().x + kit.total - kit.w / 2}px`;
   at.querySelector('.stage-hit').setAttribute('aria-label', turned() ? 'Turn to the front' : 'What’s inside');
   placeFoldHit();

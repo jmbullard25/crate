@@ -75,6 +75,17 @@ export function withFound(item, found, { looked, maybe } = {}) {
   return write({ gatefold: now.gatefold, list, looked: looked ?? now.looked, maybe });
 }
 
+/** The changes that add the scan of a box's back that Crate found. That counts as looked, so it stays away once you remove it. */
+export function withBoxBack(item, picture) {
+  const now = readExtras(item);
+  return write({ ...now, looked: now.looked ?? 1, list: [...now.list, { ...picture, kind: 'back', by: 'LaunchBox' }] });
+}
+/** Whether to look for one: a game with a box, no back yet, and none that you removed. */
+export function wantsBoxBack(item) {
+  const { looked, list } = readExtras(item);
+  return item.format === 'videoGame' && item.hasArtwork && !looked && !list.some((e) => e.kind === 'back');
+}
+
 export function withoutPicture(item, picture) {
   const now = readExtras(item);
   return write({ ...now, list: now.list.filter((e) => !same(e, picture)) });
