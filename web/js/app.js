@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, withCopyChanged } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -9,6 +9,7 @@ import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
+import { discogsPrices, hasValue, inventory, money, parseMoney, priceable, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
 // ============ State ============
 
@@ -65,8 +66,11 @@ function artHTML(item, { small = false, full = false, extra = '' } = {}) {
   return `<div class="slot${small ? ' small' : ''}"><div class="art${small ? ' small' : ''}${f.ar ? ' tall' : ''}" style="--tint:${f.tint};--ar:${f.ar ?? 1}">${icon(f.icon)}<span class="fmt">${f.name}</span>${img}${extra}</div></div>`;
 }
 
+/** Sorted by value, the lists say what that is. */
+const byValue = () => state.sort === 'value' && currentSort() === 'value';
+
 function subtitleFor(item) {
-  const parts = [item.artist, item.year].filter(Boolean);
+  const parts = [byValue() && money(valueOf(item)), item.artist, item.year].filter(Boolean);
   return parts.length ? parts.join(' · ') : FORMATS[item.format].name;
 }
 
@@ -204,7 +208,7 @@ function rowHTML(item) {
   return `<div class="row" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}">
     ${artHTML(item, { small: true })}
     <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(item, 'qty-inline')}</div>
-    <div class="s">${esc([item.artist, FORMATS[item.format].name, item.year, playTime(item)].filter(Boolean).join(' · '))}</div></div>
+    <div class="s">${esc([byValue() && money(valueOf(item)), item.artist, FORMATS[item.format].name, item.year, playTime(item)].filter(Boolean).join(' · '))}</div></div>
     ${cond ? `<span class="badge">${cond}</span>` : ''}
   </div>`;
 }
@@ -214,8 +218,9 @@ function sortsHere() {
   const here = store.items.filter((i) => inSection(i, state.section));
   const games = here.filter((i) => FORMATS[i.format].game).length;
   const played = here.some((i) => i.playMinutes && isPlayed(i.format));
+  const value = here.some((i) => valueOf(i) != null);
   const music = parseDivision(state.section) ? 0 : here.filter((i) => kindOf(i.format) === 'music').length;
-  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'played' ? played : key === 'genre' ? music > 0 : key === 'artist' ? !games || games < here.length : true));
+  return Object.keys(SORTS).filter((key) => (key === 'console' ? games > 0 : key === 'played' ? played : key === 'value' ? value : key === 'genre' ? music > 0 : key === 'artist' ? !games || games < here.length : true));
 }
 
 /** The chosen sort, or its counterpart where that one doesn't apply. The choice itself is kept for other sections. */
@@ -232,13 +237,15 @@ const COLUMNS = [
   { key: 'label', label: 'Label', cls: 'c-label' },
   { key: 'condition', label: 'Cond.', cls: 'c-condition' },
   { key: 'location', label: 'Shelf', cls: 'c-shelf' },
+  { key: 'value', label: 'Value', sort: 'value', cls: 'c-value' },
   { key: 'dateAdded', label: 'Added', sort: 'dateAdded', cls: 'c-added' },
 ];
 
 function tableHTML(groups) {
   const sorts = sortsHere(), sort = currentSort(sorts);
-  const columns = sorts.includes('artist') ? COLUMNS : COLUMNS.map((c) => (c.key === 'artist' ? { ...c, label: 'Console', sort: 'console' } : c));
-  const head = columns.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${sort === c.sort ? `aria-sort="${c.sort === 'dateAdded' ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
+  const priced = sort === 'value', shown = COLUMNS.filter((c) => c.key !== (priced ? 'label' : 'value')); // there's no room for both
+  const columns = sorts.includes('artist') ? shown : shown.map((c) => (c.key === 'artist' ? { ...c, label: 'Console', sort: 'console' } : c));
+  const head = columns.map((c) => `<th class="${c.cls ?? ''}" ${c.sort ? `data-sort="${c.sort}"` : ''} ${sort === c.sort ? `aria-sort="${['dateAdded', 'value'].includes(c.sort) ? 'descending' : 'ascending'}"` : ''}>${c.label}</th>`).join('');
   const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const rowOf = (i) => {
     const f = FORMATS[i.format];
@@ -248,9 +255,10 @@ function tableHTML(groups) {
       <td>${esc(i.artist)}</td>
       <td><span class="fmt-cell" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</span></td>
       <td>${i.year ?? ''}</td>
-      <td class="muted c-label">${esc(i.label)}</td>
+      ${priced ? '' : `<td class="muted c-label">${esc(i.label)}</td>`}
       <td class="c-condition">${conditionsOf(i)}</td>
       <td class="muted c-shelf">${esc(amongCopies(i, (c) => c.location))}</td>
+      ${priced ? `<td class="c-value">${money(valueOf(i))}</td>` : ''}
       <td class="muted c-added">${dateFmt.format(new Date(lastAdded(i)))}</td>
     </tr>`;
   };
@@ -400,13 +408,55 @@ function datalist(id, field, among) {
 const addedHTML = (copy) => `<div class="field"><span>Added</span><span class="value" data-added>${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(copy.dateAdded))}</span></div>`;
 
 /** What can differ between copies. */
-function copyFieldsHTML(copy, n) {
+function copyFieldsHTML(item, copy, n) {
   return `<label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, copy.condition)}</select></label>
       <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, copy.sleeveCondition)}</select></label>
       <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(copy.location)}" placeholder="e.g. Living room"></label>
       ${addedHTML(copy)}
-      ${n ? notesHTML(copy, `Notes on copy ${n}`, 'What you paid, where you found it…') : ''}`;
+      ${moneyHTML(item, copy)}
+      ${n ? notesHTML(copy, `Notes on copy ${n}`, 'Where you found it…') : ''}`;
 }
+
+const moneyField = (label, field, cents) => `<label class="field"><span>${label}</span><input data-money="${field}" inputmode="decimal" autocomplete="off" value="${esc(money(cents))}" placeholder="—"></label>`;
+
+/** Something on the wishlist has no price paid yet, and a digital game can't be sold on. */
+function moneyHTML(item, copy) {
+  return `${item.isWishlist ? '' : moneyField('Price Paid', 'pricePaid', copy.pricePaid)}
+      ${hasValue(item) ? moneyField('Value', 'value', copy.value) : ''}
+      ${hasValue(item) && item.discogsID && sync.connected ? `<div class="field"><span data-valued>${esc(valuedText(copy))}</span><button class="btn link-btn suggest" data-action="suggest-value">Suggest from Discogs</button></div>` : ''}`;
+}
+
+/** Prices follow the item everywhere but in the field being typed in. */
+function refreshMoney() {
+  for (const d of document.querySelectorAll('[data-detail]')) {
+    const item = store.get(d.dataset.detail);
+    if (!item) continue;
+    const copies = new Map(copiesOf(item).map((c) => [c.id, c]));
+    for (const el of d.querySelectorAll('[data-money], [data-valued]')) {
+      const copy = copies.get(el.closest('[data-copy]').dataset.copy);
+      if (!copy) continue;
+      if (!el.dataset.money) el.textContent = valuedText(copy);
+      else if (el !== document.activeElement) el.value = money(copy[el.dataset.money]);
+    }
+  }
+}
+
+async function suggestValue(id, copyID, button) {
+  const copy = copiesOf(store.get(id)).find((c) => c.id === copyID);
+  if (copy.condition === 'unknown') { toast('Set its condition first. Discogs has a price for each grade.'); return; }
+  button.disabled = true;
+  try {
+    const prices = await discogsPrices(store.get(id).discogsID);
+    const { condition } = copiesOf(store.get(id) ?? {}).find((c) => c.id === copyID) ?? {};
+    if (prices[condition] == null) { toast(NO_PRICE); return; }
+    const said = `${money(prices[condition])} for ${CONDITIONS[condition].short}`;
+    await store.changeMany(new Set([id]), (i) => usePrices(i, prices, copyID), `Set the value to ${said}`);
+    toast(`Discogs suggests ${said}`, 'Undo', undo);
+  } catch (e) {
+    toast(e.reason ?? 'Can’t reach the server.');
+  } finally { button.disabled = false; }
+}
+const NO_PRICE = 'Discogs has no price suggestion for this pressing.';
 
 const notesHTML = (copy, label, placeholder) => `<label class="field notes"><textarea data-field="notes" aria-label="${label}" placeholder="${placeholder}">${esc(copy.notes)}</textarea></label>`;
 
@@ -422,14 +472,14 @@ function copiesHTML(item) {
         `<button data-star="${s}" class="${s <= item.rating ? 'on' : ''}" role="radio" aria-checked="${s === item.rating}" aria-label="${s} star${s > 1 ? 's' : ''}">${icon(s <= item.rating ? 'starFill' : 'star')}</button>`).join('')}</div></div>`;
   if (!many) {
     return `<div class="group-title">Your ${digital ? 'Game' : 'Copy'}</div>
-    <div class="group" data-copy="">${shared}${digital ? addedHTML(copies[0]) : copyFieldsHTML(copies[0])}</div>
+    <div class="group" data-copy="">${shared}${digital ? addedHTML(copies[0]) + moneyHTML(item, copies[0]) : copyFieldsHTML(item, copies[0])}</div>
     <div class="group-title">Notes</div>
-    <div class="group" data-copy="">${notesHTML(copies[0], 'Notes', isDigital(item.format) ? 'Which store it’s from, what you paid, memories…' : 'Pressing details, where you found it, memories…')}</div>`;
+    <div class="group" data-copy="">${notesHTML(copies[0], 'Notes', isDigital(item.format) ? 'Which store it’s from, memories…' : 'Pressing details, where you found it, memories…')}</div>`;
   }
   return `<div class="group-title">Your Copies</div>
     <div class="group">${shared}</div>
     ${copies.map((c, i) => `<div class="group-title copy-title"><span>Copy ${i + 1}</span><button class="btn link-btn" data-action="remove-copy" aria-label="Remove copy ${i + 1}" data-id-of-copy="${esc(c.id)}">Remove</button></div>
-    <div class="group" role="group" aria-label="Copy ${i + 1}" data-copy="${esc(c.id)}">${copyFieldsHTML(c, i + 1)}</div>`).join('')}`;
+    <div class="group" role="group" aria-label="Copy ${i + 1}" data-copy="${esc(c.id)}">${copyFieldsHTML(item, c, i + 1)}</div>`).join('')}`;
 }
 
 /** Redraws the open item's copies when there are more or fewer; edits to them leave the form alone. */
@@ -608,6 +658,11 @@ function bindDetail(root, id) {
       if (playMinutes != null) store.update(id, { playMinutes });
       return;
     }
+    if (e.target.dataset.money) {
+      const cents = parseMoney(e.target.value), field = e.target.dataset.money;
+      if (cents !== undefined) store.updateCopy(id, e.target.closest('[data-copy]').dataset.copy, { [field]: cents, ...(field === 'value' && { valued: '' }) });
+      return;
+    }
     const field = e.target.dataset.field;
     if (!field) return;
     let value = e.target.value;
@@ -631,6 +686,7 @@ function bindDetail(root, id) {
   });
   detail.addEventListener('change', (e) => { // back to the last time that made sense, written the usual way
     if ('hours' in e.target.dataset) e.target.value = hoursValue(store.get(id));
+    if (e.target.dataset.money) e.target.value = money(copiesOf(store.get(id)).find((c) => c.id === e.target.closest('[data-copy]').dataset.copy)?.[e.target.dataset.money]);
   });
 
   detail.addEventListener('click', async (e) => {
@@ -663,6 +719,8 @@ function bindDetail(root, id) {
       const copies = copiesOf(item);
       const n = t.dataset.action === 'fewer' ? copies.length - 1 : copies.findIndex((c) => c.id === t.dataset.idOfCopy);
       if (await store.removeCopy(id, copies[n]?.id)) toast(`Removed copy ${n + 1}`, 'Undo', undo);
+    } else if (t.dataset.action === 'suggest-value') {
+      suggestValue(id, t.closest('[data-copy]').dataset.copy, t);
     } else if (t.dataset.action === 'find-tracks') {
       lookUpTracks(id);
     } else if (t.dataset.action === 'find-cover') {
@@ -1031,7 +1089,7 @@ const sortKey = (s) => String(s ?? '').toLowerCase().replace(/^(the|a|an)\s+/, '
 function summaryHTML() {
   const owned = store.items.filter((i) => !i.isWishlist);
   const every = (items) => items.reduce((n, i) => n + quantity(i), 0);
-  const all = every(owned);
+  const all = every(owned), sums = worth(owned);
   const bars = store.formatsInUse().map((f) => {
     const n = every(owned.filter((i) => i.format === f));
     const F = FORMATS[f];
@@ -1041,6 +1099,10 @@ function summaryHTML() {
   }).join('');
   return `<div class="detail">
     <div class="summary-big"><div class="n">${all.toLocaleString()}</div><div class="l">${all === 1 ? 'item' : 'items'} in your collection${all > owned.length ? ` (${owned.length.toLocaleString()} different)` : ''}</div></div>
+    ${all ? `<div class="group-title">Value</div><div class="group">
+      ${sums.valued ? `<div class="field"><span>Worth</span><span class="value">${roughMoney(sums.value)}</span></div>` : ''}
+      ${sums.paid ? `<div class="field"><span>Paid</span><span class="value">${roughMoney(sums.paid)}</span></div>` : ''}
+      <button class="field value-open" data-open-value>${sums.valued ? 'Values and Insurance List' : 'Add Up What It’s Worth'}</button></div>` : ''}
     ${bars ? `<div class="group-title">By Format</div><div class="group">${bars}</div>` : ''}
     ${isWide() ? '<p class="hint">Click an item to see and edit its details.</p>' : ''}</div>`;
 }
@@ -1076,9 +1138,12 @@ function batchHTML(ids) {
 
 function bindBatch(root, ids) {
   const panel = root.querySelector('[data-batch]');
+  const changeAll = (change, message) => {
+    store.changeMany(ids, change, message).then((n) => { if (n) toast(message, 'Undo', undo); });
+  };
   panel.querySelector('[data-batch-field="format"]').addEventListener('change', (e) => {
-    store.updateMany(ids, (i) => { i.format = e.target.value; });
-    toast(`Changed format of ${plural(ids.size, 'item')}`);
+    const format = e.target.value; // now: updating redraws the panel
+    changeAll((i) => { i.format = format; }, `Changed format of ${plural(ids.size, 'item')}`);
   });
   const setsAll = (field, message) => {
     const input = panel.querySelector(`[data-batch-field="${field}"]`);
@@ -1086,8 +1151,7 @@ function bindBatch(root, ids) {
       const v = input.value.trim();
       if (!v) return;
       input.value = ''; // first: updating redraws the panel
-      store.updateMany(ids, (i) => { Object.assign(i, field === 'location' ? withCopyChanged(i, null, { location: v }) : { [field]: v }); });
-      toast(message(plural(ids.size, 'item'), v));
+      changeAll((i) => { Object.assign(i, field === 'location' ? withCopyChanged(i, null, { location: v }) : { [field]: v }); }, message(plural(ids.size, 'item'), v));
     };
     input?.addEventListener('change', apply);
     input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
@@ -1098,7 +1162,7 @@ function bindBatch(root, ids) {
     const a = e.target.closest('[data-batch-action]')?.dataset.batchAction;
     if (!a) return;
     const items = [...ids].map((id) => store.get(id)).filter(Boolean);
-    if (a === 'fav') { const on = !items.every((i) => i.isFavorite); store.updateMany(ids, (i) => { i.isFavorite = on; }); }
+    if (a === 'fav') { const on = !items.every((i) => i.isFavorite); changeAll((i) => { i.isFavorite = on; }, `${on ? 'Added' : 'Removed'} ${plural(ids.size, 'item')} ${on ? 'to' : 'from'} your favorites`); }
     if (a === 'own' || a === 'wish') { closeSheet(); moveItems(ids, a === 'wish'); if (state.selecting) exitSelecting(); }
     if (a === 'delete') { closeSheet(); deleteItems(ids); }
     if (a === 'covers') openCoverPicker(ids, e.target.closest('button'));
@@ -1990,6 +2054,7 @@ function moreMenu() {
     '-',
     { key: 'import-discogs', text: 'Import Collection…', icon: 'import', run: () => $('file-discogs').click() },
     { key: 'steam', text: 'Steam Library…', icon: 'gamepad', run: () => openSteam($('more-btn')) },
+    { key: 'value', text: 'Collection Value…', icon: 'tag', run: () => openValue($('more-btn')) },
     { key: 'export', text: 'Export as Spreadsheet (CSV)', icon: 'export', run: exportSpreadsheet },
     '-',
     { key: 'backup', text: 'Back Up Collection', icon: 'export', run: backup },
@@ -2167,6 +2232,111 @@ async function openDiscogs(origin) {
     }),
   });
 }
+
+// ============ Value ============
+
+function openValue(origin) {
+  const connected = sync.connected;
+  const draw = () => {
+    const sums = worth(store.items), left = sums.copies - sums.valued;
+    const { graded, ungraded } = priceable(store.items);
+    const noted = pricedInNotes(store.items).length;
+    const most = Math.max(1, ...sums.formats.map((f) => f.value));
+    const rows = sums.formats.filter((f) => f.value || f.paid).map((f) => `<div class="bar-row" style="--tint:${FORMATS[f.format].tint}">
+      <div class="top">${icon(FORMATS[f.format].icon)}${FORMATS[f.format].name}<span class="n">${f.valued ? money(f.value) : `${money(f.paid)} paid`}</span></div>
+      ${f.valued ? `<div class="bar"><i style="width:${Math.max(2, (f.value / most) * 100)}%"></i></div>` : ''}
+      ${f.valued && (f.paid || f.valued < f.copies) ? `<div class="bar-note">${[f.paid && `${money(f.paid)} paid`, f.valued < f.copies && `${(f.copies - f.valued).toLocaleString()} without a value`].filter(Boolean).join(' · ')}</div>` : ''}</div>`).join('');
+    return `${sums.valued ? `<div class="summary-big"><div class="n">${roughMoney(sums.value)}</div><div class="l">${left ? `for ${sums.valued.toLocaleString()} of ${plural(sums.copies, 'item')}` : `for ${plural(sums.copies, 'item')}`}${sums.paid ? `, ${roughMoney(sums.paid)} paid in all` : ''}</div></div>`
+      : `<p class="sync-text">Open an item to enter what you paid and what it’s worth${connected ? ', or let Discogs suggest values for your records' : ''}. The totals show up here.</p>`}
+      ${rows ? `<div class="group">${rows}</div>` : ''}
+      ${noted ? `<div class="group-title">Prices in Your Notes</div>
+        <p class="sync-text">${noted === 1 ? '1 item has a price in its notes' : `${noted.toLocaleString()} items have a price in their notes`}, such as “Price paid: 12.50”. Crate can fill in Price Paid from those. The notes stay as they are.</p>
+        <div class="add-actions"><span class="added"></span><button class="btn" data-value="notes">Fill In Price Paid</button></div>` : ''}
+      ${connected && (graded.length || ungraded) ? `<div class="group-title">Values from Discogs</div>
+        <p class="sync-text">${graded.length ? `Looks up what Discogs suggests for ${plural(graded.length, 'record')}, by pressing and condition. Values you typed in stay.` : ''}${ungraded ? ` ${ungraded === 1 ? '1 record needs' : `${ungraded.toLocaleString()} records need`} a condition first.` : ''}</p>
+        ${graded.length ? '<div class="add-actions"><span class="added value-status" role="status"></span><button class="btn" data-value="discogs">Look Up Values</button></div>' : ''}` : ''}
+      ${sums.valued || sums.paid ? `<div class="group-title">Insurance List</div>
+        <p class="sync-text">Everything you own, with its condition, what you paid and what it’s worth. To keep it as a PDF, choose that in the print window.</p>
+        <div class="add-actions"><span class="added"></span><button class="btn primary" data-value="print">Print or Save as PDF</button></div>` : ''}`;
+  };
+  openSheet({
+    origin,
+    html: `<div class="sheet-head"><span class="spacer"></span><h2>Collection Value</h2><button class="btn link-btn" data-close>Done</button></div><div class="add worth">${draw()}</div>`,
+    bind: (body) => {
+      const root = body.querySelector('.worth');
+      root.addEventListener('click', async (e) => {
+        const button = e.target.closest('[data-value]');
+        const a = button?.dataset.value;
+        if (a === 'print') printInventory();
+        if (a === 'notes') {
+          const ids = new Set(pricedInNotes(store.items).map((i) => i.id));
+          const n = await store.changeMany(ids, usePricesInNotes, `Filled in the price of ${plural(ids.size, 'item')}`);
+          root.innerHTML = draw();
+          toast(`Filled in the price of ${plural(n, 'item')}`, 'Undo', async () => { await undo(); if (root.isConnected) root.innerHTML = draw(); });
+        }
+        if (a === 'discogs') {
+          for (const b of root.querySelectorAll('[data-value]')) b.disabled = true; // redrawing would lose the progress
+          const status = root.querySelector('.value-status');
+          const { found, none, trouble } = await lookUpValues((n, all) => { status.textContent = `${n.toLocaleString()} of ${all.toLocaleString()}…`; }, () => root.isConnected);
+          const n = found.size ? await store.changeMany(new Set(found.keys()), (i) => usePrices(i, found.get(i.id)), `Set the value of ${plural(found.size, 'record')} from Discogs`) : 0;
+          if (root.isConnected) {
+            root.innerHTML = draw();
+            const now = root.querySelector('.value-status');
+            if (now) {
+              now.classList.toggle('sync-error', !!trouble);
+              now.textContent = trouble ?? (none ? `${none.toLocaleString()} had no suggestion${found.size ? '' : '. Discogs may want your seller settings filled in first'}` : 'Everything is up to date');
+            }
+          }
+          if (n) toast(`Set the value of ${plural(n, 'record')}`, 'Undo', async () => { await undo(); if (root.isConnected) root.innerHTML = draw(); });
+        }
+      });
+    },
+  });
+}
+
+/** One by one, as Discogs allows about 60 a minute. What was found before trouble or closing the window still counts. */
+async function lookUpValues(progress, wanted) {
+  const { graded } = priceable(store.items);
+  const found = new Map();
+  let none = 0, trouble = null, misses = 0;
+  for (const [n, { id, discogsID }] of graded.entries()) {
+    if (!wanted()) break;
+    progress(n + 1, graded.length);
+    try {
+      const prices = await discogsPrices(discogsID);
+      misses = 0;
+      const item = store.get(id);
+      if (item && copiesOf(item).some((c) => prices[c.condition] != null)) found.set(id, prices); else none++;
+    } catch (e) {
+      if (e.status === 404 && e.reason === 'Not on Discogs.') { none++; continue; }
+      if ((e.status === 502 || e.status === 503) && ++misses < 4) { await new Promise((r) => setTimeout(r, 5000 * misses)); continue; }
+      trouble = e.reason ?? 'Can’t reach the server.';
+      break;
+    }
+  }
+  return { found, none, trouble };
+}
+
+/** The list goes into the page, where only printing shows it. */
+function printInventory() {
+  $('print')?.remove();
+  const sums = worth(store.items);
+  const rows = inventory(store.items);
+  const parts = sums.formats.map((f) => `<h2>${FORMATS[f.format].name}</h2><table><thead><tr><th>Title</th><th>Details</th><th>Added</th><th class="n">Paid</th><th class="n">Value</th></tr></thead><tbody>
+    ${rows.filter((r) => r.item.format === f.format).sort((a, b) => SORTS.artist.cmp(a.item, b.item)).map(({ item, copy, number, about }) => `<tr>
+      <td><strong>${esc(displayTitle(item))}</strong>${number ? ` (copy ${number})` : ''}${item.artist ? `<br>${esc(item.artist)}` : ''}</td>
+      <td>${esc(about)}</td><td>${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(copy.dateAdded))}</td>
+      <td class="n">${money(copy.pricePaid)}</td><td class="n">${money(copy.value)}</td></tr>`).join('')}
+    </tbody><tbody class="sum"><tr><td colspan="3">${plural(rows.filter((r) => r.item.format === f.format).length, 'item')}</td><td class="n">${f.paid ? money(f.paid) : ''}</td><td class="n">${f.valued ? money(f.value) : ''}</td></tr></tbody></table>`).join('');
+  document.body.insertAdjacentHTML('beforeend', `<section id="print"><h1>Collection Inventory</h1>
+    <p>${new Intl.DateTimeFormat(undefined, { dateStyle: 'long' }).format(new Date())}. ${plural(rows.length, 'item')}${sums.valued ? `, worth ${money(sums.value)}` : ''}${sums.paid ? `, ${money(sums.paid)} paid` : ''}.${sums.valued < sums.copies ? ` ${plural(sums.copies - sums.valued, 'item')} without a value ${sums.copies - sums.valued === 1 ? 'isn’t' : 'aren’t'} in the total.` : ''}</p>${parts}</section>`);
+  window.print();
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-open-value]');
+  if (b) openValue($('more-btn'));
+});
 
 // ============ Steam library ============
 
@@ -2500,7 +2670,15 @@ function bindEvents() {
   document.addEventListener('keydown', onKey);
 
   // Layout changes (rotate, resize) switch between dialog and sheet presentations.
-  const relayout = () => { closeNav(); closeSheet({ immediate: true }); renderAll(); };
+  // Printing narrows the page for a moment too, which isn't one.
+  let layout = `${isWide()} ${isNarrow()}`;
+  const relayout = () => {
+    const now = `${isWide()} ${isNarrow()}`;
+    if (now === layout || matchMedia('print').matches) return;
+    layout = now;
+    closeNav(); closeSheet({ immediate: true });
+    renderAll();
+  };
   wideMQ.addEventListener('change', relayout);
   narrowMQ.addEventListener('change', relayout);
 
@@ -2508,6 +2686,7 @@ function bindEvents() {
     if (detail.undo) return;
     refreshCopies(detail.copies);
     refreshOwn();
+    refreshMoney();
     prepareThumbs();
     if (detail.remote) { onRemoteChange(detail); return; }
     if (detail.id) {

@@ -17,6 +17,7 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
   GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}], "tracks": [{"position", "title", "duration", "artist"}]}
   GET    /api/discogs/release/ID/image/N  the full-size image
+  GET    /api/discogs/release/ID/prices   {"currency", "prices": {"mint": cents, "nearMint": cents, ...}}  what Discogs suggests for each grade
   GET    /api/discogs/barcode/DIGITS      {"results": [{"id", "title", "year", "country", "format", "label", "catno", "genre", "style", "thumb"}]}
   GET    /api/products/DIGITS             {"products": [{"title", "category"}]}  what shops call it, for films and games
   GET / PUT / DELETE  /api/steam       {"connected"}; PUT {"key", "profile"} checks and keeps a Steam Web API key (never sent back)
@@ -51,9 +52,9 @@ MAX_ARTWORK = 10 * 1024 * 1024
 KEEP_BACKUPS = 14
 UUID_RE = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
 
-TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies", "dlc")
+TEXT = ("title", "artist", "label", "catalogNumber", "barcode", "genre", "location", "notes", "tracks", "copies", "dlc", "valued")
 DEFAULTS = {**dict.fromkeys(TEXT, ""), "format": "other", "year": None, "condition": "unknown",
-            "sleeveCondition": "unknown", "discogsID": None, "steamID": None, "playMinutes": 0, "rating": 0, "isFavorite": False, "isWishlist": False}
+            "sleeveCondition": "unknown", "discogsID": None, "steamID": None, "playMinutes": 0, "pricePaid": None, "value": None, "rating": 0, "isFavorite": False, "isWishlist": False}
 
 
 class BadRequest(Exception):
@@ -80,8 +81,12 @@ def clean(fields):
     for key, v in fields.items():
         if key in TEXT or key in ("format", "condition", "sleeveCondition"):
             ok = isinstance(v, str)
+            if ok:
+                v = v.encode("utf-8", "replace").decode()  # half a surrogate pair can't be stored
         elif key in ("year", "discogsID", "steamID"):
             ok = v is None or (type(v) is int and 0 < v < 2**53)
+        elif key in ("pricePaid", "value"):
+            ok = v is None or (type(v) is int and 0 <= v < 2**53)  # in cents
         elif key == "playMinutes":
             ok = type(v) is int and 0 <= v < 2**53
         elif key == "rating":
@@ -331,6 +336,23 @@ class Discogs:
         return {"results": [{"id": r["id"], **{k: str(r.get(k) or "") for k in ("title", "year", "country", "catno", "thumb")},
                              **{k: listed(r.get(k)) for k in ("format", "genre", "style")},
                              "label": next(iter(listed(r.get("label"))), "")} for r in results]}
+
+    GRADES = {"Mint (M)": "mint", "Near Mint (NM or M-)": "nearMint", "Very Good Plus (VG+)": "veryGoodPlus", "Very Good (VG)": "veryGood",
+              "Good Plus (G+)": "goodPlus", "Good (G)": "good", "Fair (F)": "fair", "Poor (P)": "poor"}
+
+    def prices(self, id_):
+        """What Discogs suggests for each grade; nothing for a pressing it knows too little about."""
+        token = self.token()
+        if not token:
+            raise LookupFailed(403, "No Discogs token yet.")
+        found = self._api(f"/marketplace/price_suggestions/{id_}", token)
+        prices, currency = {}, ""
+        for name, grade in self.GRADES.items():
+            price = found.get(name) if isinstance(found, dict) else None
+            value = price.get("value") if isinstance(price, dict) else None
+            if type(value) in (int, float) and 0 <= value < 1e9:
+                prices[grade], currency = round(value * 100), str(price.get("currency") or "")
+        return {"currency": currency, "prices": prices}
 
     def image(self, id_, n):
         images = self._images(id_)
@@ -669,6 +691,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if not image_type(image):
                     raise LookupFailed(502, "Discogs sent something that isn't an image.")
                 return self.reply(200, image, image_type(image))
+            elif method == "GET" and (m := re.fullmatch(r"/api/discogs/release/([1-9][0-9]{0,14})/prices", url.path)):
+                return self.reply(200, self.discogs.prices(int(m[1])))
             elif method == "GET" and (m := re.fullmatch(r"/api/(discogs/barcode|products)/([0-9]{8}|[0-9]{12,13})", url.path)):
                 return self.reply(200, self.products.find(m[2]) if m[1] == "products" else self.discogs.barcode(m[2]))
             elif url.path == "/api/steam":
@@ -702,6 +726,9 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def make_server(library, password, web, port, host=""):
+    # Requests run in threads, and Alpine gives those so little stack that deeply nested JSON would crash Python
+    # before it notices. With this much it raises RecursionError, which is answered like any other bad request.
+    threading.stack_size(16 * 1024 * 1024)
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
     handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)

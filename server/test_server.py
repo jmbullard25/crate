@@ -71,6 +71,12 @@ class ServerTest(Base):
         self.push({"id": A, "set": {"title": "One", "copies": copies}}, {"id": B, "set": {"title": "Two"}})
         self.assertEqual([i["data"]["copies"] for i in self.pull()["items"]], [copies, ""])
 
+    def test_prices_are_whole_cents(self):
+        data = self.push({"id": A, "set": {"pricePaid": 1250, "value": 0, "valued": "Discogs 2026-12-30"}})[0]["data"]
+        self.assertEqual((data["pricePaid"], data["value"], data["valued"]), (1250, 0, "Discogs 2026-12-30"))
+        for bad in (12.5, -1, "12", True):
+            self.assertEqual(self.call("POST", "/api/changes", {"items": [{"id": A, "set": {"value": bad}}]})[0], 400, bad)
+
     def test_repeating_a_change_is_harmless(self):
         self.push({"id": A, "set": {"title": "One"}})
         rev = self.pull()["rev"]
@@ -96,6 +102,13 @@ class ServerTest(Base):
             self.assertEqual(self.call("POST", "/api/changes", body)[0], 400)
         self.assertEqual(self.call("GET", "/api/changes?since=x")[0], 400)
         self.assertEqual(self.pull()["items"], [])
+
+    def test_half_a_character_is_replaced(self):
+        item = self.push({"id": A, "set": {"title": "a\ud83d"}})[0]
+        self.assertEqual(item["data"]["title"], "a?")
+
+    def test_threads_have_room_for_nested_json(self):
+        self.assertGreaterEqual(threading.stack_size(), 16 * 1024 * 1024)
 
     def test_artwork(self):
         self.push({"id": A, "set": {}})
@@ -179,6 +192,10 @@ class FakeDiscogs(BaseHTTPRequestHandler):
         elif self.path.startswith("/database/search?type=release&barcode="):
             found = [{"id": 7, "title": "A - B", "year": "1982", "format": ["CD"], "label": ["L", "M"], "catno": "C1"}, {"title": "no id"}]
             status, body = 200, json.dumps({"results": found if "=0042100005264&" in self.path else []}).encode()
+        elif self.path == "/marketplace/price_suggestions/7":
+            status, body = 200, json.dumps({"Mint (M)": {"currency": "USD", "value": 24.995}, "Good (G)": {"currency": "USD", "value": 3}, "Poor (P)": None}).encode()
+        elif self.path == "/marketplace/price_suggestions/6":
+            status = 200
         elif self.path == "/releases/8":
             status, headers = 302, {"Location": here + "/img/stolen"}
         elif self.path == "/releases/9":
@@ -239,6 +256,14 @@ class DiscogsTest(Base):
             {"id": 7, "title": "A - B", "year": "1982", "country": "", "catno": "C1", "thumb": "", "format": ["CD"], "genre": [], "style": [], "label": "L"}]}))
         self.assertEqual(self.call("GET", "/api/discogs/barcode/5099902988023"), (200, {"results": []}))
         self.assertEqual(self.call("GET", "/api/discogs/barcode/12")[0], 404)
+
+    def test_prices(self):
+        self.assertEqual(self.call("GET", "/api/discogs/release/7/prices", password=None)[0], 401)
+        self.assertEqual(self.call("GET", "/api/discogs/release/7/prices")[0], 403)
+        self.call("PUT", "/api/discogs", {"token": TOKEN})
+        self.assertEqual(self.call("GET", "/api/discogs/release/7/prices"), (200, {"currency": "USD", "prices": {"mint": 2500, "good": 300}}))
+        self.assertEqual(self.call("GET", "/api/discogs/release/6/prices"), (200, {"currency": "", "prices": {}}))
+        self.assertEqual(self.call("GET", "/api/discogs/release/5/prices")[0], 404)
 
     def test_products(self):
         self.server.RequestHandlerClass.products.URL = self.discogs.API + "/shop"

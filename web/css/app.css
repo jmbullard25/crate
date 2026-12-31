@@ -361,7 +361,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 /* List view */
 .table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
 .table .c-format { width: 132px; } .table .c-year { width: 62px; } .table .c-condition { width: 64px; }
-.table .c-label { width: 17%; } .table .c-shelf { width: 12%; } .table .c-added { width: 112px; }
+.table .c-label { width: 17%; } .table .c-shelf { width: 12%; } .table .c-added { width: 112px; } .table .c-value { width: 92px; }
+.table td.c-value { font-variant-numeric: tabular-nums; }
 /* The whole header sticks as one: a blur per cell means nine to redraw on every scrolled frame. */
 .table thead {
   position: sticky; top: 0; z-index: 2; /* the scroller's top padding already clears the toolbar */
@@ -773,6 +774,39 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 }
 .group + .sync-text { margin-top: 12px; }
 .add-actions .sync-error { color: var(--danger); white-space: normal; }
+
+/* ============ Value ============ */
+.field input[data-money] { font-variant-numeric: tabular-nums; }
+.field > [data-valued] { width: auto; flex: 1; font-size: 13px; }
+.suggest { background: none; padding: 0; min-height: 44px; font-size: 15px; transition: opacity 150ms ease-out; }
+.suggest:hover { background: none; }
+.suggest:disabled { opacity: 0.5; }
+.value-open { width: 100%; color: var(--accent); font-weight: 500; font-size: 15px; transition: background-color 150ms ease-out; }
+.value-open:active { background: var(--bg-hover); }
+@media (hover: hover) { .value-open:hover { background: var(--bg-hover); } }
+.detail .field .value { font-variant-numeric: tabular-nums; }
+.bar-note { margin-top: 6px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.worth .summary-big { padding-top: 10px; padding-bottom: 20px; }
+.worth .sync-text { margin-bottom: 0; text-wrap: pretty; }
+.worth .add-actions { margin-top: 10px; }
+.worth .added { white-space: normal; font-variant-numeric: tabular-nums; }
+
+/* The insurance list: never on screen, and the only thing on paper. */
+#print { display: none; }
+@media print {
+  html, body { height: auto; overflow: visible; background: #fff; color: #000; }
+  body:has(#print) > :not(#print) { display: none !important; }
+  #print { display: block; font-size: 10pt; line-height: 1.35; }
+  #print h1 { font-size: 18pt; margin: 0 0 4pt; }
+  #print h2 { font-size: 12pt; margin: 16pt 0 4pt; break-after: avoid; }
+  #print p { margin: 0; }
+  #print table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #print th, #print td { text-align: left; vertical-align: top; padding: 4pt 8pt 4pt 0; border-bottom: 0.5pt solid rgb(0 0 0 / 0.2); overflow-wrap: anywhere; }
+  #print th:nth-child(1) { width: 34%; } #print th:nth-child(3) { width: 14%; } #print th.n { width: 12%; }
+  #print .n { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; }
+  #print tr { break-inside: avoid; }
+  #print .sum td { font-weight: 600; border-bottom: 0; }
+}
 
 /* ============ Steam library ============ */
 .steam .danger-zone { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--separator); }
