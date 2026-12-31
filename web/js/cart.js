@@ -49,6 +49,14 @@ function shade(color, tone, base) {
   return `#${to.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 }
 
+const grey = (hex) => Math.max(...parts(hex)) - Math.min(...parts(hex)) < 26;
+/** For a cartridge in a console, see hardware.js: what each of its shapes' colors becomes, if that's its plastic. The shell comes first. */
+export function dyes([base, ...rest], { color, clear, by }) {
+  if (!by && !clear) return {};
+  const plastic = rest.filter((tone) => tone !== '#ffffff' && Math.abs(light(tone) - light(base)) < 0.34 && (grey(tone) || !grey(base)) && parts(tone).every((v, i) => Math.abs(v - parts(base)[i]) < 100));
+  return Object.fromEntries([base, ...plastic].map((tone) => [tone, shade(hexOf(color), tone, base)]));
+}
+
 /** A drawing from media.js in the item's color. What's inside shows through see-through plastic. */
 export function dyed(html, medium, { color, clear, by }) {
   const [base, ...rest] = SHELLS[medium];

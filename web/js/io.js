@@ -1,5 +1,5 @@
 // Import/export: Discogs CSV, Crate CSV export, and full backups (JSON with artwork).
-import { CONDITIONS as C, copiesOf, FORMATS, newItem, normalize, quantity, withCopy } from './model.js';
+import { CONDITIONS as C, copiesOf, FORMATS, newItem, normalize, ORIGINALITY, quantity, withCopy } from './model.js';
 import { consoleNamed } from './barcode.js';
 import { ownPictures } from './extras.js';
 import { parseMoney, priceInNotes } from './value.js';
@@ -238,6 +238,7 @@ export function parseGameye(text, existing) {
 // ---------- Crate's own CSV export (web or Mac) ----------
 
 const FORMAT_BY_NAME = Object.fromEntries(Object.entries(FORMATS).map(([k, f]) => [f.name, k]));
+const ORIGINALITY_BY_NAME = Object.fromEntries(Object.entries(ORIGINALITY).map(([k, o]) => [o.name, k]));
 const CONDITION_BY_SHORT = Object.fromEntries(Object.entries(C).map(([k, c]) => [c.short, k]));
 
 export function parseCrate(text, existing) {
@@ -279,6 +280,8 @@ export function parseCrate(text, existing) {
       pricePaid: parseMoney(f('Price Paid')),
       value: parseMoney(f('Value')),
       valued: f('Valued'),
+      originality: ORIGINALITY_BY_NAME[f('Originality')],
+      mods: f('Modifications'),
     });
     const another = parseInt(f('Copy'), 10) > 1;
     if (!another) last = null;
@@ -367,7 +370,7 @@ export function parseDiscogs(text, existing) {
 export function exportCSV(items) {
   const header = ['Title', 'Artist', 'Format', 'Year', 'Label', 'Catalog #', 'Barcode', 'Genre', 'Condition', 'Sleeve',
                   'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes', 'Copy', 'Hours Played', 'DLC', 'Steam App',
-                  'Price Paid', 'Value', 'Valued'];
+                  'Price Paid', 'Value', 'Valued', 'Originality', 'Modifications'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = items.flatMap((i) => copiesOf(i).map((c, n, all) => [
     i.title, i.artist, FORMATS[i.format].name, i.year ?? '', i.label, i.catalogNumber, i.barcode, i.genre,
@@ -375,6 +378,7 @@ export function exportCSV(items) {
     i.isWishlist ? 'Yes' : '', c.dateAdded, i.discogsID ?? '', c.notes, all.length > 1 ? n + 1 : '',
     ...(n ? ['', '', ''] : [i.playMinutes ? Math.round(i.playMinutes / 0.6) / 100 : '', i.dlc, i.steamID ?? '']),
     ...[c.pricePaid, c.value].map((cents) => (cents == null ? '' : (cents / 100).toFixed(2))), c.valued,
+    c.originality && ORIGINALITY[c.originality].name, c.mods,
   ].map(esc).join(',')));
   return [header.map(esc).join(','), ...rows].join('\n');
 }

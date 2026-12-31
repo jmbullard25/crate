@@ -12,7 +12,7 @@ test('a special console is searched by color and edition', () => {
 });
 
 test('sizes, selling words and long lists of contents are left out', () => {
-  assert.deepEqual(hardwarePlan({ title: 'Steam Deck [256 GB]', artist: 'PC' }).searches, ['steam deck']);
+  assert.deepEqual(hardwarePlan({ title: 'Steam Deck [256 GB]', artist: 'PC' }).searches, ['steam deck console']);
   assert.deepEqual(hardwarePlan({ title: 'Black Nintendo Wii System [Wii Sports + Wii Sports Resort + Wii MotionPlus]', artist: 'Nintendo Wii' }).searches, ['wii black', 'wii console']);
   assert.ok(hardwarePlan({ title: 'Quick Shot Python 2 Deluxe Digital Joystick', artist: 'NES/Famicom' }).searches.includes('quickshot python'));
   assert.deepEqual(hardwarePlan({ title: 'Console' }).searches, ['console']);

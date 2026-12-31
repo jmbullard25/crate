@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newID, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasOriginality, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newID, newItem, ORIGINALITY, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -16,7 +16,8 @@ import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
-import { AS_PHOTO, drawingOf, drawnAs, gamesFor, hardwareColors, hardwarePicture, makeHardwareKit } from './hardware.js';
+import { countOf, findGear, gearFor, likeIt, partOf } from './gear.js';
+import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, swapsGames, turnsFor } from './hardware.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -91,6 +92,8 @@ function countHTML(item, cls) {
   return n > 1 ? `<span class="${cls}"><span aria-hidden="true">×${n}</span><span class="visually-hidden">, ${n} copies</span></span>` : '';
 }
 
+/** 'Modified' or 'All Original', for hardware where that's noted. */
+const originalityOf = (item) => (hasOriginality(item.format) ? amongCopies(item, (c) => c.originality && ORIGINALITY[c.originality].name) : '');
 const conditionsOf = (item) => amongCopies(item, (c) => CONDITIONS[c.condition].short);
 
 function renderSidebar() {
@@ -219,7 +222,7 @@ function rowHTML(item) {
   return `<div class="row" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}">
     ${artHTML(item, { small: true })}
     <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(item, 'qty-inline')}</div>
-    <div class="s">${esc([byValue() && money(valueOf(item)), item.artist, FORMATS[item.format].name, item.year, playTime(item)].filter(Boolean).join(' · '))}</div></div>
+    <div class="s">${esc([byValue() && money(valueOf(item)), item.artist, FORMATS[item.format].name, item.year, playTime(item), originalityOf(item)].filter(Boolean).join(' · '))}</div></div>
     ${cond ? `<span class="badge">${cond}</span>` : ''}
   </div>`;
 }
@@ -262,7 +265,7 @@ function tableHTML(groups) {
     const f = FORMATS[i.format];
     return `<tr data-id="${i.id}" aria-selected="${state.selection.has(i.id)}">
       <td>${artHTML(i, { small: true })}</td>
-      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(i, 'qty-inline')}</td>
+      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(i, 'qty-inline')}${originalityOf(i) ? `<span class="orig-inline">${originalityOf(i)}</span>` : ''}</td>
       <td>${esc(i.artist)}</td>
       <td><span class="fmt-cell" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</span></td>
       <td>${i.year ?? ''}</td>
@@ -422,10 +425,18 @@ const addedHTML = (copy) => `<div class="field"><span>Added</span><span class="v
 function copyFieldsHTML(item, copy, n) {
   return `<label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, copy.condition)}</select></label>
       <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, copy.sleeveCondition)}</select></label>
+      ${hasOriginality(item.format) ? originalityHTML(copy, n) : ''}
       <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(copy.location)}" placeholder="e.g. Living room"></label>
       ${addedHTML(copy)}
       ${moneyHTML(item, copy)}
       ${n ? notesHTML(copy, `Notes on copy ${n}`, 'Where you found it…') : ''}`;
+}
+
+/** What was changed only shows for something that's modified, but is kept when that's switched off and on. */
+const originalityHTML = (copy, n) => `<label class="field"><span>Originality</span><select data-field="originality">${options(ORIGINALITY, copy.originality)}</select></label>
+      <label class="field notes mods" data-mods ${copy.originality === 'modified' ? '' : 'hidden'}><span>Changed</span><textarea data-field="mods" rows="2" aria-label="What was changed${n ? ` on copy ${n}` : ''}" placeholder="One per line, e.g. LCD screen">${esc(copy.mods)}</textarea></label>`;
+function refreshMods(detail) {
+  for (const el of detail.querySelectorAll('[data-mods]')) el.hidden = el.closest('[data-copy]').querySelector('[data-field="originality"]').value !== 'modified';
 }
 
 const moneyField = (label, field, cents) => `<label class="field"><span>${label}</span><input data-money="${field}" inputmode="decimal" autocomplete="off" value="${esc(money(cents))}" placeholder="—"></label>`;
@@ -511,7 +522,7 @@ function refreshCopies(force = false) {
   section.innerHTML = copiesHTML(item);
   if (focused) (section.querySelector(`[data-action="${focused}"]:not(:disabled)`) ?? section.querySelector('[data-action="more-copies"]'))?.focus({ preventScroll: true });
 }
-const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
+const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : hasOriginality(item.format) ? 'hardware ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
 
 /** Hours played and DLC. Steam's own hours are only shown: the next update from Steam would replace an edit. */
 function playHTML(item) {
@@ -542,6 +553,7 @@ function refreshPlay(id, whole = false) {
 
 /** What goes with the cover, which moves in by itself (see lift). Without a picture, the cover is where you add one. */
 function stageHTML(item) {
+  if (swapsGames(item)) return '<button class="stage-hit" data-action="swap" aria-label="Put in another game"></button>';
   if (drawingOf(item)) return '<button class="stage-hit" data-action="slide" aria-label="Play it again or put it away" aria-pressed="true"></button>';
   if (item.hasArtwork) return `<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>
     <button class="fold-hit" data-action="fold" aria-expanded="false" aria-label="Open the gatefold" hidden><span class="fold-tip">${icon('gatefold')}Open</span></button>
@@ -948,6 +960,7 @@ function bindDetail(root, id) {
       refreshPlay(id, true);
       showPhysical(detail, item);
     }
+    if (field === 'originality') refreshMods(detail);
     if (field === 'dlc') refreshPlay(id);
   });
   detail.addEventListener('change', (e) => { // back to the last time that made sense, written the usual way
@@ -991,6 +1004,9 @@ function bindDetail(root, id) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
       store.update(id, { vinylColor: item.format === 'vinyl' ? withRecordColor(item, vinylDisc, '') : '' });
+    } else if (t.dataset.action === 'swap') {
+      swapGame();
+      haptic();
     } else if (t.dataset.action === 'slide' && turned()) {
       turnOver(1);
     } else if (t.dataset.action === 'slide') {
@@ -1979,8 +1995,10 @@ const lift = {
   id: null, // item whose cover is off the shelf
   kit: null, // the cover and its medium, see media.js
   key: '',
-  game: 0, // which of your games goes into a console
+  game: null, // which of your games goes into a console; null until it's picked
   shown: false, // whether a console's show has played
+  held: 0, // where a console's show was when it began to leave; it stays there while the console goes, see leave in hardware.js
+  swapping: false, // whether its game is on the way out for the next one
   from: null, // where that cover sits on screen; null = fade instead of flying
   to: null,
   ar: 1, // the cover's real width ÷ height
@@ -2004,7 +2022,11 @@ const turnShown = () => facing() + (lift.turn.value - facing()) * (1 - tucked())
 const poseKit = () => {
   lift.kit?.turn(turnShown() / 1000);
   stage()?.classList.toggle('turning', turnShown() % 2000 !== 0);
-  lift.kit?.pose((lift.out.value / 1000) * (1 - tucked()), sheet.spring.value / 1000);
+  const { kit, held } = lift, out = lift.out.value, back = tucked();
+  if (kit?.leave) {
+    kit.pose((held || out) / 1000, sheet.spring.value / 1000);
+    kit.leave(out ? 1 - (held ? out / held : 1) * (1 - back) : held ? 1 : 0);
+  } else kit?.pose((out / 1000) * (1 - back), sheet.spring.value / 1000);
   lift.fold?.pose((lift.open.value / 1000) * (1 - tucked()));
 };
 
@@ -2020,7 +2042,14 @@ lift.open.onUpdate = (v) => {
   if (!lift.opened && v < 150 && lift.open.target === 0 && lift.out.target !== 1000) slideOut(true);
 };
 lift.open.onRest = () => { if (lift.fold && lift.opened) placeFoldHit(); };
-lift.out.onRest = () => arrived();
+lift.out.onRest = (v) => {
+  if (lift.held && v === (lift.wanted ? lift.held : 0)) { // gone, or back where it was
+    lift.held = 0;
+    poseKit();
+    if (lift.wanted && sheet.open && v < 1000) { slideOut(true); return; }
+  }
+  if (lift.swapping && !v && sheet.open) slideOut(true); else arrived();
+};
 lift.turn.onUpdate = () => { poseKit(); if (!sheet.open) putBack(); };
 lift.turn.onRest = (v) => { lift.turn.value = lift.turn.target = v - facing(); };
 
@@ -2096,13 +2125,20 @@ function buildKit() {
   if (item.hasArtwork && !lift.kit.src) store.thumbURL(item).then((url) => { if (url && lift.kit?.item === item) { lift.kit.src = url; lift.kit.paint(); } }).catch(() => {});
 }
 
-/** One of your own games goes into the console, the next one each time. */
+/** Which of your own games is in the console, or goes in `later` turns from now. */
+function nextGame(later = 0) {
+  const { games, first } = turnsFor(lift.kit.item, store.items);
+  lift.game ??= Math.floor(Math.random() * first);
+  return games[(lift.game + later) % games.length];
+}
+
+/** Puts it in, with its cover as soon as that's there. */
 async function insertGame() {
-  const { kit } = lift, games = gamesFor(kit.item, store.items), game = games[lift.game % games.length];
-  kit.insert(game, game && store.cachedThumbURL(game.id));
+  const { kit } = lift, game = nextGame(), shell = game && shellOf(game), look = shell && cartColor(game, shell);
+  kit.insert(game, game && store.cachedThumbURL(game.id), look);
   if (!game?.hasArtwork || store.cachedThumbURL(game.id)) return;
   const url = await store.thumbURL(game).catch(() => null);
-  if (url && lift.kit === kit && games[lift.game % games.length] === game) kit.insert(game, url);
+  if (url && lift.kit === kit && nextGame() === game) kit.insert(game, url, look);
 }
 
 /** Redraws them when the open item changed in a way that shows. `whole`: its picture did. */
@@ -2229,13 +2265,37 @@ function arrived() {
   liftStopped();
 }
 
+/** The power goes off, the game comes out, and the next one goes in and plays. */
+function swapGame() {
+  const { kit, out } = lift, off = kit.swap * 1000;
+  if (lift.swapping) return;
+  lift.swapping = true;
+  const game = nextGame(1);
+  if (game?.hasArtwork) store.thumbURL(game).catch(() => {}); // so its cover is there in time
+  if (out.value > off) out.set(off);
+  out.drive(0, 0.75 * out.value / off);
+}
+
+const LEAVING = 0.38; // seconds
+
+/** A console goes back to how it sits on its shelf. */
+function leave() {
+  const { out } = lift;
+  if (!out.value) return;
+  lift.held ||= out.value;
+  out.drive(0, LEAVING * out.value / lift.held);
+}
+
 function slideOut(out) {
   lift.wanted = out;
+  lift.swapping = false;
   const seconds = lift.kit?.seconds;
   if (seconds) {
     if (out && !lift.out.value && lift.shown) { lift.game++; insertGame(); }
     lift.shown = true;
-    lift.out.drive(out ? 1000 : 0, out ? seconds * (1 - lift.out.value / 1000) : Math.min(0.8, seconds * lift.out.value / 1000));
+    if (!out) leave();
+    else if (lift.held && lift.out.value) lift.out.drive(lift.held, LEAVING * (1 - lift.out.value / lift.held) || 0.01);
+    else lift.out.drive(1000, seconds * (1 - lift.out.value / 1000));
     return;
   }
   lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: lift.kit?.pieces > 1 ? 0.64 : 0.5 } : { damping: 1, response: 0.3 });
@@ -2243,7 +2303,7 @@ function slideOut(out) {
 
 /** The way back, once the medium is nearly inside and the cover nearly closed and facing you. */
 function putBack() {
-  if (lift.out.value >= (lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
+  if (lift.out.value >= (lift.held ? lift.held * 0.55 : lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
   if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.36 : 0.22 });
 }
 
@@ -2268,7 +2328,7 @@ function applyLift(v) {
   }
   poseKit();
   if (!sheet.open && v < 3 && sheet.spring.target === 0 && sheet.spring.raf) { sheet.spring.set(0); sheet.spring.onRest?.(0); return; } // less than a pixel to go
-  if (sheet.open && lift.wanted && p > 0.74 && lift.out.target !== 1000) slideOut(true);
+  if (sheet.open && lift.wanted && !lift.swapping && p > 0.74 && lift.out.target !== 1000) slideOut(true);
 }
 
 function endLift() {
@@ -2285,7 +2345,8 @@ function endLift() {
   lift.turn.stop();
   lift.turn.value = lift.turn.target = lift.turn.velocity = 0;
   lift.fold = null;
-  lift.opened = lift.shown = false;
+  lift.opened = lift.shown = lift.swapping = false;
+  lift.held = 0;
   hideLiftSource();
   $('sheet').style.opacity = '';
   liftStopped();
@@ -2315,6 +2376,7 @@ function applySheet(v) {
 
 function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null, origin, onClose, focus, still = false }) {
   still &&= sheet.open; // takes over from the sheet that's showing, without moving
+  turnPage?.();
   if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
   closeMenu();
   sheet.mode = liftOf ? 'lift' : isNarrow() ? 'sheet' : 'dialog';
@@ -2341,7 +2403,7 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
     measureLift();
     if (!liftOf.fly) lift.from = null;
     lift.ar = coverShape(store.get(lift.id));
-    lift.game = Math.floor(Math.random() * 1000);
+    lift.game = null;
     buildKit();
     const { kit } = lift;
     if (lift.from) takeOff();
@@ -2384,6 +2446,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
   if (sheet.mode === 'lift') { // from here on the medium goes in by itself, from where the finger left it and as fast
     const speed = lift.drag.value > 0 && velocity > 0 ? velocity / ($('sheet').offsetHeight * CLOSE_AT) : 0;
     const out = lift.out.value * (1 - tucked());
+    if (lift.kit?.leave) lift.held ||= lift.out.value;
     if (speed) lift.out.velocity = -Math.min(speed * lift.out.value, out * 20); // no faster than it can stop
     lift.turn.value = turnShown();
     lift.out.value = out;
@@ -2410,10 +2473,10 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     if (!flyBack) lift.from = null;
     if (lift.from) takeOff(); else land();
     hideLiftSource();
-    lift.wanted = lift.opened = false;
+    lift.wanted = lift.opened = lift.swapping = false;
     if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.26 });
     if (lift.turn.value !== facing()) lift.turn.to(facing(), { damping: 1, response: 0.3 });
-    if (lift.kit.seconds && lift.out.value) lift.out.drive(0, Math.min(0.45, lift.kit.seconds * lift.out.value / 1000));
+    if (lift.kit.seconds && lift.out.value) leave();
     else if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
     else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
@@ -2596,6 +2659,9 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
 
 // ============ Add item ============
 
+const PARTS = { console: 'Console', accessory: 'Accessory' }; // what Hardware is when adding it
+const chosenGear = (title, artist, color) => drawnAs({ format: 'gameHardware', title, artist, vinylColor: color, hasArtwork: false });
+
 /** `scan` is what a scanned barcode turned up: {code, match, trouble}, see openScan. */
 function openAdd(origin, scan) {
   const found = scan?.match;
@@ -2606,21 +2672,22 @@ function openAdd(origin, scan) {
   const start = found?.fields ?? { artist: here?.field === 'artist' ? here.name : '', genre: here?.field === 'genre' ? here.name : '' };
   const listFor = (f) => (kindOf(f) === 'game' ? 'dl-add-console' : 'dl-add-artist');
   const consolesHere = [...new Set([...store.suggestions('artist', (i) => kindOf(i.format) === 'game'), ...consoleNames.map((c) => ownConsole(c, store.items)), 'PC'])];
-  const tiles = FORMAT_KEYS.map((k) => {
-    const f = FORMATS[k];
-    return `<button type="button" class="fmt-tile" role="radio" data-format="${k}" aria-checked="${k === format}" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</button>`;
-  }).join('');
+  let part = found?.fields.title ? partOf(found.fields) : 'console', color = ''; // of hardware: which of its two tiles, and a color picked by hand
+  const tile = (k, name, look, of = '') => `<button type="button" class="fmt-tile" role="radio" data-format="${k}" ${of && `data-part="${of}"`} aria-checked="${k === format && (!of || of === part)}" style="--tint:${FORMATS[k].tint}">${icon(look)}${name}</button>`;
+  const tiles = FORMAT_KEYS.map((k) => (k === 'gameHardware' ? tile(k, PARTS.console, 'console', 'console') + tile(k, PARTS.accessory, 'joystick', 'accessory') : tile(k, FORMATS[k].name, FORMATS[k].icon))).join('');
+  const formatName = () => (format === 'gameHardware' ? PARTS[part] : FORMATS[format].name);
 
   openSheet({
     origin,
     still: !!scan,
     focus: found ? undefined : '[name="title"]',
-    html: `<div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
+    html: `<div data-adding><div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
       <form class="add" autocomplete="off">
         ${scan ? scannedHTML(scan) : `<button type="button" class="btn large scan-open" data-scan>${icon('barcode')}Scan Barcode</button>`}
-        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${FORMATS[format].name}</span>${icon('chevronDown')}</summary>` : ''}
+        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${formatName()}</span>${icon('chevronDown')}</summary>` : ''}
         <div class="formats" role="radiogroup" aria-label="Format">${tiles}</div>
         ${found?.fields.format ? '</details>' : ''}
+        <div class="gear-now" data-gear-now></div>
         <div class="group-title">Details</div>
         <div class="group">
           <label class="field"><span>Title</span><input name="title" value="${esc(start.title)}" placeholder="Required" required enterkeyhint="done"></label>
@@ -2636,15 +2703,62 @@ function openAdd(origin, scan) {
           <button type="button" class="btn" data-another ${start.title ? '' : 'disabled'}>${scan ? 'Add & Scan Next' : 'Add Another'}</button>
           <button type="submit" class="btn primary" ${start.title ? '' : 'disabled'}>Add</button>
         </div>
-      </form>`,
+      </form></div>
+      <div class="gear" data-gear hidden></div>`,
     bind: (body) => {
       const form = body.querySelector('form');
       const title = form.elements.title;
       const buttons = form.querySelectorAll('[data-another], [type="submit"]');
       const have = form.querySelector('[data-have]');
       const scanned = !!form.querySelector('.scan-have'); // the barcode already told
+      const now = form.querySelector('[data-gear-now]');
+      const showTiles = () => {
+        for (const b of form.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b.dataset.format === format && (!b.dataset.part || b.dataset.part === part));
+        const picked = form.querySelector('[data-format-name]');
+        if (picked) picked.textContent = formatName();
+      };
+      /** Under the formats: how the console or accessory will look, or the way to pick one. */
+      const showGear = () => {
+        let html = '';
+        if (format === 'gameHardware') {
+          const drawn = title.value.trim() ? chosenGear(title.value, form.elements.artist.value, color) : null;
+          if (drawn && drawn.kind !== 'other') {
+            const is = partOf({ title: title.value });
+            if (is !== part) { part = is; showTiles(); }
+            const colors = hardwareColors(drawn);
+            html = `<div class="group"><button type="button" class="gear-picked" data-pick-gear><span class="gear-pic"><img src="${hardwarePicture(drawn)}" alt=""></span><span class="txt"><strong>${esc(gearFor(drawn.kind, form.elements.artist.value)?.title)}</strong>${colors.length > 1 ? `<span>${esc(colors[drawn.color].name)}</span>` : ''}</span><span class="gear-change">Change</span></button>
+              ${colors.length > 1 ? `<div class="swatches" role="group" aria-label="Color">${colors.map((c, i) => `<button type="button" data-gear-color="${esc(c.name)}" aria-label="${esc(c.name)}" title="${esc(c.name)}" aria-pressed="${i === drawn.color}"><i class="swatch" style="--c:${c.css}"></i></button>`).join('')}</div>` : ''}</div>`;
+          } else html = `<button type="button" class="btn large gear-open" data-pick-gear>${part === 'accessory' ? 'Choose an Accessory…' : 'Choose a Console…'}</button>`;
+        }
+        if (now.html === html) return;
+        const at = now.contains(document.activeElement) ? document.activeElement.dataset.gearColor : undefined;
+        now.innerHTML = now.html = html;
+        if (at) now.querySelector(`[data-gear-color="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
+      };
+      let filled = ''; // the console that came with a pick
+      const pickGear = () => openGear(body, part, {
+        named: (name) => { title.value = name; color = ''; sync(); title.focus(); },
+        picked: (entry) => {
+          title.value = entry.title;
+          const { artist } = form.elements;
+          if (entry.console) artist.value = filled = ownConsole(entry.console, store.items);
+          else if (artist.value === filled) artist.value = ''; // the last one's console says nothing about this one
+          part = entry.part;
+          color = '';
+          showTiles();
+          sync();
+          haptic();
+          form.querySelector('[type="submit"]').focus({ preventScroll: true });
+          body.scrollTop += now.getBoundingClientRect().top - body.getBoundingClientRect().top - 12; // past the formats, down to what was picked
+        },
+      });
+      now.addEventListener('click', (e) => {
+        const dab = e.target.closest('[data-gear-color]');
+        if (dab) { color = dab.dataset.gearColor; sync(); haptic(); } else if (e.target.closest('[data-pick-gear]')) pickGear();
+      });
       const sync = () => {
         buttons.forEach((b) => { b.disabled = !title.value.trim(); });
+        showGear();
         const html = scanned ? '' : haveHTML({ title: title.value, artist: form.elements.artist.value, year: parseInt(form.elements.year.value, 10) || null, format });
         if (have.now !== html) have.innerHTML = have.now = html; // only news is read out
       };
@@ -2671,15 +2785,17 @@ function openAdd(origin, scan) {
         const t = e.target.closest('[data-format]');
         if (!t) return;
         format = t.dataset.format;
-        for (const b of body.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b === t);
+        part = t.dataset.part ?? part;
+        showTiles();
         const picked = body.querySelector('[data-format-name]');
-        if (picked) { picked.textContent = FORMATS[format].name; picked.closest('details').open = false; }
+        if (picked) picked.closest('details').open = false;
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
         form.elements.artist.setAttribute('list', listFor(format));
         body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
         body.querySelector('[data-add-genres]').innerHTML = datalist('dl-add-genre', 'genre', genresFor(format));
         sync();
         haptic();
+        if (t.dataset.part && !scan) pickGear();
       });
       const add = async (keepOpen) => {
         if (!title.value.trim()) return;
@@ -2690,6 +2806,7 @@ function openAdd(origin, scan) {
           genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
           year: parseInt(form.elements.year.value, 10) || null,
           format,
+          ...(format === 'gameHardware' && color && hardwareColors(chosenGear(title.value, form.elements.artist.value, '')).some((c) => c.name === color) && { vinylColor: color }),
           isWishlist: form.elements.wishlist.checked,
         });
         buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice
@@ -2703,8 +2820,9 @@ function openAdd(origin, scan) {
           title.value = '';
           form.elements.year.value = '';
           // Keep artist, genre & format: entering several by one artist is the common case.
+          color = '';
           sync();
-          title.focus();
+          (now.querySelector('[data-pick-gear]') ?? title).focus();
         } else {
           closeSheet();
           if (!state.query && inSection(item, state.section)) {
@@ -2724,15 +2842,109 @@ function openAdd(origin, scan) {
   });
 }
 
+let turnPage = null; // ends the change of page that's still going on
+/**
+ * Puts one page of a sheet in place of another, `resize` giving the sheet its new size. Going `deeper`, the new page comes in from
+ * the right with its pictures trailing one after the other; going back is only a short fade. Everything works right away.
+ */
+function changePage(body, from, to, deeper, resize) {
+  turnPage?.();
+  const el = $('sheet'), was = { w: el.offsetWidth, h: el.offsetHeight, page: from.offsetWidth, top: from.offsetTop - body.scrollTop };
+  from.hidden = true;
+  to.hidden = false;
+  resize();
+  if (reducedMotion.matches) { to.animate({ opacity: [0, 1] }, { duration: 150, easing: 'ease-out' }); return; }
+  const easing = 'cubic-bezier(.2,0,0,1)', running = [], bed = document.createElement('div');
+  const move = (what, frames, duration, delay = 0) => { const a = what.animate(frames, { duration, delay, easing, fill: 'backwards' }); running.push(a); return a; };
+  let fade = null;
+  const gone = () => { from.hidden = true; from.inert = false; from.classList.remove('leaving'); from.style.cssText = ''; fade?.cancel(); };
+  if (el.offsetWidth >= was.w) { // the old page stays on top of the new one while it fades, unless it no longer fits
+    from.hidden = false;
+    from.inert = true;
+    from.classList.add('leaving');
+    from.style.cssText = `width:${was.page}px;margin-left:${-was.page / 2}px;top:${was.top}px`;
+    fade = move(from, { opacity: [1, 0], ...(deeper && { translate: ['0', '-28px'] }) }, 130);
+    fade.effect.updateTiming({ fill: 'both' }); // not back for a moment at the end
+    fade.onfinish = gone;
+  }
+  move(to, { opacity: [0, 1], ...(deeper && { translate: ['36px', '0'] }) }, deeper ? 260 : 170);
+  if (deeper) {
+    const { bottom } = el.getBoundingClientRect(), seen = [...to.querySelectorAll('.gear-tile')].slice(0, 40).filter((one) => one.getBoundingClientRect().top < bottom);
+    seen.forEach((one, i) => move(one, { opacity: [0, 1], translate: ['30px', '0'] }, 260, 30 + Math.min(i, 16) * 13));
+  }
+  // The sheet has its new size already; what shows of it grows or shrinks to that.
+  const rested = () => { bed.remove(); el.classList.remove('resizing'); };
+  if (was.w !== el.offsetWidth || was.h !== el.offsetHeight) {
+    bed.className = 'sheet-bed';
+    el.prepend(bed);
+    el.classList.add('resizing');
+    move(bed, { scale: [`${was.w / el.offsetWidth} ${was.h / el.offsetHeight}`, '1 1'] }, deeper ? 260 : 170).onfinish = rested;
+  }
+  turnPage = () => { turnPage = null; for (const a of running) a.cancel(); gone(); rested(); };
+}
+
+/**
+ * Shows the consoles or accessories to pick from in place of the form in `body`, which keeps what's in it.
+ * picked(entry) gets the one that was picked, see gear.js; named(text) what was searched for when it isn't among them.
+ */
+function openGear(body, part, { picked, named }) {
+  const form = body.querySelector('[data-adding]'), gear = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
+  const swap = (on) => changePage(body, on ? form : gear, on ? gear : form, on, () => {
+    $('sheet').classList.toggle('tall', on);
+    $('sheet').classList.toggle('wide', on);
+    $('sheet').setAttribute('aria-label', body.querySelector(on ? '[data-gear] h2' : '[data-adding] h2').textContent);
+    if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
+    body.scrollTop = on ? 0 : scrolled;
+  });
+  const what = part === 'accessory' ? 'accessories' : 'consoles';
+  gear.innerHTML = `<div class="gear-head"><div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>${part === 'accessory' ? 'Choose an Accessory' : 'Choose a Console'}</h2><span class="spacer"></span></div>
+      <label class="search"><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Search ${what}" autocomplete="off" enterkeyhint="search" aria-label="Search ${what}"></label></div>
+    <div data-gear-list></div>`;
+  const input = gear.querySelector('input'), list = gear.querySelector('[data-gear-list]');
+  const had = new Map(); // how many of each you have
+  const entries = new Map([...findGear('console'), ...findGear('accessory')].flatMap((g) => g.entries).map((e) => [e.title, e]));
+  // Drawn as they come near: all of them at once takes a phone over a second.
+  const near = new IntersectionObserver((seen) => {
+    for (const { target, isIntersecting } of seen) if (isIntersecting) {
+      near.unobserve(target);
+      const e = entries.get(target.dataset.gearTitle);
+      target.querySelector('img').src = hardwarePicture(chosenGear(e.title, e.console, ''));
+    }
+  }, { root: body, rootMargin: '250px' });
+  const show = () => {
+    const query = input.value.trim(), groups = findGear(part, query);
+    list.innerHTML = `${groups.map((g) => `<section><h3>${esc(g.heading)}</h3><div class="gear-grid">${g.entries.map((e) => {
+      if (!had.has(e)) had.set(e, countOf(likeIt({ title: e.title, artist: e.console }, store.items)));
+      const n = had.get(e);
+      return `<button type="button" class="gear-tile" data-gear-title="${esc(e.title)}"><span class="gear-pic"><img alt="" decoding="async"></span><span class="name">${esc(e.title)}</span>${n ? `<span class="own">${n > 1 ? `You have ${n}` : 'You have it'}</span>` : ''}</button>`;
+    }).join('')}</div></section>`).join('')}
+      <div class="gear-none"><p>${groups.length ? 'Not here?' : `Nothing here fits “${esc(query)}”.`}</p><button type="button" class="btn" data-gear-name>${query ? `Add “${esc(query)}” by Name` : 'Type the Name'}</button></div>`;
+    near.disconnect();
+    for (const one of list.querySelectorAll('.gear-tile')) near.observe(one);
+  };
+  show();
+  input.addEventListener('input', () => { show(); body.scrollTop = 0; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (input.value.trim()) list.querySelector('.gear-tile, [data-gear-name]')?.click(); } });
+  gear.onclick = (e) => {
+    const one = e.target.closest('[data-gear-title]');
+    if (one) { swap(false); picked(entries.get(one.dataset.gearTitle)); }
+    else if (e.target.closest('[data-gear-name]')) { swap(false); named(input.value.trim()); }
+    else if (e.target.closest('[data-gear-back]')) { swap(false); body.querySelector(`[data-part="${part}"]`)?.focus({ preventScroll: true }); }
+  };
+  swap(true);
+  if (matchMedia('(hover: hover)').matches) input.focus({ preventScroll: true }); else $('sheet').focus({ preventScroll: true }); // no keyboard over the pictures
+}
+
 /** Says so when what's being typed is here already. Several versions are only counted: which one to add to isn't clear. */
 function haveHTML(typed) {
   const { same, other, wanted } = alreadyHere(typed, store.items);
-  const [item] = [...same, ...other, ...wanted];
+  const like = typed.format === 'gameHardware' && !same.length ? likeIt(typed, store.items) : []; // the same thing by another name or in another color
+  const [item] = [...same, ...like, ...other, ...wanted];
   if (!item) return '';
   const n = same.reduce((sum, i) => sum + quantity(i), 0);
-  const text = n > 1 ? `You already have ${n} of these.` : n ? 'You already have this.' : other.length ? `You have this as ${FORMATS[item.format].name}.` : 'This is on your wishlist.';
+  const text = like.length ? (countOf(like) > 1 ? `You already have ${countOf(like)} like this.` : 'You already have one like this.') : n > 1 ? `You already have ${n} of these.` : n ? 'You already have this.' : other.length ? `You have this as ${FORMATS[item.format].name}.` : 'This is on your wishlist.';
   return `<div class="have-note"><span><strong>${text}</strong><small>${esc([displayTitle(item), item.artist, item.year].filter(Boolean).join(' · '))}</small></span>
-    <span class="scan-have-actions"><button type="button" class="btn" data-open-item="${esc(item.id)}">Open It</button>${same.length === 1 && !isDigital(item.format) ? `<button type="button" class="btn" data-add-copy="${esc(item.id)}">Add a Copy</button>` : ''}</span></div>`;
+    <span class="scan-have-actions"><button type="button" class="btn" data-open-item="${esc(item.id)}">Open It</button>${same.length + like.length === 1 && !isDigital(item.format) ? `<button type="button" class="btn" data-add-copy="${esc(item.id)}">Add a Copy</button>` : ''}</span></div>`;
 }
 
 // ============ Scan a barcode ============
@@ -3508,6 +3720,7 @@ function refreshForms() {
       const value = String((copy ? copies.get(copy.dataset.copy) : item)?.[el.dataset.field] ?? '');
       if (el !== document.activeElement && el.value !== value) el.value = value;
     }
+    refreshMods(d);
     refreshCreator(d, item);
     for (const b of d.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', item[b.dataset.toggle]);
     d.querySelector('[data-toggle="isFavorite"]').innerHTML = `${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite`;
@@ -3735,6 +3948,8 @@ function onKey(e) {
   if (e.key === 'Escape') {
     if (menuTrigger) { closeMenu(); return; }
     if (navOpen()) { closeNav(); return; }
+    const back = sheet.open && $('sheet').querySelector('.gear:not([hidden], .leaving) [data-gear-back]');
+    if (back) { back.click(); return; }
     if (sheet.open) { closeSheet(); return; }
     if (typing) { e.target.blur(); return; }
     if (state.selecting) { exitSelecting(); return; }
