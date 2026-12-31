@@ -6,7 +6,7 @@ import { store } from './store.js';
 import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
-import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
@@ -599,9 +599,41 @@ async function lookUpPressings() {
   }
 }
 
-function detailHTML(item) {
+/** Artists and directors are typed; a console is picked, because its exact name decides the cartridge and the section it's in. */
+function creatorHTML(item) {
   const f = FORMATS[item.format];
-  const isVideo = f.video;
+  const label = `<span>${creatorLabel(item.format)}</span>`;
+  if (!f.game) return `${label}<input data-field="artist" list="dl-artist" value="${esc(item.artist)}" placeholder="${f.video ? 'Director / Studio' : creatorLabel(item.format)}">`;
+  const option = (name) => `<option value="${esc(name)}" ${name === item.artist ? 'selected' : ''}>${esc(name)}</option>`;
+  const groups = consoleChoices(store.suggestions('artist', (i) => kindOf(i.format) === 'game'), item.artist);
+  return `${label}<select data-field="artist"><option value="">No Console</option>
+    ${groups.map(([name, consoles]) => `<optgroup label="${name}">${consoles.map(option).join('')}</optgroup>`).join('')}
+    <hr><option data-type-console>Type Another…</option></select>`;
+}
+
+/** Leaves the field alone while it's in use. */
+function refreshCreator(detail, item) {
+  const field = detail.querySelector('[data-creator]');
+  if (!field.contains(document.activeElement)) field.innerHTML = creatorHTML(item);
+}
+
+/** For a console that isn't in the list. Once you're done typing, it is. */
+function typeConsole(select, id) {
+  const field = select.closest('[data-creator]');
+  select.outerHTML = '<input data-field="artist" placeholder="Console" autocomplete="off" enterkeyhint="done">';
+  const input = field.querySelector('input');
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) input.blur(); });
+  input.addEventListener('blur', () => {
+    if (document.activeElement === input) return; // only switched to another window
+    const item = store.get(id);
+    if (!item) return;
+    if (item.artist !== item.artist.trim()) store.update(id, { artist: item.artist.trim() });
+    field.innerHTML = creatorHTML(store.get(id));
+  });
+  input.focus();
+}
+
+function detailHTML(item) {
   return `<div class="detail" data-detail="${item.id}">
     <div class="stage" data-cover>${stageHTML(item)}</div>
     <div class="quick">
@@ -617,7 +649,7 @@ function detailHTML(item) {
     <div class="group-title">Details</div>
     <div class="group">
       <label class="field"><span>Title</span><input data-field="title" value="${esc(item.title)}" placeholder="Title"></label>
-      <label class="field"><span data-artist-label>${creatorLabel(item.format)}</span><input data-field="artist" list="dl-artist" value="${esc(item.artist)}" placeholder="${isVideo ? 'Director / Studio' : creatorLabel(item.format)}"></label>
+      <label class="field" data-creator>${creatorHTML(item)}</label>
       <label class="field"><span>Format</span><select data-field="format">${options(FORMATS, item.format)}</select></label>
       <label class="field"><span>Year</span><input data-field="year" inputmode="numeric" maxlength="4" value="${item.year ?? ''}" placeholder="—"></label>
     </div>
@@ -743,6 +775,7 @@ function bindDetail(root, id) {
     }
     const field = e.target.dataset.field;
     if (!field) return;
+    if (e.target.selectedOptions?.[0]?.hasAttribute('data-type-console')) { typeConsole(e.target, id); return; }
     let value = e.target.value;
     if (field === 'year') {
       value = value.replace(/\D/g, '').slice(0, 4);
@@ -753,7 +786,7 @@ function bindDetail(root, id) {
     if (copy) store.updateCopy(id, copy.dataset.copy, { [field]: value }); else store.update(id, { [field]: value });
     if (field === 'format') { // label "Artist" vs "Director" and the placeholder art change
       const item = store.get(id);
-      detail.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
+      refreshCreator(detail, item);
       if (!item.hasArtwork) refreshKit(true); // the placeholder has the format's shape
       lookUpPressing(id);
       refreshTracks(id);
@@ -2813,7 +2846,7 @@ function refreshForms() {
       const value = String((copy ? copies.get(copy.dataset.copy) : item)?.[el.dataset.field] ?? '');
       if (el !== document.activeElement && el.value !== value) el.value = value;
     }
-    d.querySelector('[data-artist-label]').textContent = creatorLabel(item.format);
+    refreshCreator(d, item);
     for (const b of d.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', item[b.dataset.toggle]);
     d.querySelector('[data-toggle="isFavorite"]').innerHTML = `${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite`;
     for (const b of d.querySelectorAll('[data-star]')) {

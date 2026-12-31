@@ -75,6 +75,21 @@ export function consoleNamed(text) {
   return null;
 }
 
+const MAKERS = [['Nintendo', /nintendo|^nes$|game ?(boy|cube)|wii|virtual boy/i], ['PlayStation', /playstation|psp/i], ['Xbox', /xbox/i],
+  ['Sega', /sega/i], ['Atari', /atari/i], ['More', /./]];
+
+/**
+ * What a console can be picked from, as [[heading, names]]: first those in the collection, spelled as they are there, then
+ * the usual ones it doesn't have yet. `current` is always among them, so that a list never changes what an item says.
+ */
+export function consoleChoices(own, current = '') {
+  const yours = current && !own.includes(current) ? [...own, current].sort((a, b) => a.localeCompare(b)) : own;
+  const have = new Set(yours.map((name) => consoleNamed(name) ?? name.trim().toUpperCase()));
+  const groups = new Map([['Your Consoles', yours], ...MAKERS.map(([maker]) => [maker, []])]);
+  for (const name of [...consoleNames, 'PC']) if (!have.has(name)) groups.get(MAKERS.find(([, names]) => names.test(name))[0]).push(name);
+  return [...groups].filter(([, names]) => names.length);
+}
+
 /** Your own spelling of a console when you already have games for it: "Gamecube" rather than "GameCube". */
 export function ownConsole(name, items) {
   const uses = new Map();

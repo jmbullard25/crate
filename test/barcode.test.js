@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 globalThis.matchMedia ??= () => ({ matches: false });
-const { barcodeDigits, barcodeKey, fromDiscogs, ownConsole, parseProduct, tidyBarcode, validBarcode } = await import('../web/js/barcode.js');
+const { barcodeDigits, barcodeKey, consoleChoices, fromDiscogs, ownConsole, parseProduct, tidyBarcode, validBarcode } = await import('../web/js/barcode.js');
 
 test('numbers', () => {
   assert.equal(barcodeDigits('04252614', 'UPCE'), '042100005264');
@@ -43,4 +43,15 @@ test('Discogs', () => {
   const m = fromDiscogs({ id: 7, title: 'Prince (2) - 1999 - Live', year: '1982', country: 'US', format: ['Vinyl', 'LP'], label: 'Warner', catno: 'none', genre: ['Rock'], style: [] });
   assert.deepEqual(m.fields, { title: '1999 - Live', artist: 'Prince', format: 'vinyl', year: 1982, label: 'Warner', catalogNumber: '', discogsID: 7 });
   assert.equal(m.detail, 'Vinyl, LP · US · 1982 · Warner · none');
+});
+
+test('a console is picked from your own names first, then the usual ones you don’t have', () => {
+  const own = ['Nintendo Game Boy', 'Nintendo 64', 'NES/Famicom', 'PC'].sort();
+  const choices = new Map(consoleChoices(own, 'NES/Famicom'));
+  assert.deepEqual(choices.get('Your Consoles'), own);
+  const rest = [...choices].slice(1).flatMap(([, names]) => names);
+  for (const name of ['NES', 'Game Boy', 'Nintendo 64', 'PC']) assert.ok(!rest.includes(name), name);
+  assert.ok(choices.get('Nintendo').includes('Game Boy Color') && choices.get('Sega').includes('Sega 32X') && choices.get('More').includes('3DO'));
+  assert.deepEqual(consoleChoices(['Gamecube'], 'gamecube')[0][1].toSorted(), ['Gamecube', 'gamecube'].toSorted(), 'an item keeps its own spelling');
+  assert.ok(!new Map(consoleChoices([])).has('Your Consoles'));
 });
