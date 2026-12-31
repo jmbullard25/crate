@@ -212,6 +212,7 @@ const heroOf = (title) => (/sonic/i.test(title) ? '#2f6fe0' : /kirby/i.test(titl
 /**
  * play: [game, where its screen is, from second, to second, its colors]; a screen that isn't level with the drawing has `inside` instead of a place.
  * lands: when something lands in it, and how hard. sway: what goes in rocks a touch until then. hums: from when a disc spins up.
+ * swap: a click takes the cartridge out and puts the next one in. It's how late the cartridge is in and the power still off.
  * wakes: [a light, from second]: it comes up, dips and stays. d: how long it all takes now.
  */
 const cart = (lands, wakes, d, more) => ({ lands: [[lands, 1]], sway: lands - 0.2, wakes, d, ...more });
@@ -220,13 +221,13 @@ const LIVELY = {
   switch2: { d: 5.8, lands: [[1.120, 0.6], [1.320, 0.6]], snap: [11, 0, 0], play: ['race', [61, 40, 118, 69], 2.950, 5.500], ring: [2.150, 2.750] },
   switch: { d: 5.2, lands: [[1.120, 0.8], [1.320, 0.8]], snap: [0, -22], play: ['hop', [60, 44, 120, 65], 2.300, 5] },
   wiiu: { d: 4.4, play: ['ship', [52.500, 74.200, 91, 52.300], 1.700, 4.200] },
-  gbc: { d: 5, lands: [[1.080, 0.8]], sway: 0.75, play: ['hop', [98.300, 22.300, 43.500, 38.600], 2.500, 4.800] },
-  gameBoy: { d: 5.2, lands: [[1.080, 0.8]], sway: 0.75, play: ['blocks', [97, 31, 45, 38], 2.650, 5, GREEN] },
-  gameBoyAdvance: { d: 4.9, lands: [[1.130, 0.8]], sway: 0.8, play: ['ship', [74, 47, 92, 61], 2.250, 4.700] },
+  gbc: { d: 5, swap: 1.400, lands: [[1.080, 0.8]], sway: 0.75, play: ['hop', [98.300, 22.300, 43.500, 38.600], 2.500, 4.800] },
+  gameBoy: { d: 5.2, swap: 1.200, lands: [[1.080, 0.8]], sway: 0.75, play: ['blocks', [97, 31, 45, 38], 2.650, 5, GREEN] },
+  gameBoyAdvance: { d: 4.9, swap: 1.350, lands: [[1.130, 0.8]], sway: 0.8, play: ['ship', [74, 47, 92, 61], 2.250, 4.700] },
   ds: { d: 4.9, lands: [[0.45, 0.6]], play: ['blocks', null, 2.250, 4.700] },
   ds3: { d: 5.3, lands: [[0.45, 0.6]], play: ['hop', null, 2.600, 5.100] },
   lynx: { d: 4.2, play: ['ship', [77, 43, 86, 52], 1.500, 4] },
-  gameGear: { d: 5.2, lands: [[1.040, 0.8]], sway: 0.75, play: ['race', [80, 45, 80, 54], 2.600, 5] },
+  gameGear: { d: 5.2, swap: 1.250, lands: [[1.040, 0.8]], sway: 0.75, play: ['race', [80, 45, 80, 54], 2.600, 5] },
   psp: { d: 4.9, lands: [[1.180, 0.6]], play: ['race', [69.900, 39.200, 99.900, 56.700], 2.350, 4.700] },
   vita: { d: 2.6 },
   virtualBoy: { d: 4.6, lands: [[1.080, 0.7]], sway: 0.75 },
@@ -246,6 +247,16 @@ for (const [kind, how] of Object.entries(LIVELY)) {
   const d = DRAWINGS[kind], { draw, pose } = d, [game, place, from, to, colors = COLORS] = how.play ?? [], G = GAMES[game];
   const picture = ([x, y, w, h]) => `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid slice" overflow="hidden"><g data-p="game" opacity="0">${G.draw(colors)}</g></svg>`;
   d.d = how.d;
+  if (how.swap) {
+    d.swap = how.swap;
+    /** After its show it plays on, round after round, each with a moment at the end. False once it's done. */
+    d.playOn = (p, seconds) => {
+      const round = to - from + 0.8;
+      if (seconds >= round * 6) return false;
+      (p[NOW]?.G ?? G).pose(p, clamp((seconds % round) / (to - from)));
+      return true;
+    };
+  }
   d.draw = (u) => {
     let s = draw(u);
     if (G) s = place ? s + picture(place) : s.replace('</svg>', `</svg>${picture(s.match(/<svg x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/).slice(1))}`);

@@ -139,6 +139,21 @@ export function gamesFor(item, items) {
   return covered.length ? covered : all;
 }
 
+/**
+ * The games that take turns in it: the ones above, and in a Game Boy Color all its others after those, since it plays both kinds.
+ * `first` is how many of them it can start with.
+ */
+export function turnsFor(item, items) {
+  const games = gamesFor(item, items), first = games.length;
+  if (drawnAs(item)?.kind !== 'gbc') return { games, first };
+  const plays = items.filter((i) => i.format === 'videoGame' && !i.isWishlist && ['Game Boy Color', 'Game Boy'].includes(consoleIn(i.artist)?.[0]) && !games.includes(i));
+  const covered = plays.filter((i) => i.hasArtwork);
+  return { games: [...games, ...(covered.length ? covered : plays)], first: first || plays.length };
+}
+
+/** Whether a click takes its game out and puts the next one in. */
+export const swapsGames = (item) => !!DRAWINGS[drawingOf(item)?.kind]?.swap;
+
 // ---------- On the page ----------
 
 const VARS = ['--c1', '--c2', '--see', '--k1', '--k2', '--k3'];
@@ -168,6 +183,7 @@ const WIDE = 240, HIGH = 150, INSET = 0.09; // the last one as in .drawn img
 /**
  * What makeKit in media.js returns, for a drawing. It comes off its tile whole, and pose(out) plays the show: `seconds` long, and just
  * as well backward. `tile` is the shape of the tile. insert(game, src) puts a game's cover, or else its name, on what goes in.
+ * `swap`, if it has one, is how far along the show the game is in and the power still off: from there it can come out for the next one.
  */
 export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   const d = DRAWINGS[drawn.kind], h = Math.floor(Math.min(height, width * HIGH / WIDE)), w = Math.round(h * WIDE / HIGH);
@@ -180,14 +196,23 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   // How it sat on its tile: that part of it, as large as fits.
   const [cx, cy, cw, ch] = d.crop, room = 1 - 2 * INSET, small = Math.min(room * h * tile / cw, room * h / ch);
   const from = { k: small / (w / WIDE), x: h * tile / 2 - (cx + cw / 2) * small, y: h / 2 - (cy + ch / 2) * small };
-  let at = 0;
+  let at = 0, frame = 0;
+  const playOn = () => {
+    if (!d.playOn || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const since = performance.now(), next = (now) => { frame = d.playOn(parts, Math.max(0, now - since) / 1000) ? requestAnimationFrame(next) : 0; if (!frame) d.pose(parts, at); };
+    frame = requestAnimationFrame(next);
+  };
   const label = svg.querySelector('[data-game]'), size = Number(label?.getAttribute('font-size'));
-  const kit = { el, cover, w, h, ar: w / h, src: true, total: w, item, pieces: 1, seconds: d.d, turn() {}, showBack() {}, forget() {}, paint: () => Promise.resolve(), painted: Promise.resolve() };
+  const kit = { el, cover, w, h, ar: w / h, src: true, total: w, item, pieces: 1, seconds: d.d, swap: d.swap && d.swap / d.d, turn() {}, showBack() {}, forget() { cancelAnimationFrame(frame); }, paint: () => Promise.resolve(), painted: Promise.resolve() };
   kit.pose = (all, open) => {
     svg.style.transform = open === 1 ? '' : `translate(${from.x * (1 - open)}px, ${from.y * (1 - open)}px) scale(${from.k + (1 - from.k) * open})`;
     cover.style.opacity = Math.max(0, Math.min(1, 1.15 - open * 1.4));
     const t = Math.max(0, Math.min(1, all)) * d.d;
-    if (t !== at) { at = t; d.pose(parts, t); }
+    if (t === at) return;
+    cancelAnimationFrame(frame);
+    at = t;
+    d.pose(parts, t);
+    if (t === d.d) playOn();
   };
   kit.insert = (game, src) => {
     if (!label) return;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { consoleNames } from '../web/js/barcode.js';
 import { DRAWINGS } from '../web/js/lively.js';
-import { AS_PHOTO, drawingOf, drawnAs, drawnConsoles, gamesFor, hardwareColors } from '../web/js/hardware.js';
+import { AS_PHOTO, drawingOf, drawnAs, drawnConsoles, gamesFor, hardwareColors, swapsGames, turnsFor } from '../web/js/hardware.js';
 import { newItem } from '../web/js/model.js';
 
 const thing = (title, artist = '', more = {}) => newItem({ format: 'gameHardware', title, artist, hasArtwork: true, ...more });
@@ -103,4 +103,15 @@ test('the screen shows the game that goes in', () => {
     ['Mario Golf', 'start'], ['Metroid II: Return of Samus', 'start'], ['Pokémon Trading Card Game', 'start']]) assert.ok(show('gameBoy', title).parts[`g-${part}`], title);
   assert.match(show('gbc', 'Tom & <Jerry>').svg, /Tom &#38; &#60;Jerry&#62;/);
   assert.match(show('gbc', 'Mario Golf', 'blob:a').svg, /<image [^>]*href="blob:a"/);
+});
+
+test('a click on a Game Boy puts the next game in', () => {
+  const game = (title, artist) => newItem({ format: 'videoGame', title, artist, hasArtwork: true });
+  const items = [game('Dr. Mario', 'Nintendo Game Boy'), game('Pokémon Blue', 'Nintendo Game Boy'), game('Super Mario Bros. Deluxe', 'Nintendo Game Boy Color'), game('Metroid', 'NES')];
+  const turns = (...of) => { const { games, first } = turnsFor(thing(...of), items); return [first, ...games.map((i) => i.title)]; };
+  assert.deepEqual(turns('Game Boy Color [Pokemon Special Edition]', 'Nintendo Game Boy Color'), [1, 'Pokémon Blue', 'Dr. Mario', 'Super Mario Bros. Deluxe']);
+  assert.deepEqual(turns('Game Boy Color, Teal', 'Nintendo Game Boy Color'), [1, 'Super Mario Bros. Deluxe', 'Dr. Mario', 'Pokémon Blue']);
+  assert.deepEqual(turns('Nintendo Game Boy', 'Nintendo Game Boy'), [2, 'Dr. Mario', 'Pokémon Blue']);
+  assert.ok(swapsGames(thing('Game Boy Advance', 'Nintendo Game Boy Advance')) && !swapsGames(thing('NES Console', 'NES')));
+  for (const [kind, d] of Object.entries(DRAWINGS)) assert.ok(!d.swap || (d.swap < d.d && d.playOn), kind);
 });
