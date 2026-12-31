@@ -1701,9 +1701,16 @@ const lift = {
   moving: false,
   waiting: [], // work held back until it stops, see settled
 };
+
+const CLOSE_AT = 0.45; // how far down a sheet has to be when let go to close, as a part of its height
+
+/** How much of the medium the finger has pushed back in: all of it by the point where letting go closes the item. */
+const tucked = () => (sheet.open && lift.drag.value > 0 ? Math.min(1, lift.drag.value / ($('sheet').offsetHeight * CLOSE_AT)) : 0);
+const poseKit = () => lift.kit?.pose((lift.out.value / 1000) * (1 - tucked()), sheet.spring.value / 1000);
+
 lift.drag.onUpdate = () => { if (sheet.mode === 'lift') applySheet(sheet.spring.value); };
 lift.out.onUpdate = (v) => {
-  lift.kit?.pose(v / 1000, sheet.spring.value / 1000);
+  poseKit();
   if (!sheet.open && v < 500) putBack();
 };
 lift.out.onRest = () => arrived();
@@ -1838,7 +1845,7 @@ function applyLift(v) {
     const cover = kit.el.firstElementChild;
     if (cover.style.width !== width) cover.style.width = width;
   }
-  kit?.pose(lift.out.value / 1000, p);
+  poseKit();
   if (!sheet.open && v < 3 && sheet.spring.target === 0 && sheet.spring.raf) { sheet.spring.set(0); sheet.spring.onRest?.(0); return; } // less than a pixel to go
   if (sheet.open && lift.wanted && p > 0.74 && lift.out.target !== 1000) slideOut(true);
 }
@@ -1946,6 +1953,12 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
 
 function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced = false } = {}) {
   if (!sheet.open && !(immediate && !$('layer').hidden)) return;
+  if (sheet.mode === 'lift') { // from here on the medium goes in by itself, from where the finger left it and as fast
+    const speed = lift.drag.value > 0 && velocity > 0 ? velocity / ($('sheet').offsetHeight * CLOSE_AT) : 0;
+    const out = lift.out.value * (1 - tucked());
+    if (speed) lift.out.velocity = -Math.min(speed * lift.out.value, out * 20); // no faster than it can stop
+    lift.out.value = out;
+  }
   sheet.open = false;
   const finish = () => {
     sheet.spring.onRest = null;
@@ -2022,7 +2035,7 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
   const release = () => {
     const velocity = tracker.velocity();
     const projected = pulled().value + project(velocity);
-    if (projected > height() * 0.45 && velocity > -100) {
+    if (projected > height() * CLOSE_AT && velocity > -100) {
       closeSheet({ velocity });
       haptic();
     } else {

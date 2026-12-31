@@ -1,6 +1,6 @@
 // Offline support: app files are cached so Crate opens without a connection.
 // Bump VERSION whenever app files change so devices pick up the update.
-const VERSION = 'crate-v50';
+const VERSION = 'crate-v51';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/model.js', 'js/store.js', 'js/db.js', 'js/sync.js', 'js/io.js', 'js/spring.js', 'js/icons.js', 'js/covers.js', 'js/tracks.js', 'js/barcode.js', 'js/scanner.js', 'js/steam.js', 'js/value.js', 'js/duplicates.js', 'js/media.js', 'js/paint.js', 'js/vinyl.js', 'js/vinylphoto.js',
