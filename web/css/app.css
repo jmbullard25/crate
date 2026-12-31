@@ -884,6 +884,12 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 
 /* Pick a console or accessory */
 [data-adding][hidden], .gear[hidden] { display: none; }
+.sheet-body:has(> .gear) { position: relative; overflow-x: hidden; }
+.sheet-body > .leaving { position: absolute; z-index: 2; left: 50%; pointer-events: none; }
+.sheet.resizing { background: none; box-shadow: none; }
+.resizing .gear:not(.leaving) .gear-head { background: none; }
+.sheet-bed { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--bg-grouped); box-shadow: var(--shadow-sheet); transform-origin: bottom; }
+@media (min-width: 760px) { .sheet-bed { transform-origin: center; } .sheet.wide:has(.gear:not([hidden])) { height: min(760px, calc(100dvh - 80px)); } }
 .gear { padding: 0 18px 22px; }
 .gear-head { border-radius: 14px 14px 0 0; position: sticky; top: 0; z-index: 1; margin: 0 -18px; padding-bottom: 10px; background: var(--bg-grouped); }
 .gear-head .search { width: auto; margin: 4px 18px 0; height: 36px; }
