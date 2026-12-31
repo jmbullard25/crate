@@ -1,7 +1,7 @@
 // Finding what's listed twice, and making one item of it. Only suggests: whoever owns the things decides.
 import { consoleNamed } from './barcode.js';
 import { joinExtras } from './extras.js';
-import { copiesOf, CONDITIONS, dlcList, extraCopies, FORMAT_KEYS, FORMATS, isDigital, kindOf, quantity, SORTS, withCopy } from './model.js';
+import { copiesOf, CONDITIONS, dlcList, extraCopies, FORMAT_KEYS, FORMATS, isDigital, kindOf, originalityText, quantity, SORTS, withCopy } from './model.js';
 
 /** A name without what people write differently: capitals, accents, punctuation, "&", and a leading "The". */
 export function nameKey(text) {
@@ -90,6 +90,8 @@ export function mergeOf(group, { single = false } = {}) {
   next.dlc = joined([keep, ...others].flatMap(dlcList), '\n');
   if (single) {
     for (const f of ['condition', 'sleeveCondition']) next[f] = first((i) => i[f] !== 'unknown')?.[f] ?? 'unknown';
+    const noted = first((i) => i.originality);
+    if (noted) Object.assign(next, { originality: noted.originality, mods: noted.mods });
     next.location = first((i) => i.location)?.location ?? '';
     next.notes = joined([keep, ...others].map((i) => i.notes), '\n\n');
     next.pricePaid = first((i) => i.pricePaid != null)?.pricePaid ?? null;
@@ -115,4 +117,4 @@ export function alreadyHere(typed, items) {
 }
 
 /** What tells one listing from another: '1977 · Warner Bros. · NM · Den'. */
-export const describe = (i) => [i.year, i.label, i.catalogNumber, ...new Set(copiesOf(i).flatMap((c) => [CONDITIONS[c.condition].short, c.location]))].filter(Boolean).join(' · ');
+export const describe = (i) => [i.year, i.label, i.catalogNumber, ...new Set(copiesOf(i).flatMap((c) => [CONDITIONS[c.condition].short, originalityText(i.format, c), c.location]))].filter(Boolean).join(' · ');

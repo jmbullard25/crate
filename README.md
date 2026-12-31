@@ -47,6 +47,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Vinyl color | Every record in the sleeve slides out, as many as Discogs lists (set the number under **Color** if that's wrong). It has the color Discogs lists for your pressing, looked up the first time you open it (needs a Discogs token, see Discogs Covers). **Color** in its details corrects it by hand: a pattern with up to four colors of any shade, see-through or not, or **Use a Photo of the Record** to draw it from one of your pressing's photos on Discogs or one you took. The part of the photo with the record is kept with the item, also in backups |
 | Cartridge color | Game cartridges and cards have their console's usual color, or the one a well-known game came in (such as a yellow Donkey Kong 64). **Color** in the game's details changes it: any shade, see-through or not |
 | Consoles & accessories | Hardware is drawn instead of shown as a photo: every console in Crate's list, plus about 45 controllers and accessories, from the NES Zapper and Atari joystick to the DualSense. Open one and it comes to life, such as the NES door taking a cartridge, which is one of your own games with its cover. Tap to put it away or play it again. The color comes from the title, and **Look** in its details changes it or shows **Your Photo** instead, which is always kept. Models and accessories without a drawing of their own keep their photo |
+| Original or modified | Consoles and accessories have **Originality** beside their condition (web app only): **All Original** or **Modified**, with a list of what was changed, such as an LCD screen. Each copy has its own. The list view shows it, the search finds it (try “modified” or “LCD”), and it's in the spreadsheet export and the insurance list |
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
@@ -158,3 +159,7 @@ Stored in `~/Library/Application Support/Crate/` (File → Show Library in Finde
 - `Artwork/` — one JPEG per item
 
 Back up that folder and you've backed up everything. Set `CRATE_LIBRARY_DIR` to point the app at a different folder.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The barcode reader in `web/vendor/zxing-wasm/` keeps its own MIT license.

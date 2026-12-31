@@ -415,6 +415,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .row .txt { flex: 1; min-width: 0; }
 .row .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .s { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.table .orig-inline { display: block; font-size: 12px; font-weight: 400; line-height: 1.2; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .row .badge { font-size: 12px; color: var(--text-3); }
 
 /* Empty states */
@@ -465,23 +466,39 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .kit-cover .slot, .kit-cover .art { width: 100%; height: 100%; aspect-ratio: auto; }
 .kit-cover .art { box-shadow: var(--shadow-lift); border-radius: var(--corner); }
 .kit-cover .fmt { zoom: var(--grow, 1); }
-.kit-back { z-index: 1; --corner: calc(8px * var(--round, 1)); visibility: hidden; border-radius: var(--corner); background: color-mix(in srgb, var(--tint) 14%, #e9e4da); box-shadow: var(--shadow-lift); }
+.kit-back { z-index: 1; --corner: calc(8px * var(--round, 1)); visibility: hidden; border-radius: var(--corner); background: var(--case, color-mix(in srgb, var(--tint) 14%, #e9e4da)); box-shadow: var(--shadow-lift); }
+.kit:not(.paper) .kit-back div:empty { box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 0 0 0 5px rgba(0,0,0,.12), inset 0 0 44px rgba(0,0,0,.2); }
 .kit-back div, .kit-back img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .kit-back.seen, .kit-side.seen, .spinning .kit-shadow { visibility: visible; }
 .kit-cover.away, .kit-side, .kit-shadow { visibility: hidden; }
 /* Turning over, see solid() in media.js. The shadow stays on the ground, so it's a piece of its own then. */
 .spinning .kit-cover .art, .spinning .kit-back { box-shadow: none; }
 .kit-shadow { transform-origin: 0 50%; border-radius: 8px; background: rgba(0,0,0,.12); box-shadow: var(--shadow-lift); }
-.kit-side { --folds: linear-gradient(to right, rgba(0,0,0,.38), rgba(0,0,0,.12) 30%, rgba(255,255,255,.12) 55%, rgba(0,0,0,.3)); height: 100%; border-radius: 1px; background: var(--folds) color-mix(in srgb, var(--tint) 40%, #cfc8bb); }
+.kit-side { --folds: linear-gradient(to right, rgba(0,0,0,.38), rgba(0,0,0,.12) 30%, rgba(255,255,255,.12) 55%, rgba(0,0,0,.3)); height: 100%; border-radius: 1px; background: var(--folds) var(--case, color-mix(in srgb, var(--tint) 40%, #cfc8bb)); }
 .kit-side.spine { z-index: 2; }
-.kit-side.paper { background: linear-gradient(to right, #cfc8bb 24%, #1c1a18 24% 76%, #e4ddd0 76%); }
+.paper .mouth { background: linear-gradient(to right, #cfc8bb 24%, #1c1a18 24% 76%, #e4ddd0 76%); }
 .kit-light { position: absolute; inset: 0; overflow: hidden; border-radius: var(--corner); pointer-events: none; visibility: hidden; }
 .spinning .kit-cover:not(.away) .kit-light, .spinning .kit-back.seen .kit-light { visibility: visible; }
 .kit-light i { position: absolute; inset: 0; opacity: 0; background: #000; }
 .kit-light i + i { background: linear-gradient(100deg, transparent 22%, rgba(255,255,255,.55) 46%, rgba(255,255,255,.7) 50%, rgba(255,255,255,.4) 56%, transparent 80%); }
-.turned .kit-medium > * { scale: -1 1; } /* seen from behind, so its print would be mirrored */
 .kit-medium, .boxed .kit-cover { will-change: transform; }
-.kit-medium > * { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+/* What slides out has two sides and edges, see place() in media.js. Each is a flat piece, seen when it faces you. */
+.kit-core, .kit-face, .kit-face > *, .kit-face > div > *, .kit-core > * { position: absolute; left: 0; top: 0; display: block; width: 100%; height: 100%; }
+.kit-core, .kit-edge, .kit-face, .kit-shade { visibility: hidden; }
+.kit-face.seen, .spinning .kit-edge.seen, .spinning .kit-core, .spinning .kit-face.seen .kit-shade { visibility: inherit; }
+.spinning .kit-face.back > div { scale: -1 1; } /* seen from behind, where it's the right way around */
+.kit-shade { opacity: 0; }
+.kit-core.round, .kit-core.round ~ .kit-face .kit-shade { border-radius: 50%; }
+.kit-core.round ~ .kit-face .kit-shade { background: #000; }
+.kit-core.round { --hole: 13%; background: radial-gradient(circle closest-side, transparent var(--hole), color-mix(in srgb, var(--shell) 70%, #000) calc(var(--hole) + 1%)); }
+.kit-core.round.lp { --hole: 2%; }
+.kit-core svg * { fill: color-mix(in srgb, var(--shell) 58%, #000); }
+.kit-edge { position: absolute; left: 0; top: 0; height: 100%; background: linear-gradient(to right, rgba(255,255,255,.14), transparent 12% 46%, rgba(0,0,0,.4) 48% 52%, rgba(255,255,255,.12) 54%, transparent 60% 86%, rgba(0,0,0,.25)) color-mix(in srgb, var(--shell) 74%, #000); }
+.kit-edge.axle { background: color-mix(in srgb, var(--shell) 58%, #000); }
+.kit .data { border-radius: 50%; -webkit-mask: radial-gradient(circle closest-side, transparent 12.5%, #000 13%); mask: radial-gradient(circle closest-side, transparent 12.5%, #000 13%); }
+.kit .data.silver { background: radial-gradient(circle closest-side, #dfe3e8 31%, #a9afb8 32% 35%, #cfd4db 36% 96%, #e8ebef 97%); }
+.kit .data.blue { background: radial-gradient(circle closest-side, #d5dbe6 31%, #5d6b8c 32% 35%, #8492b5 36% 96%, #cbd2e2 97%); }
+.kit .data.black { background: radial-gradient(circle closest-side, #2b2b33 31%, #0e0e12 32% 35%, #1b1b22 36% 96%, #3a3a44 97%); }
 .kit-medium svg { overflow: hidden; }
 .kit.hardware > svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; transform-origin: 0 0; }
 .field > .look-photo { flex: none; width: 64px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--bg-field); }
@@ -666,6 +683,8 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
   flex: 1; border: 0; background: none; outline: none; resize: vertical; min-height: 90px; padding: 12px 0; font-size: 15px;
 }
 .field.notes { align-items: stretch; }
+.field.mods > span { padding-top: 13px; }
+.field.mods textarea { min-height: 68px; }
 .tracks-title { display: flex; justify-content: space-between; gap: 10px; }
 .tracks-total { font-weight: 400; font-variant-numeric: tabular-nums; }
 .tracks { list-style: none; margin: 0; padding: 4px 0; font-size: 15px; line-height: 1.35; }
