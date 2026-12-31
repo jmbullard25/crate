@@ -7,7 +7,7 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
-import { canFold, guessInside, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, likeness, ownPictures, picturesOf, readExtras, withGatefold, withKind, withoutPicture, withPictures } from './extras.js';
+import { backOf, canFold, canTurn, guessInside, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, likeness, ownPictures, picturesOf, readExtras, withGatefold, withKind, withoutPicture, withPictures } from './extras.js';
 import { makeFold } from './gatefold.js';
 import { openViewer } from './viewer.js';
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
@@ -540,7 +540,8 @@ function refreshPlay(id, whole = false) {
 function stageHTML(item) {
   if (item.hasArtwork) return `<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>
     <button class="fold-hit" data-action="fold" aria-expanded="false" aria-label="Open the gatefold" hidden><span class="fold-tip">${icon('gatefold')}Open</span></button>
-    <button class="btn primary fold-add" data-action="add-inside" hidden>${icon('photo')}Add a Photo of the Inside</button>`;
+    <button class="btn primary fold-add" data-action="add-inside" hidden>${icon('photo')}Add a Photo of the Inside</button>
+    <button class="btn primary back-add" data-action="add-back" aria-label="Add a photo of the back" hidden>${icon('photo')}Add Photo</button>`;
   return `<button class="stage-hit" data-action="artwork" aria-label="Choose your own image"></button>
     <span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
     <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`;
@@ -933,14 +934,16 @@ function bindDetail(root, id) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
       store.update(id, { vinylColor: withRecordColor(item, vinylDisc, '') });
+    } else if (t.dataset.action === 'slide' && turned()) {
+      turnOver(1);
     } else if (t.dataset.action === 'slide') {
       if (lift.opened) openFold(false); else slideOut(!lift.wanted);
       t.setAttribute('aria-pressed', lift.wanted);
     } else if (t.dataset.action === 'fold') {
       openFold(!lift.opened);
       haptic();
-    } else if (t.dataset.action === 'add-inside' || t.dataset.action === 'add-extras') {
-      pickExtras(id, t.dataset.action === 'add-inside');
+    } else if (['add-inside', 'add-back', 'add-extras'].includes(t.dataset.action)) {
+      pickExtras(id, { 'add-inside': 'both', 'add-back': 'back' }[t.dataset.action]);
     } else if (t.dataset.picture) {
       showPictures(id, Number(t.dataset.picture));
     } else if (t.dataset.action === 'gatefold') {
@@ -1069,6 +1072,7 @@ function refreshExtras() {
   }
   for (const img of section.querySelectorAll('img[data-own]:not([src])')) pictureURL({ id: img.dataset.own }).then((url) => { img.src = url; }, () => {});
   refreshFold();
+  refreshBack();
 }
 
 /** Asks Discogs which photos it has of this pressing, and looks for the inside of a gatefold among them. */
@@ -1110,14 +1114,14 @@ async function looksLikeCover(item, photo) {
   return likeness(await gray(cover), await gray(await (await fetch(await pictureURL(photo))).blob(), true)) > 0.6;
 }
 
-function pickExtras(id, inside) {
-  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: !inside });
-  input.addEventListener('change', () => addPictures(id, [...input.files], inside));
+function pickExtras(id, kind) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: !kind });
+  input.addEventListener('change', () => addPictures(id, [...input.files], kind));
   input.click();
 }
 
-/** Keeps your own pictures with an item. `inside` is one that shows an open gatefold. */
-async function addPictures(id, files, inside = false) {
+/** Keeps your own pictures with an item. `kind` is what they show, when that's known. */
+async function addPictures(id, files, kind = '') {
   const added = [];
   let failed = 0;
   for (const file of files) {
@@ -1134,8 +1138,8 @@ async function addPictures(id, files, inside = false) {
   const games = kindOf(item.format) === 'game';
   let next = { ...item, ...withPictures(item, added) };
   for (const p of added) {
-    const opens = inside || (isSpread(p) && isGatefold(next) && !readExtras(next).list.some((e) => KINDS[e.kind]?.inside));
-    next = { ...next, ...withKind(next, p, opens ? 'both' : games ? 'manual' : 'insert') };
+    const opens = !kind && (isSpread(p) && isGatefold(next) && !readExtras(next).list.some((e) => KINDS[e.kind]?.inside));
+    next = { ...next, ...withKind(next, p, kind || (opens ? 'both' : games ? 'manual' : 'insert')) };
   }
   await store.update(id, { extras: next.extras });
 }
@@ -1870,6 +1874,7 @@ const lift = {
   fold: null, // the cover as something that opens, see gatefold.js; only for a gatefold
   open: new Spring(0, { damping: 1, response: 0.55 }), // how far it's open
   opened: false, // whether it should be
+  turn: new Spring(0, { damping: 0.9, response: 0.5 }), // turned over: 1000 for every half turn, so even ones show the front
   moving: false,
   waiting: [], // work held back until it stops, see settled
 };
@@ -1878,7 +1883,11 @@ const CLOSE_AT = 0.45; // how far down a sheet has to be when let go to close, a
 
 /** How much of the medium the finger has pushed back in: all of it by the point where letting go closes the item. */
 const tucked = () => (sheet.open && lift.drag.value > 0 ? Math.min(1, lift.drag.value / ($('sheet').offsetHeight * CLOSE_AT)) : 0);
+const facing = () => Math.round(lift.turn.value / 2000) * 2000; // the front that's nearest
+const turnShown = () => facing() + (lift.turn.value - facing()) * (1 - tucked());
 const poseKit = () => {
+  lift.kit?.turn(turnShown() / 1000);
+  stage()?.classList.toggle('turning', turnShown() % 2000 !== 0);
   lift.kit?.pose((lift.out.value / 1000) * (1 - tucked()), sheet.spring.value / 1000);
   lift.fold?.pose((lift.open.value / 1000) * (1 - tucked()));
 };
@@ -1886,16 +1895,18 @@ const poseKit = () => {
 lift.drag.onUpdate = () => { if (sheet.mode === 'lift') applySheet(sheet.spring.value); };
 lift.out.onUpdate = (v) => {
   poseKit();
-  if (!sheet.open && v < 500 && lift.open.value < 300) putBack();
+  if (!sheet.open) putBack();
   if (sheet.open && lift.opened && v < 200 && lift.open.target !== 1000) lift.open.to(1000, { damping: 1, response: 0.6 });
 };
 lift.open.onUpdate = (v) => {
   poseKit();
-  if (!sheet.open) { if (v < 300 && lift.out.value < 500) putBack(); return; }
+  if (!sheet.open) { putBack(); return; }
   if (!lift.opened && v < 150 && lift.open.target === 0 && lift.out.target !== 1000) slideOut(true);
 };
 lift.open.onRest = () => { if (lift.fold && lift.opened) placeFoldHit(); };
 lift.out.onRest = () => arrived();
+lift.turn.onUpdate = () => { poseKit(); if (!sheet.open) putBack(); };
+lift.turn.onRest = (v) => { lift.turn.value = lift.turn.target = v - facing(); };
 
 /** Resolves once nothing is moving. Redrawing the page part-way would drop frames. */
 const settled = () => (lift.moving ? new Promise((resolve) => { lift.waiting.push(resolve); }) : Promise.resolve());
@@ -1955,6 +1966,7 @@ function buildKit() {
   lift.key = kitKey(item);
   lift.fold = null;
   refreshFold();
+  refreshBack();
   if (lift.from) lift.kit.el.style.setProperty('--grow', Math.max(1, lift.kit.h / lift.from.h));
   before?.forget();
   if (before) before.el.replaceWith(lift.kit.el); else at.prepend(lift.kit.el);
@@ -2003,7 +2015,7 @@ function placeFoldHit() {
   const at = stage(), hit = at?.querySelector('.fold-hit');
   if (!hit || !lift.kit) return;
   const { fold, kit, opened } = lift;
-  hit.hidden = !fold;
+  hit.hidden = !fold || turned();
   at.querySelector('.fold-add').hidden = !(fold?.empty && opened);
   if (!fold) return;
   const { x, y } = restingPlace(), r = opened ? fold.spread : { x: 0, y: 0, w: kit.w, h: kit.h };
@@ -2011,6 +2023,40 @@ function placeFoldHit() {
   hit.classList.toggle('open', opened);
   hit.setAttribute('aria-expanded', opened);
   hit.setAttribute('aria-label', opened ? 'Close the gatefold' : 'Open the gatefold');
+}
+
+const turned = () => Math.round(lift.turn.target / 1000) % 2 !== 0;
+
+/** Turns it over, to the left (-1) or the right (1). */
+function turnOver(way, velocity) {
+  lift.turn.to((Math.round(lift.turn.target / 1000) + way) * 1000, { velocity, damping: 0.9, response: 0.5 });
+  placeTurn();
+}
+
+/** Puts the right picture on the back. */
+function refreshBack() {
+  const { kit } = lift, item = sheet.mode === 'lift' && kit && store.get(lift.id);
+  if (!item || !canTurn(item)) return;
+  const p = backOf(picturesOf(item, photosOf(item)), kit.ar), key = p?.id ?? p?.path ?? '';
+  if (kit.back !== key) {
+    kit.back = key;
+    if (!p) kit.showBack(null);
+    else pictureURL(p).then(async (src) => { // ahead of time, like the inside
+      await Object.assign(new Image(), { src }).decode();
+      if (kit.back === key) kit.showBack(src);
+    }).catch(() => {});
+  }
+  placeTurn();
+}
+
+/** What the stage offers on this side. */
+function placeTurn() {
+  const at = stage(), add = at?.querySelector('.back-add'), { kit } = lift;
+  if (!add || !kit) return;
+  add.hidden = !turned() || !!kit.back || photoLookups.get(store.get(lift.id)?.discogsID) === 'busy';
+  add.style.left = `${restingPlace().x + kit.total - kit.w / 2}px`;
+  at.querySelector('.stage-hit').setAttribute('aria-label', turned() ? 'Turn to the front' : 'What’s inside');
+  placeFoldHit();
 }
 
 /** What's inside goes in first, then the cover opens; and the other way around. */
@@ -2059,8 +2105,9 @@ function slideOut(out) {
   lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: lift.kit?.pieces > 1 ? 0.64 : 0.5 } : { damping: 1, response: 0.3 });
 }
 
-/** The way back, once the medium is nearly inside. */
+/** The way back, once the medium is nearly inside and the cover nearly closed and facing you. */
 function putBack() {
+  if (lift.out.value >= 500 || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
   if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.36 : 0.22 });
 }
 
@@ -2080,7 +2127,7 @@ function applyLift(v) {
     // It opens out from the shelf's crop to the whole cover along the way.
     const uncrop = ease(shown / 0.8);
     const width = `${Math.round(kit.h * ((from.w / from.h) * (1 - uncrop) + kit.ar * uncrop))}px`;
-    const cover = kit.el.firstElementChild;
+    const { cover } = kit;
     if (cover.style.width !== width) cover.style.width = width;
   }
   poseKit();
@@ -2099,6 +2146,8 @@ function endLift() {
   lift.drag.value = 0;
   lift.open.stop();
   lift.open.value = lift.open.target = lift.open.velocity = 0;
+  lift.turn.stop();
+  lift.turn.value = lift.turn.target = lift.turn.velocity = 0;
   lift.fold = null;
   lift.opened = false;
   hideLiftSource();
@@ -2199,6 +2248,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     const speed = lift.drag.value > 0 && velocity > 0 ? velocity / ($('sheet').offsetHeight * CLOSE_AT) : 0;
     const out = lift.out.value * (1 - tucked());
     if (speed) lift.out.velocity = -Math.min(speed * lift.out.value, out * 20); // no faster than it can stop
+    lift.turn.value = turnShown();
     lift.out.value = out;
     lift.open.value *= 1 - tucked();
   }
@@ -2225,8 +2275,9 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     hideLiftSource();
     lift.wanted = lift.opened = false;
     if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.26 });
+    if (lift.turn.value !== facing()) lift.turn.to(facing(), { damping: 1, response: 0.3 });
     if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
-    else { lift.out.to(0, { damping: 1, response: 0.2 }); if (lift.open.value < 300) putBack(); }
+    else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
   else sheet.spring.to(0, { damping: 1, response: 0.22 });
 }
@@ -2329,7 +2380,7 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
     const t = e.touches[0];
     const can = e.touches.length === 1 && sheet.open && sheet.mode === 'lift' && isNarrow() && body.scrollTop <= 0
       && !e.target.closest('.sheet-head, .photo-frame, input[type="range"]') // these are dragged themselves
-      && e.target !== document.activeElement && !(e.target.scrollTop > 0); // a field you're typing in, or notes that scroll
+      && !(e.target === document.activeElement && e.target.matches('input, textarea, select')) && !(e.target.scrollTop > 0); // a field you're typing in, or notes that scroll
     touch = can ? { id: t.identifier, x: t.clientX, y: t.clientY } : null;
     // If the page is redrawn meanwhile, what was touched is gone from it and only hears of the end itself.
     if (can) for (const type of ['touchend', 'touchcancel']) e.target.addEventListener(type, letGo, { once: true });
@@ -2345,6 +2396,64 @@ $('sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]
   };
   body.addEventListener('scroll', listen, { passive: true });
   listen();
+})();
+
+// Swipe an opened cover left or right, or drag it with the mouse, to turn it over.
+(() => {
+  const body = $('sheet-body'), tracker = new VelocityTracker();
+  let start = null, turning = false, ended = 0;
+  const perPixel = () => 1000 / (lift.kit.total * 0.85);
+  const able = () => sheet.open && sheet.mode === 'lift' && lift.kit && !lift.moving && !lift.opened && !lift.open.value && canTurn(store.get(lift.id) ?? {});
+
+  body.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) { if (turning) end(e, true); start = null; return; }
+    if (e.button || !e.target.closest('.stage') || e.target.closest('.photo-frame, input, select, .btn') || !able()) return;
+    start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  body.addEventListener('pointermove', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    if (!turning) {
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dy) >= Math.abs(dx) || !able()) { start = null; return; } // that's scrolling, or pulling the page down
+      turning = true;
+      start = { ...start, x: e.clientX, value: lift.turn.value, side: Math.round(lift.turn.target / 1000) };
+      lift.turn.stop(); // grab it mid-turn
+      tracker.reset();
+      body.setPointerCapture(e.pointerId);
+    }
+    tracker.add(e.clientX);
+    // One turn at a time.
+    lift.turn.set(Math.max((start.side - 1) * 1000, Math.min((start.side + 1) * 1000, start.value + (e.clientX - start.x) * perPixel())));
+  });
+  const end = (e, cancelled) => {
+    if (!start || (!cancelled && e.pointerId !== start.id)) return;
+    const { side, value } = start, was = turning;
+    start = null;
+    turning = false;
+    if (!was || !lift.kit || !sheet.open) return;
+    ended = performance.now();
+    if (!cancelled) tracker.add(e.clientX);
+    const velocity = cancelled ? 0 : tracker.velocity() * perPixel();
+    // How far the finger took it, and would have; so quick swipes each count, also while it's still turning.
+    const gone = (lift.turn.value - value) / 1000, going = gone + project(velocity) * 0.0005;
+    const way = cancelled || Math.abs(going) < 0.25 || going * gone < 0 ? 0 : Math.sign(going);
+    lift.turn.target = side * 1000;
+    turnOver(way, Math.max(-6000, Math.min(6000, velocity)));
+    if (way) haptic();
+  };
+  body.addEventListener('pointerup', (e) => end(e, false));
+  body.addEventListener('pointercancel', (e) => end(e, true));
+  // Letting go of the mouse isn't a click.
+  body.addEventListener('click', (e) => { if (performance.now() - ended < 60 && e.detail) { e.stopPropagation(); e.preventDefault(); } }, true);
+  body.addEventListener('keydown', (e) => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!way || !e.target.closest('.stage-hit, .fold-hit') || !able()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    turnOver(way);
+    stage().querySelector('.stage-hit').focus({ preventScroll: true }); // the gatefold's button isn't there on the back
+  });
 })();
 
 // ============ Add item ============

@@ -165,6 +165,7 @@ function pieces(item, medium, ar) {
 /**
  * A cover with its medium behind it, as large as fits. `cover` is the cover's HTML, `src` its picture (or null), `ar` its shape.
  * pose(out, open) moves the medium: `out` 0 is inside, 1 is out; `open` is how far the item has come from the shelf.
+ * turn(n) turns all of it over, n half turns. showBack(src) sets what's on the back; without a picture that's plain.
  */
 export function makeKit(item, { cover, src, ar, width, height }) {
   const of = { item, src, tint: FORMATS[item.format].tint };
@@ -175,11 +176,11 @@ export function makeKit(item, { cover, src, ar, width, height }) {
   el.className = `kit${boxed ? ' boxed' : ''}`;
   const size = (sw, sh) => `width:${sw}px;height:${sh}px`;
   el.style.cssText = size(w, h);
-  el.innerHTML = `<div class="kit-cover">${cover}</div>${boxed ? `<div class="kit-carton" aria-hidden="true">${CARTON}</div>`
-    : inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)}">${p.html}</div>`).reverse().join('')}`; // the front one last, so it's on top
-  const front = el.firstElementChild, backs = [...el.children].slice(1).reverse();
+  el.innerHTML = `<div class="kit-turn" style="transform-origin:${span * h / 2}px 50%"><div class="kit-cover">${cover}</div><div class="kit-back" aria-hidden="true"></div>${boxed ? `<div class="kit-carton" aria-hidden="true">${CARTON}</div>`
+    : inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)}">${p.html}</div>`).reverse().join('')}</div>`; // the front one last, so it's on top
+  const plane = el.firstElementChild, [front, reverse, ...media] = plane.children, backs = media.reverse();
 
-  const kit = { el, w, h, ar, src, total: span * h, item, pieces: inside.length };
+  const kit = { el, cover: front, w, h, ar, src, total: span * h, item, pieces: inside.length };
   if (boxed) {
     // The box closes around the picture on its way over, then lets it out.
     kit.pose = (out, open) => {
@@ -198,6 +199,14 @@ export function makeKit(item, { cover, src, ar, width, height }) {
       if (p.roll) back.firstElementChild.style.transform = `rotate(${(out - 1) * 150 + n * 80}deg)`; // turned, so that two of a kind aren't the same
     });
   }
+
+  // It turns as one flat thing, so past the edge everything is mirrored; the styles for .turned undo that for each part.
+  kit.turn = (n) => {
+    const a = (((n % 2) + 2) % 2) * 180;
+    plane.style.transform = a ? `perspective(${Math.round(kit.total * 4)}px) rotateY(${a}deg)` : '';
+    el.classList.toggle('turned', a > 90 && a < 270);
+  };
+  kit.showBack = (picture) => { reverse.innerHTML = picture ? `<img alt="" decoding="sync" src="${picture}">` : ''; };
 
   const shown = inside.map(() => ({ latest: 0, url: null }));
   async function show(n, painted, photo) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { guessInside, insideOf, isGatefold, joinExtras, likeness, ownPictures, picturesOf, readExtras, withGatefold, withKind, withoutPicture, withPictures } from '../web/js/extras.js';
+import { backOf, guessInside, insideOf, isGatefold, joinExtras, likeness, ownPictures, picturesOf, readExtras, withGatefold, withKind, withoutPicture, withPictures } from '../web/js/extras.js';
 import { newItem } from '../web/js/model.js';
 
 const lp = (fields = {}) => newItem({ format: 'vinyl', ...fields });
@@ -50,4 +50,12 @@ test('likeness', () => {
   assert.ok(likeness([1, 2, 3, 9], [2, 4, 6, 18]) > 0.99);
   assert.ok(likeness([1, 2, 3, 9], [9, 3, 2, 1]) < 0);
   assert.equal(likeness([1, 1], [1, 2]), 0);
+});
+
+test('the back is the labelled picture, or else the first of Discogs’ with the cover’s shape', () => {
+  const photo = (key, w, h, kind = '') => ({ key, w, h, kind });
+  assert.equal(backOf([photo('wide', 1200, 600), photo('second', 600, 590), photo('third', 600, 600)], 1).key, 'second');
+  assert.equal(backOf([photo('second', 600, 600), photo('named', 500, 600, 'back')], 1).key, 'named');
+  assert.equal(backOf([photo('second', 600, 600, 'insert'), photo('wide', 1200, 600)], 1), null);
+  assert.equal(backOf([{ id: 'MINE', w: 600, h: 600, kind: '' }], 1), null);
 });
