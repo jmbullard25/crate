@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newID, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasOriginality, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newID, newItem, ORIGINALITY, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -91,6 +91,8 @@ function countHTML(item, cls) {
   return n > 1 ? `<span class="${cls}"><span aria-hidden="true">×${n}</span><span class="visually-hidden">, ${n} copies</span></span>` : '';
 }
 
+/** 'Modified' or 'All Original', for hardware where that's noted. */
+const originalityOf = (item) => (hasOriginality(item.format) ? amongCopies(item, (c) => c.originality && ORIGINALITY[c.originality].name) : '');
 const conditionsOf = (item) => amongCopies(item, (c) => CONDITIONS[c.condition].short);
 
 function renderSidebar() {
@@ -219,7 +221,7 @@ function rowHTML(item) {
   return `<div class="row" role="option" data-id="${item.id}" aria-selected="${state.selection.has(item.id)}">
     ${artHTML(item, { small: true })}
     <div class="txt"><div class="t">${esc(displayTitle(item))}${item.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(item, 'qty-inline')}</div>
-    <div class="s">${esc([byValue() && money(valueOf(item)), item.artist, FORMATS[item.format].name, item.year, playTime(item)].filter(Boolean).join(' · '))}</div></div>
+    <div class="s">${esc([byValue() && money(valueOf(item)), item.artist, FORMATS[item.format].name, item.year, playTime(item), originalityOf(item)].filter(Boolean).join(' · '))}</div></div>
     ${cond ? `<span class="badge">${cond}</span>` : ''}
   </div>`;
 }
@@ -262,7 +264,7 @@ function tableHTML(groups) {
     const f = FORMATS[i.format];
     return `<tr data-id="${i.id}" aria-selected="${state.selection.has(i.id)}">
       <td>${artHTML(i, { small: true })}</td>
-      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(i, 'qty-inline')}</td>
+      <td class="t">${esc(displayTitle(i))}${i.isFavorite ? `<span class="heart-inline">${icon('heartFill')}</span>` : ''}${countHTML(i, 'qty-inline')}${originalityOf(i) ? `<span class="orig-inline">${originalityOf(i)}</span>` : ''}</td>
       <td>${esc(i.artist)}</td>
       <td><span class="fmt-cell" style="--tint:${f.tint}">${icon(f.icon)}${f.name}</span></td>
       <td>${i.year ?? ''}</td>
@@ -422,10 +424,18 @@ const addedHTML = (copy) => `<div class="field"><span>Added</span><span class="v
 function copyFieldsHTML(item, copy, n) {
   return `<label class="field"><span>Condition</span><select data-field="condition">${options(CONDITIONS, copy.condition)}</select></label>
       <label class="field"><span>Sleeve / Case</span><select data-field="sleeveCondition">${options(CONDITIONS, copy.sleeveCondition)}</select></label>
+      ${hasOriginality(item.format) ? originalityHTML(copy, n) : ''}
       <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(copy.location)}" placeholder="e.g. Living room"></label>
       ${addedHTML(copy)}
       ${moneyHTML(item, copy)}
       ${n ? notesHTML(copy, `Notes on copy ${n}`, 'Where you found it…') : ''}`;
+}
+
+/** What was changed only shows for something that's modified, but is kept when that's switched off and on. */
+const originalityHTML = (copy, n) => `<label class="field"><span>Originality</span><select data-field="originality">${options(ORIGINALITY, copy.originality)}</select></label>
+      <label class="field notes mods" data-mods ${copy.originality === 'modified' ? '' : 'hidden'}><span>Changed</span><textarea data-field="mods" rows="2" aria-label="What was changed${n ? ` on copy ${n}` : ''}" placeholder="One per line, e.g. LCD screen">${esc(copy.mods)}</textarea></label>`;
+function refreshMods(detail) {
+  for (const el of detail.querySelectorAll('[data-mods]')) el.hidden = el.closest('[data-copy]').querySelector('[data-field="originality"]').value !== 'modified';
 }
 
 const moneyField = (label, field, cents) => `<label class="field"><span>${label}</span><input data-money="${field}" inputmode="decimal" autocomplete="off" value="${esc(money(cents))}" placeholder="—"></label>`;
@@ -511,7 +521,7 @@ function refreshCopies(force = false) {
   section.innerHTML = copiesHTML(item);
   if (focused) (section.querySelector(`[data-action="${focused}"]:not(:disabled)`) ?? section.querySelector('[data-action="more-copies"]'))?.focus({ preventScroll: true });
 }
-const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
+const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : hasOriginality(item.format) ? 'hardware ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
 
 /** Hours played and DLC. Steam's own hours are only shown: the next update from Steam would replace an edit. */
 function playHTML(item) {
@@ -948,6 +958,7 @@ function bindDetail(root, id) {
       refreshPlay(id, true);
       showPhysical(detail, item);
     }
+    if (field === 'originality') refreshMods(detail);
     if (field === 'dlc') refreshPlay(id);
   });
   detail.addEventListener('change', (e) => { // back to the last time that made sense, written the usual way
@@ -3496,6 +3507,7 @@ function refreshForms() {
       const value = String((copy ? copies.get(copy.dataset.copy) : item)?.[el.dataset.field] ?? '');
       if (el !== document.activeElement && el.value !== value) el.value = value;
     }
+    refreshMods(d);
     refreshCreator(d, item);
     for (const b of d.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', item[b.dataset.toggle]);
     d.querySelector('[data-toggle="isFavorite"]').innerHTML = `${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite`;
