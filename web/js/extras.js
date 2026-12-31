@@ -103,6 +103,12 @@ export function picturesOf(item, photos = []) {
     ...list.filter((e) => e.from).map((e) => ({ ...e, path: `discogs/release/${e.from}/image/${e.n}` }))];
 }
 
+/** The shapes to keep room for while Discogs' photos are looked up: of those that are known, and at least three. */
+export function waitingFor(item) {
+  const shapes = readExtras(item).list.filter((e) => !e.id && !e.from).map((e) => (e.kind === 'both' ? 2 : 1));
+  return [...shapes, 1, 1, 1].slice(0, Math.max(3, shapes.length));
+}
+
 /** The pictures inside a gatefold: {both} or {left, right}, any of which may be missing. */
 export function insideOf(pictures) {
   const of = (kind) => pictures.find((p) => p.kind === kind);

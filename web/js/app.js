@@ -7,7 +7,7 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
-import { backOf, canFold, canTurn, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures } from './extras.js';
+import { backOf, canFold, canTurn, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures, waitingFor } from './extras.js';
 import { findSides, isSquare, RULES, SIZE } from './inside.js';
 import { makeFold } from './gatefold.js';
 import { openViewer } from './viewer.js';
@@ -1053,7 +1053,7 @@ function refreshDetailCover(id) {
 
 // ============ Inserts & extras ============
 
-const photoLookups = new Map(); // Discogs id -> 'busy' | 'failed' | what discogs.pictures says, for as long as Crate is open
+const photoLookups = new Map(); // Discogs id -> 'busy' | 'failed' | 'off' without a token | what discogs.pictures says, for as long as Crate is open
 const photosOf = (item) => photoLookups.get(item.discogsID)?.photos ?? [];
 const pictureURLs = new Map(); // id or path -> promise of an address
 
@@ -1077,16 +1077,21 @@ function pictureURL(p) {
 
 function extrasHTML(item) {
   if (!hasExtras(item)) return '';
-  const pictures = picturesOf(item, photosOf(item)), looking = photoLookups.get(item.discogsID) === 'busy';
+  const pictures = picturesOf(item, photosOf(item));
+  // Everything below stays where it is while Discogs is asked: the strip is there from the start, and stays if nothing is found.
+  const looking = item.discogsID && sync.connected && [undefined, 'busy'].includes(photoLookups.get(item.discogsID));
+  const wait = looking ? waitingFor(item).map((ar) => `<i class="extra-wait" style="--ar:${ar}" aria-hidden="true"></i>`).join('') : '';
   const add = (inside) => `<button class="${inside}" data-action="add-extras">${icon('plus')}Add Photos</button>`;
   const tiles = pictures.map((p, n) => `<button class="extra" data-picture="${n}" style="--ar:${Math.max(0.6, Math.min(2.1, p.w / p.h || 1)).toFixed(3)}" aria-label="${esc(kindName(p.kind) || `Picture ${n + 1}`)}">
     <span><img alt="" loading="lazy" referrerpolicy="no-referrer" ${p.id ? `data-own="${p.id}"` : p.from ? `data-path="${p.path}"` : `src="${esc(p.thumb)}"`}></span>${p.kind ? `<small>${kindName(p.kind)}</small>` : ''}</button>`).join('');
   const folds = canFold(item) && item.hasArtwork ? `<button class="btn toggle" data-action="gatefold" aria-pressed="${isGatefold(item)}">${icon('gatefold')}Gatefold</button>${readExtras(item).maybe && !isGatefold(item) ? '<small>Other pressings are. Is yours?</small>' : ''}` : '';
-  const strip = pictures.length || looking ? `<div class="extras">${tiles}${looking ? '<i class="extra-wait" aria-hidden="true"></i>'.repeat(3) : ''}${add('extra-add')}</div>` : '';
+  const strip = pictures.length || item.discogsID ? `<div class="extras">${tiles}${wait}${add('extra-add')}</div>` : '';
   return `<div class="group-title">Inserts & Extras</div>${strip}
     <div class="extras-foot">${strip ? '' : `<button class="btn" data-action="add-extras">${icon('plus')}Add Photos</button>`}${folds}
-      ${photosOf(item).length ? `<a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Data provided by Discogs.</a>` : ''}</div>`;
+      ${item.discogsID ? `<a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Data provided by Discogs.</a>` : ''}</div>`;
 }
+
+const pictureKey = (img) => img.dataset.own ?? img.dataset.path ?? img.getAttribute('src');
 
 /** Redraws the open item's pictures and its gatefold when they changed. */
 function refreshExtras() {
@@ -1096,7 +1101,9 @@ function refreshExtras() {
   const html = extrasHTML(item);
   if (section.shown !== html) {
     const left = section.querySelector('.extras')?.scrollLeft, had = section.contains(document.activeElement) ? Object.entries(document.activeElement.dataset)[0] : null;
+    const loaded = new Map([...section.querySelectorAll('.extra img')].map((img) => [pictureKey(img), img]));
     section.innerHTML = section.shown = html;
+    for (const img of section.querySelectorAll('.extra img')) if (loaded.has(pictureKey(img))) img.replaceWith(loaded.get(pictureKey(img))); // so they don't flash
     if (left) section.querySelector('.extras')?.scrollTo(left, 0);
     if (had) [...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1])?.focus({ preventScroll: true });
   }
@@ -1110,7 +1117,7 @@ async function lookUpPhotos(id) {
   const { discogsID } = store.get(id) ?? {};
   if (!discogsID || !hasExtras(store.get(id))) return;
   if (!photoLookups.get(discogsID)?.photos && photoLookups.get(discogsID) !== 'busy') {
-    if (!await discogs.connected()) return;
+    if (!await discogs.connected()) { photoLookups.set(discogsID, 'off'); refreshExtras(); return; }
     photoLookups.set(discogsID, 'busy');
     refreshExtras();
     const found = await discogs.pictures(discogsID).catch(() => 'failed');

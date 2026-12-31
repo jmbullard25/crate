@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backOf, insideOf, isGatefold, joinExtras, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures } from '../web/js/extras.js';
+import { backOf, insideOf, isGatefold, joinExtras, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures, waitingFor } from '../web/js/extras.js';
 import { newItem } from '../web/js/model.js';
 
 const lp = (fields = {}) => newItem({ format: 'vinyl', ...fields });
@@ -43,6 +43,12 @@ test('what Crate worked out is kept, replaced the next time, and gives way to wh
   assert.equal(readExtras(item).looked, 1);
   const closed = after(lp(), withGatefold(lp(), false));
   assert.deepEqual(readExtras(after(closed, withFound(closed, found))).list.map((e) => e.kind), ['back']);
+});
+
+test('room is kept for the pictures that are known, and at least three', () => {
+  assert.deepEqual(waitingFor(lp()), [1, 1, 1]);
+  const extras = JSON.stringify({ list: [{ id: 'A', kind: '' }, { key: 'a', kind: 'both' }, { key: 'b', kind: 'back' }, { key: 'c', kind: 'back', from: 5, n: 1 }] });
+  assert.deepEqual(waitingFor(lp({ extras })), [2, 1, 1]);
 });
 
 test('merging keeps the pictures of both', () => {
