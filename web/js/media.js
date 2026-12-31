@@ -1,4 +1,5 @@
 // What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens. See vinyl.js for the color of a record, and cart.js for that of a cartridge.
+import { dataSide, solidParts, thicknessOf } from './backs.js';
 import { cartColor, dyed, hasShell } from './cart.js';
 import { CARTRIDGES } from './cartridges.js';
 import { isGatefold } from './extras.js';
@@ -116,7 +117,11 @@ const MEDIA = {
 /** The drawing for an item, with a cartridge in its color. */
 function drawing(of) {
   const medium = mediumOf(of.item), one = MEDIA[medium]?.(of);
-  return one && hasShell(medium) ? { ...one, html: dyed(one.html, medium, cartColor(of.item, medium)) } : one;
+  if (!one) return one;
+  const thick = thicknessOf(medium);
+  if (!hasShell(medium)) return { ...one, thick, solid: solidParts(medium, one.html) };
+  const color = cartColor(of.item, medium), html = dyed(one.html, medium, color);
+  return { ...one, thick, html, solid: solidParts(medium, html, hexOf(color.color)) };
 }
 export const hasDrawing = (medium) => !!MEDIA[medium];
 const CARTON = `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><path d="M-50-50h200v200h-200z" fill="#c79a66"/><path d="M-50-50h200V7h-200z" fill="#b38553"/><path d="M43-50h14v80l-3.500-3-3.500 3-3.500-3-3.500 3z" fill="#e3c79b"/>
@@ -139,7 +144,25 @@ function pieces(item, medium, ar) {
   return records.map(({ inches }, n) => ({ ...one, inches, w: one.w * inches / largest, h: one.h * inches / largest, edge: one.edge - (records.length - 1 - n) * step }));
 }
 
+/** What slides out as a solid thing: two sides, the edges between them, and its outline at the far side, which fills the corners. */
+function mediumHTML({ html, solid, kind }, item) {
+  const face = (name, inner, shade) => `<div class="kit-face ${name}"><div>${inner}</div><span class="kit-shade">${shade}</span></div>`;
+  if (solid) return `<div class="kit-core">${solid.shape}</div><i class="kit-edge axle"></i>${solid.sides ? '<i class="kit-edge left"></i><i class="kit-edge right"></i>' : ''}${face('front', html, solid.shape)}${face('back', solid.back, solid.shape)}`;
+  const both = kind === 'vinyl' || kind === 'laserDisc'; // plays on both sides
+  return `<div class="kit-core round${kind === 'vinyl' ? ' lp' : ''}"></div><i class="kit-edge axle"></i>${face('front', html, '')}${face('back', both ? html : `<span class="data ${dataSide(item, kind)}"></span><i class="sheen cd"></i>`, '')}`;
+}
+
 const LIGHT = '<span class="kit-light" aria-hidden="true"><i></i><i></i></span>';
+
+/** The color of a picture along its left edge, or null. */
+function toneOf(img) {
+  try {
+    const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, Math.max(1, img.naturalWidth * 0.03), img.naturalHeight, 0, 0, 1, 1);
+    return `rgb(${g.getImageData(0, 0, 1, 1).data.slice(0, 3).join(' ')})`;
+  } catch { return null; }
+}
 
 /** How thick a closed one is, as a part of its height: roughly the real thing's, a little more for sleeves so that it shows at this size. */
 function thickness(item, inside) {
@@ -153,22 +176,30 @@ function thickness(item, inside) {
  * itself and hidden when it faces away, so nothing depends on 3D layers. `room` is what's free above and below it.
  * Returns turn and showBack, see makeKit.
  */
-function solid({ el, cover, w, h, total, item }, thick, room) {
+function solid({ el, cover, w, h, total, item, media }, thick, room) {
   const part = (name) => el.querySelector(name), spine = part('.spine'), mouth = part('.mouth'), reverse = part('.kit-back'), inner = part('.kit-in'), shadow = part('.kit-shadow');
   const axis = total / 2, t = Math.max(2, Math.round(thick * h)), far = total * 3.2, paper = ['vinyl', 'laserDisc'].includes(item.format);
   const closest = far * (1 - h / (h + 2 * room)); // any nearer, and it would stick out of the stage
-  cover.style.transformOrigin = inner.style.transformOrigin = `${axis}px 50%`;
+  cover.style.transformOrigin = `${axis}px 50%`;
   reverse.style.left = `${total - w}px`; // where it ends up, the right way around
   reverse.style.transformOrigin = `${w - axis}px 50%`;
   for (const side of [spine, mouth]) side.style.cssText = `width:${t}px;left:${axis - t / 2}px`;
-  mouth.classList.toggle('paper', paper);
+  el.classList.toggle('paper', paper);
+  for (const one of media) {
+    const get = (name) => one.el.querySelector(name), m = one.m = Math.max(2, Math.min(t - 1, Math.round(one.thick * one.w)));
+    Object.assign(one, { core: get('.kit-core'), axle: get('.axle'), left: get('.left'), right: get('.right'), front: get('.front'), back: get('.back') });
+    for (const edge of [one.axle, one.left, one.right]) if (edge) edge.style.width = `${m}px`;
+    for (const side of [one.left, one.right]) if (side) side.style.height = `${(1 - one.sides[0] - one.sides[1]) * 100}%`;
+  }
 
-  /** The sides are as the art is at its edge. */
+  /** The spine is as the art is at its edge. A case has that color all around, so that its back isn't blank without a picture. */
   function dress() {
-    const src = cover.querySelector('.art img')?.src;
-    if (!src || spine.src === src) return;
+    const img = cover.querySelector('.art img'), src = img?.src;
+    if (!src || spine.src === src || !img.naturalWidth) return;
     spine.src = src;
-    for (const side of paper ? [spine] : [spine, mouth]) Object.assign(side.style, { backgroundImage: `var(--folds), url("${src}")`, backgroundSize: `100% 100%, ${t * 40}px 100%`, backgroundPosition: `0 0, ${side === spine ? 'left' : 'right'} center` });
+    Object.assign(spine.style, { backgroundImage: `var(--folds), url("${src}")`, backgroundSize: `100% 100%, ${t * 40}px 100%`, backgroundPosition: '0 0, left center' });
+    const tone = !paper && toneOf(img);
+    if (tone) el.style.setProperty('--case', tone);
   }
 
   /** The light comes from the upper left: a side that turns away from it gets darker, and a reflection passes over it. */
@@ -179,7 +210,48 @@ function solid({ el, cover, w, h, total, item }, thick, room) {
     glare.style.transform = `translateX(${(Math.sign(a) * (off - 35) * 3).toFixed(1)}%)`;
   }
 
-  let last = 0;
+  let last = 0, base = '', eye = 0;
+  /** What slid out: at (x, y) from the cover's corner and `tilt` degrees on its way there. It turns around the same line as the cover. */
+  function place(one, x, y, tilt) {
+    const flat = `translate(${x}px, ${y}px)`, { m } = one;
+    if (!base) { // it lies flat, on either side
+      const back = last === 180;
+      one.el.style.transform = back ? `translateX(${total - 2 * x - one.w}px) ${flat}${tilt ? ` rotate(${-tilt}deg)` : ''}` : `${flat}${tilt ? ` rotate(${tilt}deg)` : ''}`;
+      if (one.at !== last) {
+        one.front.classList.toggle('seen', !back);
+        one.back.classList.toggle('seen', back);
+        one.front.style.transform = one.back.style.transform = '';
+        one.at = last;
+      }
+      return;
+    }
+    one.at = null;
+    one.el.style.transform = '';
+    const rad = last * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad), z = cos * (t - m) / 2, left = x - axis, right = left + one.w; // flush with the cover at rest
+    const set = (piece, tx, ty, tz, more = '') => {
+      piece.style.transformOrigin = `${axis}px ${h / 2}px`;
+      piece.style.transform = `${base} translate3d(${tx}px, ${ty}px, ${tz}px)${more}`;
+    };
+    const tilted = tilt ? ` translate(${one.w / 2 - axis}px, ${(one.h - h) / 2}px) rotate(${tilt}deg) translate(${axis - one.w / 2}px, ${(h - one.h) / 2}px)` : '';
+    const front = cos * eye > z + m / 2, back = cos * eye < z - m / 2, dim = (nx) => Math.max(0, Math.min(0.5, (1 - cos * nx + 0.5 * sin * nx) * 0.42)).toFixed(3);
+    one.front.classList.toggle('seen', front);
+    one.back.classList.toggle('seen', back);
+    if (front) { set(one.front, x, y, z + m / 2, tilted); one.front.lastElementChild.style.opacity = dim(1); }
+    if (back) { set(one.back, x, y, z - m / 2, tilted); one.back.lastElementChild.style.opacity = dim(-1); }
+    set(one.core, x, y, z - (cos > 0 ? m : -m) / 2, tilted);
+    // An edge stands upright on the line that everything turns around, and goes to its place from there.
+    const edge = (piece, at, way, top = y) => { piece.style.transformOrigin = `${m / 2}px ${h / 2}px`; piece.style.transform = `translateX(${axis - m / 2}px) ${base} translate3d(${at}px, ${top}px, ${z}px) rotateY(${way * 90}deg)`; };
+    const upright = !tilt, thin = upright && (one.solid || Math.abs(cos) < 0.12); // it would show in the hole of a disc
+    one.axle.classList.toggle('seen', thin);
+    if (thin) edge(one.axle, (left + right) / 2, sin > 0 ? -1 : 1);
+    if (!one.left) return;
+    const l = upright && -sin * eye < left, r = upright && -sin * eye > right;
+    one.left.classList.toggle('seen', l);
+    one.right.classList.toggle('seen', r);
+    if (l) edge(one.left, left, -1, y + one.sides[0] * one.h);
+    if (r) edge(one.right, right, 1, y + one.sides[0] * one.h);
+  }
+
   const turn = (n) => {
     const a = (((n % 2) + 2) % 2) * 180;
     if (a === last) return;
@@ -188,9 +260,9 @@ function solid({ el, cover, w, h, total, item }, thick, room) {
     el.classList.toggle('turned', turned);
     el.classList.toggle('spinning', !still);
     backsUp(turned);
+    base = '';
     if (still) {
       for (const one of [cover, reverse]) one.style.transform = '';
-      inner.style.transform = a ? 'rotateY(180deg)' : '';
       cover.classList.toggle('away', turned);
       reverse.classList.toggle('seen', turned);
       el.style.removeProperty('--round');
@@ -201,12 +273,12 @@ function solid({ el, cover, w, h, total, item }, thick, room) {
     dress();
     const rad = a * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad), up = Math.abs(sin), near = Math.min(total * 0.025, closest - axis) * up;
     // It comes a little towards you if there's room, tips slightly, and turns. At rest the side that faces you is where it is when flat.
-    const base = `perspective(${far}px) translateZ(${near - t / 2}px) rotateX(${(3 * up).toFixed(2)}deg) rotateY(${a.toFixed(2)}deg)`, eye = far - near + t / 2;
+    base = `perspective(${far}px) translateZ(${near - t / 2}px) rotateX(${(3 * up).toFixed(2)}deg) rotateY(${a.toFixed(2)}deg)`;
+    eye = far - near + t / 2;
     cover.style.transform = `${base} translateZ(${t / 2}px)`;
     reverse.style.transform = `${base} rotateY(180deg) translateZ(${t / 2}px)`;
     spine.style.transform = `${base} rotateY(-90deg) translateZ(${axis}px)`;
     mouth.style.transform = `${base} rotateY(90deg) translateZ(${w - axis}px)`;
-    inner.style.transform = `${base} translateZ(${cos * t / 2}px)`;
     // A side is seen when you are in front of it.
     cover.classList.toggle('away', cos * eye <= t / 2);
     reverse.classList.toggle('seen', -cos * eye > t / 2);
@@ -224,7 +296,7 @@ function solid({ el, cover, w, h, total, item }, thick, room) {
   };
   /** From behind, the furthest of several records is the nearest. */
   const backsUp = (turned) => [...inner.children].forEach((one, i, all) => { one.style.zIndex = turned ? all.length - i : ''; });
-  return { turn, showBack(picture) { reverse.firstElementChild.innerHTML = picture ? `<img alt="" decoding="sync" src="${picture}">` : ''; } };
+  return { turn, place, showBack(picture) { reverse.firstElementChild.innerHTML = picture ? `<img alt="" decoding="sync" src="${picture}">` : ''; } };
 }
 
 /**
@@ -241,12 +313,13 @@ export function makeKit(item, { cover, src, ar, width, height }) {
   el.className = `kit${boxed ? ' boxed' : ''}`;
   const size = (sw, sh) => `width:${sw}px;height:${sh}px`;
   el.style.cssText = size(w, h);
-  const media = inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)}">${p.html}</div>`).reverse().join(''); // the front one last, so it's on top
+  const media = inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)};--shell:${p.solid?.shell ?? (p.kind === 'vinyl' ? '#1b1b1d' : '#b9bec6')}">${mediumHTML(p, item)}</div>`).reverse().join(''); // the front one last, so it's on top
   el.innerHTML = boxed ? `<div class="kit-cover">${cover}</div><div class="kit-carton" aria-hidden="true">${CARTON}</div>`
     : `<i class="kit-shadow"></i><i class="kit-side mouth"></i><div class="kit-in">${media}</div><div class="kit-cover">${cover}${LIGHT}</div><div class="kit-back" aria-hidden="true"><div></div>${LIGHT}</div><i class="kit-side spine"></i>`;
   const front = el.querySelector('.kit-cover'), backs = [...el.querySelectorAll('.kit-medium, .kit-carton')].reverse();
 
   const kit = { el, cover: front, w, h, ar, src, total: span * h, item, pieces: inside.length };
+  kit.media = boxed ? [] : inside.map((p, n) => ({ el: backs[n], w: p.w * h, h: p.h * h, thick: p.thick, solid: !!p.solid, sides: p.solid?.sides }));
   if (boxed) {
     // The box closes around the picture on its way over, then lets it out.
     kit.pose = (out, open) => {
@@ -260,9 +333,8 @@ export function makeKit(item, { cover, src, ar, width, height }) {
       const out = all < 1 ? Math.max(0, (all - late) / (1 - late)) : 1 + (all - 1) * (1 + after * 0.6);
       const from = (w - p.w * h) / 2, to = w + (p.edge - p.w) * h;
       back.style.visibility = out < 0.01 ? 'hidden' : '';
-      const turn = p.turn ? ` rotate(${90 * (1 - ease((out - 0.5) / 0.45))}deg)` : '';
-      back.style.transform = `translate(${from + (to - from) * out}px, ${(h - p.h * h) / 2}px)${turn}`;
-      if (p.roll) back.firstElementChild.style.transform = `rotate(${(out - 1) * 150 + n * 80}deg)`; // turned, so that two of a kind aren't the same
+      kit.place(kit.media[n], from + (to - from) * out, (h - p.h * h) / 2, p.turn ? 90 * (1 - ease((out - 0.5) / 0.45)) : 0);
+      if (p.roll) for (const [side, way] of [['front', 1], ['back', -1]]) kit.media[n][side].firstElementChild.firstElementChild.style.transform = `rotate(${way * ((out - 1) * 150 + n * 80)}deg)`; // turned, so that two of a kind aren't the same
     });
   }
 
@@ -277,12 +349,15 @@ export function makeKit(item, { cover, src, ar, width, height }) {
   let drawn = inside[0]?.html;
   /** Draws a cartridge anew when its color or its picture changed. */
   function dye() {
-    const html = !boxed && drawing({ ...of, src: kit.src }).html;
+    const now = !boxed && drawing({ ...of, src: kit.src }), html = now?.html;
     if (!html || html === drawn) return;
     drawn = html;
-    const next = document.createElement('template');
-    next.innerHTML = html;
-    fadeIn(backs[0], next.content.firstElementChild);
+    backs[0].style.setProperty('--shell', now.solid.shell);
+    for (const [side, picture] of [['front', html], ['back', now.solid.back]]) {
+      const next = document.createElement('template');
+      next.innerHTML = picture;
+      fadeIn(kit.media[0][side].firstElementChild, next.content.firstElementChild);
+    }
   }
 
   // boxed ones don't turn
@@ -290,7 +365,7 @@ export function makeKit(item, { cover, src, ar, width, height }) {
 
   const shown = inside.map(() => ({ latest: 0, url: null }));
   async function show(n, painted, photo) {
-    const at = shown[n], mine = ++at.latest, first = backs[n].firstElementChild, blob = await painted;
+    const at = shown[n], mine = ++at.latest, sides = backs[n].querySelectorAll('.turn'), blob = await painted;
     if (!blob || mine !== at.latest) return; // a newer color is on its way
     const next = URL.createObjectURL(blob), img = new Image();
     img.className = 'disc';
@@ -299,7 +374,7 @@ export function makeKit(item, { cover, src, ar, width, height }) {
     await img.decode().catch(() => {});
     if (mine !== at.latest) { URL.revokeObjectURL(next); return; }
     backs[n].classList.toggle('from-photo', !!photo); // which has its own light
-    fadeIn(first, img);
+    for (const side of sides) fadeIn(side, side === sides[0] ? img : img.cloneNode());
     if (at.url) URL.revokeObjectURL(at.url);
     at.url = next;
   }
@@ -311,6 +386,7 @@ export function makeKit(item, { cover, src, ar, width, height }) {
     let queue = Promise.resolve();
     return Promise.all(inside.map((p, i) => {
       const color = trying && (n == null || n === i) ? trying : colors[i], { look, amount, photo, clear } = color ?? {};
+      if (color?.colors?.length) backs[i].style.setProperty('--shell', hexOf(color.colors[0])); // its edge
       const alpha = (c) => (c === 'Clear' ? 0.42 : clear ? 0.72 : 1);
       const job = { kind, tint: of.tint, single: p.inches === 7, color: color && { look, amount, colors: color.colors.map((c) => ({ hex: hexOf(c), alpha: alpha(c) })) } };
       const key = JSON.stringify([job, photo]);
