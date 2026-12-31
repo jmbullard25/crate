@@ -10,7 +10,7 @@ import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, valid
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
-import { discogsPrices, hasValue, inventory, money, parseMoney, priceable, priceLinks, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
+import { askedKey, discogsPrices, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
 // ============ State ============
 
@@ -452,6 +452,7 @@ async function suggestValue(id, copyID, button) {
   button.disabled = true;
   try {
     const prices = await discogsPrices(store.get(id).discogsID);
+    noteAsked(store.get(id), prices);
     const { condition } = copiesOf(store.get(id) ?? {}).find((c) => c.id === copyID) ?? {};
     if (prices[condition] == null) { toast(NO_PRICE); return; }
     const said = `${money(prices[condition])} for ${CONDITIONS[condition].short}`;
@@ -1195,8 +1196,8 @@ function select(id, { additive = false, range = false } = {}) {
   renderSelection();
 }
 
-/** The cover lifts off the shelf, grows and turns over; its back is the item's details. */
-function openDetail(id, { fly = true } = {}) {
+/** The cover lifts off the shelf, grows and turns over; its back is the item's details. `then` runs once they're closed. */
+function openDetail(id, { fly = true, then } = {}) {
   const item = store.get(id);
   if (!item) return;
   const before = JSON.stringify(item);
@@ -1205,14 +1206,16 @@ function openDetail(id, { fly = true } = {}) {
     html: `<div class="sheet-head"><span class="spacer"></span><h2>${esc(displayTitle(item))}</h2><button class="btn link-btn" data-close title="Done (Esc)">Done</button></div>${detailHTML(item)}`,
     bind: (body) => bindDetail(body, id),
     flip: { id, fly },
-    onClose: () => {
+    onClose: ({ replaced }) => {
       const now = store.get(id);
-      if (!now || JSON.stringify(now) === before) return;
-      // Re-sort/filter now that editing is finished.
-      renderCollection();
-      renderSidebar();
-      renderToolbar();
-      renderInspector();
+      if (now && JSON.stringify(now) !== before) {
+        // Re-sort/filter now that editing is finished.
+        renderCollection();
+        renderSidebar();
+        renderToolbar();
+        renderInspector();
+      }
+      if (!replaced) then?.();
     },
   });
 }
@@ -2286,11 +2289,29 @@ async function openDiscogs(origin) {
 
 // ============ Value ============
 
-function openValue(origin) {
+const WHY = {
+  condition: 'Set its condition, then look up its value',
+  lookup: 'Not looked up yet',
+  none: 'Discogs has no price for it. Enter a value yourself',
+  pressing: 'Not linked to a Discogs pressing. Enter a value yourself',
+};
+const NEEDS_SHOWN = 5;
+const asked = new Set(); // what Discogs had no price for, until the app is next opened
+
+function openValue(origin, { all = false } = {}) {
   const connected = sync.connected;
+  const needsHTML = () => {
+    const needs = connected ? needsAttention(store.items, asked) : [];
+    if (!needs.length) return '';
+    const shown = all || needs.length <= NEEDS_SHOWN + 1 ? needs : needs.slice(0, NEEDS_SHOWN);
+    return `<div class="group-title">Needs Attention</div>
+      <div class="group needs">${shown.map(({ item, why }) => `<button class="dupe" data-value="open" data-item="${esc(item.id)}">${artHTML(item, { small: true })}<span class="txt"><strong>${esc(displayTitle(item))}</strong>
+        ${item.artist ? `<span>${esc(item.artist)}</span>` : ''}<span class="why">${WHY[why]}</span></span>${icon('chevronDown')}</button>`).join('')}</div>
+      ${shown.length < needs.length ? `<div class="add-actions"><span class="added"></span><button class="btn" data-value="all">Show All ${needs.length.toLocaleString()}</button></div>` : ''}`;
+  };
   const draw = () => {
     const sums = worth(store.items), left = sums.copies - sums.valued;
-    const { graded, ungraded } = priceable(store.items);
+    const { graded } = priceable(store.items);
     const noted = pricedInNotes(store.items).length;
     const most = Math.max(1, ...sums.formats.map((f) => f.value));
     const rows = sums.formats.filter((f) => f.value || f.paid).map((f) => `<div class="bar-row" style="--tint:${FORMATS[f.format].tint}">
@@ -2300,12 +2321,13 @@ function openValue(origin) {
     return `${sums.valued ? `<div class="summary-big"><div class="n">${roughMoney(sums.value)}</div><div class="l">${left ? `for ${sums.valued.toLocaleString()} of ${plural(sums.copies, 'item')}` : `for ${plural(sums.copies, 'item')}`}${sums.paid ? `, ${roughMoney(sums.paid)} paid in all` : ''}</div></div>`
       : `<p class="sync-text">Open an item to enter what you paid and what it’s worth${connected ? ', or let Discogs suggest values for your records' : ''}. The totals show up here.</p>`}
       ${rows ? `<div class="group">${rows}</div>` : ''}
+      ${needsHTML()}
       ${noted ? `<div class="group-title">Prices in Your Notes</div>
         <p class="sync-text">${noted === 1 ? '1 item has a price in its notes' : `${noted.toLocaleString()} items have a price in their notes`}, such as “Price paid: 12.50”. Crate can fill in Price Paid from those. The notes stay as they are.</p>
         <div class="add-actions"><span class="added"></span><button class="btn" data-value="notes">Fill In Price Paid</button></div>` : ''}
-      ${connected && (graded.length || ungraded) ? `<div class="group-title">Values from Discogs</div>
-        <p class="sync-text">${graded.length ? `Looks up what Discogs suggests for ${plural(graded.length, 'record')}, by pressing and condition. Values you typed in stay.` : ''}${ungraded ? ` ${ungraded === 1 ? '1 record needs' : `${ungraded.toLocaleString()} records need`} a condition first.` : ''}</p>
-        ${graded.length ? '<div class="add-actions"><span class="added value-status" role="status"></span><button class="btn" data-value="discogs">Look Up Values</button></div>' : ''}` : ''}
+      ${connected && graded.length ? `<div class="group-title">Values from Discogs</div>
+        <p class="sync-text">Looks up what Discogs suggests for ${plural(graded.length, 'record')}, by pressing and condition. Values you typed in stay.</p>
+        <div class="add-actions"><span class="added value-status" role="status"></span><button class="btn" data-value="discogs">Look Up Values</button></div>` : ''}
       ${sums.valued || sums.paid ? `<div class="group-title">Insurance List</div>
         <p class="sync-text">Everything you own, with its condition, what you paid and what it’s worth. To keep it as a PDF, choose that in the print window.</p>
         <div class="add-actions"><span class="added"></span><button class="btn primary" data-value="print">Print or Save as PDF</button></div>` : ''}`;
@@ -2315,15 +2337,22 @@ function openValue(origin) {
     html: `<div class="sheet-head"><span class="spacer"></span><h2>Collection Value</h2><button class="btn link-btn" data-close>Done</button></div><div class="add worth">${draw()}</div>`,
     bind: (body) => {
       const root = body.querySelector('.worth');
+      const redraw = () => { root.innerHTML = draw(); observeArtwork(root); };
       root.addEventListener('click', async (e) => {
         const button = e.target.closest('[data-value]');
         const a = button?.dataset.value;
         if (a === 'print') printInventory();
+        if (a === 'open') openDetail(button.dataset.item, { fly: false, then: () => openValue(origin, { all }) });
+        if (a === 'all') {
+          all = true;
+          redraw();
+          root.querySelectorAll('.needs button')[NEEDS_SHOWN]?.focus({ preventScroll: true });
+        }
         if (a === 'notes') {
           const ids = new Set(pricedInNotes(store.items).map((i) => i.id));
           const n = await store.changeMany(ids, usePricesInNotes, `Filled in the price of ${plural(ids.size, 'item')}`);
-          root.innerHTML = draw();
-          toast(`Filled in the price of ${plural(n, 'item')}`, 'Undo', async () => { await undo(); if (root.isConnected) root.innerHTML = draw(); });
+          redraw();
+          toast(`Filled in the price of ${plural(n, 'item')}`, 'Undo', async () => { await undo(); if (root.isConnected) redraw(); });
         }
         if (a === 'discogs') {
           for (const b of root.querySelectorAll('[data-value]')) b.disabled = true; // redrawing would lose the progress
@@ -2331,18 +2360,22 @@ function openValue(origin) {
           const { found, none, trouble } = await lookUpValues((n, all) => { status.textContent = `${n.toLocaleString()} of ${all.toLocaleString()}…`; }, () => root.isConnected);
           const n = found.size ? await store.changeMany(new Set(found.keys()), (i) => usePrices(i, found.get(i.id)), `Set the value of ${plural(found.size, 'record')} from Discogs`) : 0;
           if (root.isConnected) {
-            root.innerHTML = draw();
+            redraw();
             const now = root.querySelector('.value-status');
             if (now) {
               now.classList.toggle('sync-error', !!trouble);
               now.textContent = trouble ?? (none ? `${none.toLocaleString()} had no suggestion${found.size ? '' : '. Discogs may want your seller settings filled in first'}` : 'Everything is up to date');
             }
           }
-          if (n) toast(`Set the value of ${plural(n, 'record')}`, 'Undo', async () => { await undo(); if (root.isConnected) root.innerHTML = draw(); });
+          if (n) toast(`Set the value of ${plural(n, 'record')}`, 'Undo', async () => { await undo(); if (root.isConnected) redraw(); });
         }
       });
     },
   });
+}
+
+function noteAsked(item, prices) {
+  for (const c of item ? copiesOf(item) : []) if (c.condition !== 'unknown') asked[prices[c.condition] == null ? 'add' : 'delete'](askedKey(item, c));
 }
 
 /** One by one, as Discogs allows about 60 a minute. What was found before trouble or closing the window still counts. */
@@ -2357,9 +2390,10 @@ async function lookUpValues(progress, wanted) {
       const prices = await discogsPrices(discogsID);
       misses = 0;
       const item = store.get(id);
+      noteAsked(item, prices);
       if (item && copiesOf(item).some((c) => prices[c.condition] != null)) found.set(id, prices); else none++;
     } catch (e) {
-      if (e.status === 404 && e.reason === 'Not on Discogs.') { none++; continue; }
+      if (e.status === 404 && e.reason === 'Not on Discogs.') { noteAsked(store.get(id), {}); none++; continue; }
       if ((e.status === 502 || e.status === 503) && ++misses < 4) { await new Promise((r) => setTimeout(r, 5000 * misses)); continue; }
       trouble = e.reason ?? 'Can’t reach the server.';
       break;

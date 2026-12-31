@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { arrangement, copiesOf, newItem, normalize, valueOf, withCopy, withoutCopy } from '../web/js/model.js';
 import { exportCSV, parseCollectionCSV } from '../web/js/io.js';
-import { parseMoney, priceable, pricedInNotes, priceInNotes, priceLinks, usePrices, usePricesInNotes, worth } from '../web/js/value.js';
+import { askedKey, needsAttention, parseMoney, priceable, pricedInNotes, priceInNotes, priceLinks, usePrices, usePricesInNotes, worth } from '../web/js/value.js';
 
 const two = () => {
   const item = newItem({ title: 'Rumours', format: 'vinyl', condition: 'nearMint', discogsID: 7, pricePaid: 1000, value: 2500 });
@@ -65,4 +65,17 @@ test('links to look a price up', () => {
   assert.deepEqual(words({ title: 'Game Boy Color', artist: 'Game Boy', format: 'gameHardware' }), ['Game Boy Color', 'Game Boy Color']);
   assert.deepEqual(words({ title: 'Alien', artist: 'Ridley Scott', format: 'vhs' }), ['Alien VHS']);
   assert.deepEqual(words({ title: '', format: 'dvd' }), []);
+});
+
+test('records that need attention, and why', () => {
+  const rec = (title, more) => newItem({ title, format: 'vinyl', discogsID: 1, condition: 'good', ...more });
+  const items = [rec('unlinked', { discogsID: null }), rec('new'), rec('ungraded', { condition: 'unknown' }), rec('wish', { isWishlist: true }), newItem({ title: 'game', format: 'videoGame' }), rec('typed', { value: 0, condition: 'unknown' })];
+  const list = (asked) => needsAttention(items, asked).map((n) => [n.item.title, n.why]);
+  assert.deepEqual(list(), [['ungraded', 'condition'], ['unlinked', 'pressing']]); // nothing looked up yet
+  items.push(rec('priced', { value: 500, valued: 'Discogs 2026-12-30' }));
+  assert.deepEqual(list(), [['ungraded', 'condition'], ['new', 'lookup'], ['unlinked', 'pressing']]);
+  const asked = new Set([askedKey(items[1], copiesOf(items[1])[0])]);
+  assert.deepEqual(list(asked)[1], ['new', 'none']);
+  items[1].condition = 'nearMint'; // another grade may have a price
+  assert.deepEqual(list(asked)[1], ['new', 'lookup']);
 });

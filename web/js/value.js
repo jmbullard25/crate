@@ -90,6 +90,30 @@ export function priceable(items) {
   return { graded, ungraded: known.length - graded.length };
 }
 
+/** A copy that Discogs was asked about, in the grade it had then: a new grade may well have a price. */
+export const askedKey = (item, copy) => `${item.id} ${copy.id} ${copy.condition}`;
+
+/**
+ * Owned records without a value, and what each needs: [{item, why}], where why is 'condition', 'pressing' (it isn't
+ * linked to Discogs), 'none' (Discogs has no price; `asked` has the keys) or 'lookup'. Until the first lookup, those
+ * that only need one are left out: that's all of them.
+ */
+export function needsAttention(items, asked = new Set()) {
+  const looked = asked.size > 0 || items.some((i) => copiesOf(i).some(fromDiscogs));
+  const list = [];
+  for (const item of items) {
+    const kind = kindOf(item.format);
+    if (item.isWishlist || !(kind === 'music' || (item.discogsID && kind !== 'game'))) continue;
+    const copies = copiesOf(item).filter((c) => c.value == null);
+    if (!copies.length) continue;
+    const why = !item.discogsID ? 'pressing' : copies.some((c) => c.condition === 'unknown') ? 'condition'
+      : copies.every((c) => asked.has(askedKey(item, c))) ? 'none' : 'lookup';
+    if (why !== 'lookup' || looked) list.push({ item, why });
+  }
+  const order = ['condition', 'lookup', 'none', 'pressing'];
+  return list.sort((a, b) => order.indexOf(a.why) - order.indexOf(b.why));
+}
+
 /** {mint: cents, nearMint: cents…} for a release. */
 export async function discogsPrices(id) {
   let found;
