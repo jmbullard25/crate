@@ -1,6 +1,6 @@
 // Consoles and accessories that are drawn instead of shown as a photo: which drawing an item gets, and how that comes to life.
 import { consoleIn } from './barcode.js';
-import { DRAWINGS } from './traced.js';
+import { DRAWINGS } from './lively.js';
 
 const KINDS = { // by a console's usual name
   'Nintendo Switch 2': 'switch2', 'Nintendo Switch': 'switch', 'Super Nintendo': 'snes', NES: 'nes', 'Super Famicom': 'superFamicom', Famicom: 'famicom', 'Nintendo 64': 'n64',

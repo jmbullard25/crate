@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { consoleNames } from '../web/js/barcode.js';
-import { DRAWINGS } from '../web/js/traced.js';
+import { DRAWINGS } from '../web/js/lively.js';
 import { AS_PHOTO, drawingOf, drawnAs, drawnConsoles, gamesFor, hardwareColors } from '../web/js/hardware.js';
 import { newItem } from '../web/js/model.js';
 
