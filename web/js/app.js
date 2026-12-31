@@ -1076,9 +1076,12 @@ function batchHTML(ids) {
 
 function bindBatch(root, ids) {
   const panel = root.querySelector('[data-batch]');
+  const changeAll = (change, message) => {
+    store.changeMany(ids, change, message).then((n) => { if (n) toast(message, 'Undo', undo); });
+  };
   panel.querySelector('[data-batch-field="format"]').addEventListener('change', (e) => {
-    store.updateMany(ids, (i) => { i.format = e.target.value; });
-    toast(`Changed format of ${plural(ids.size, 'item')}`);
+    const format = e.target.value; // now: updating redraws the panel
+    changeAll((i) => { i.format = format; }, `Changed format of ${plural(ids.size, 'item')}`);
   });
   const setsAll = (field, message) => {
     const input = panel.querySelector(`[data-batch-field="${field}"]`);
@@ -1086,8 +1089,7 @@ function bindBatch(root, ids) {
       const v = input.value.trim();
       if (!v) return;
       input.value = ''; // first: updating redraws the panel
-      store.updateMany(ids, (i) => { Object.assign(i, field === 'location' ? withCopyChanged(i, null, { location: v }) : { [field]: v }); });
-      toast(message(plural(ids.size, 'item'), v));
+      changeAll((i) => { Object.assign(i, field === 'location' ? withCopyChanged(i, null, { location: v }) : { [field]: v }); }, message(plural(ids.size, 'item'), v));
     };
     input?.addEventListener('change', apply);
     input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
@@ -1098,7 +1100,7 @@ function bindBatch(root, ids) {
     const a = e.target.closest('[data-batch-action]')?.dataset.batchAction;
     if (!a) return;
     const items = [...ids].map((id) => store.get(id)).filter(Boolean);
-    if (a === 'fav') { const on = !items.every((i) => i.isFavorite); store.updateMany(ids, (i) => { i.isFavorite = on; }); }
+    if (a === 'fav') { const on = !items.every((i) => i.isFavorite); changeAll((i) => { i.isFavorite = on; }, `${on ? 'Added' : 'Removed'} ${plural(ids.size, 'item')} ${on ? 'to' : 'from'} your favorites`); }
     if (a === 'own' || a === 'wish') { closeSheet(); moveItems(ids, a === 'wish'); if (state.selecting) exitSelecting(); }
     if (a === 'delete') { closeSheet(); deleteItems(ids); }
     if (a === 'covers') openCoverPicker(ids, e.target.closest('button'));

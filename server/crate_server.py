@@ -80,6 +80,8 @@ def clean(fields):
     for key, v in fields.items():
         if key in TEXT or key in ("format", "condition", "sleeveCondition"):
             ok = isinstance(v, str)
+            if ok:
+                v = v.encode("utf-8", "replace").decode()  # half a surrogate pair can't be stored
         elif key in ("year", "discogsID", "steamID"):
             ok = v is None or (type(v) is int and 0 < v < 2**53)
         elif key == "playMinutes":
@@ -702,6 +704,9 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def make_server(library, password, web, port, host=""):
+    # Requests run in threads, and Alpine gives those so little stack that deeply nested JSON would crash Python
+    # before it notices. With this much it raises RecursionError, which is answered like any other bad request.
+    threading.stack_size(16 * 1024 * 1024)
     credentials = b"Basic " + base64.b64encode(f"crate:{password}".encode())
     handler = type("CrateHandler", (Handler,), {"library": library, "discogs": Discogs(library.folder), "products": Products(), "steam": Steam(library.folder), "credentials": credentials, "web": str(web)})
     return ThreadingHTTPServer((host, port), handler)

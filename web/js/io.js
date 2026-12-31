@@ -66,6 +66,22 @@ const FORMAT_FOLDER = /^(records?|vinyls?|lps?|albums?|singles?|7"|10"|12"|45s?|
 // Same Discogs release added at the same second = same physical copy.
 const importKey = (i) => (i.discogsID ? `${i.discogsID}@${Math.floor(Date.parse(i.dateAdded) / 1000)}` : null);
 
+/**
+ * The rows of a Discogs collection that Crate doesn't have yet. Copies are told apart by when they were added, but one
+ * that was scanned or typed in here has a time of its own, so whatever is left over is matched by release alone.
+ */
+function newToCollection(rows, existing) {
+  const unmatched = new Map(); // release -> the import keys of the copies here
+  for (const i of existing) {
+    if (!i.discogsID || i.isWishlist) continue;
+    unmatched.set(i.discogsID, [...(unmatched.get(i.discogsID) ?? []), ...copiesOf(i).map((c) => importKey({ ...i, ...c }))]);
+  }
+  const take = (item, at) => { const have = unmatched.get(item.discogsID); if (!have || at(have) < 0) return false; have.splice(at(have), 1); return true; };
+  return rows
+    .filter((i) => !take(i, (have) => have.indexOf(importKey(i)))) // exact ones first, whatever the order of the rows
+    .filter((i) => !take(i, (have) => have.length - 1));
+}
+
 // ---------- iCollect Everything (Movies) ----------
 
 /** "Godfather, The" → "The Godfather" */
@@ -280,7 +296,7 @@ export function parseDiscogs(text, existing) {
   // they have no copy to tell apart, and one that's since been bought shouldn't come back as wanted.
   const isWantlist = header.includes('release_id') && !header.includes('CollectionFolder');
   const keyOf = isWantlist ? (i) => i.discogsID : importKey;
-  const seen = new Set(existing.map(keyOf).filter(Boolean));
+  const seen = new Set(isWantlist ? existing.map(keyOf).filter(Boolean) : []);
   const items = [];
   let skipped = 0;
 
@@ -322,7 +338,9 @@ export function parseDiscogs(text, existing) {
     if (key) seen.add(key);
     items.push(item);
   }
-  return { items, skipped };
+  if (isWantlist) return { items, skipped };
+  const fresh = newToCollection(items, existing);
+  return { items: fresh, skipped: skipped + items.length - fresh.length };
 }
 
 // ---------- CSV export ----------

@@ -97,6 +97,13 @@ class ServerTest(Base):
         self.assertEqual(self.call("GET", "/api/changes?since=x")[0], 400)
         self.assertEqual(self.pull()["items"], [])
 
+    def test_half_a_character_is_replaced(self):
+        item = self.push({"id": A, "set": {"title": "a\ud83d"}})[0]
+        self.assertEqual(item["data"]["title"], "a?")
+
+    def test_threads_have_room_for_nested_json(self):
+        self.assertGreaterEqual(threading.stack_size(), 16 * 1024 * 1024)
+
     def test_artwork(self):
         self.push({"id": A, "set": {}})
         self.assertEqual(self.call("PUT", f"/api/artwork/{A}", b"<html>")[0], 415)

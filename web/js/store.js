@@ -126,6 +126,23 @@ export const store = {
     await db.putItems(changed);
   },
 
+  /** The same, as one step to undo. Anything edited again since is left alone. */
+  async changeMany(ids, change, undoLabel) {
+    const before = new Map(this.items.filter((i) => ids.has(i.id)).map((i) => [i.id, { ...i }]));
+    await this.updateMany(before, change);
+    const after = new Map();
+    for (const [id, old] of before) {
+      const now = this.get(id);
+      const keys = now ? Object.keys(now).filter((k) => now[k] !== old[k]) : [];
+      if (keys.length) after.set(id, Object.fromEntries(keys.map((k) => [k, now[k]])));
+    }
+    if (!after.size) return 0;
+    pushUndo(undoLabel, () => this.updateMany(after, (i) => {
+      for (const [k, v] of Object.entries(after.get(i.id))) if (i[k] === v) i[k] = before.get(i.id)[k];
+    }));
+    return after.size;
+  },
+
   // ---------- Several copies of one item ----------
   // `open` means the item is open for editing: only that one is redrawn, as with any other edit there.
 
