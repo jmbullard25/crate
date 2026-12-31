@@ -2148,7 +2148,7 @@ const turned = () => Math.round(lift.turn.target / 1000) % 2 !== 0;
 
 /** Turns it over, to the left (-1) or the right (1). */
 function turnOver(way, velocity) {
-  lift.turn.to((Math.round(lift.turn.target / 1000) + way) * 1000, { velocity, damping: 0.9, response: 0.5 });
+  lift.turn.to((Math.round(lift.turn.target / 1000) + way) * 1000, { velocity, damping: 0.84, response: 0.62 });
   placeTurn();
 }
 
