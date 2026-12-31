@@ -17,6 +17,8 @@ test('names that are written differently', () => {
 test('finds what is listed twice', () => {
   assert.equal(count(lp(), lp({ title: 'rumours ', artist: '' })), 1);
   assert.equal(count(game(), game({ artist: 'Nintendo Entertainment System' })), 1);
+  assert.equal(count(game({ artist: 'NES/Famicom' }), game()), 1);
+  assert.equal(count(game({ artist: 'Xbox Series X/S' }), game({ artist: 'Xbox Series X' })), 1);
   assert.equal(count(lp({ discogsID: 5 }), lp({ discogsID: 5, title: 'Rumours (Reissue)' })), 1);
   assert.equal(count(lp({ barcode: '075992731324' }), lp({ barcode: '0075992731324' })), 1);
   assert.deepEqual(findDuplicates([lp(), lp(), lp()]).map((g) => g.length), [3]);
@@ -29,7 +31,8 @@ test('leaves alone what only looks the same', () => {
   assert.equal(count(lp(), lp({ format: 'cd' })), 0);
   assert.equal(count(lp(), lp({ isWishlist: true })), 0);
   assert.equal(count(lp({ title: '' }), lp({ title: '' })), 0);
-  assert.equal(count(game(), game({ artist: 'Game Boy' })), 0);
+  assert.equal(count(game(), game({ artist: 'Nintendo Game Boy' })), 0);
+  assert.equal(count(game({ artist: 'NES/Famicom' }), game({ artist: 'Nintendo Game Boy' })), 0);
   assert.equal(count(game({ artist: 'Atari 2600' }), game({ artist: 'Atari 7800' })), 0);
   // One with only a title can't tie two different ones together.
   assert.deepEqual(findDuplicates([lp({ artist: '' }), lp({ artist: 'A' }), lp({ artist: 'B' })]).map((g) => g.length), [2]);
