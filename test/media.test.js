@@ -5,7 +5,8 @@ import { FORMAT_KEYS, newItem, normalize } from '../web/js/model.js';
 import { consoleNamed, consoleNames } from '../web/js/barcode.js';
 import { discogs } from '../web/js/covers.js';
 import { sync } from '../web/js/sync.js';
-import { gameMedium, hasDrawing, kitKey, mediumOf, packVinylColor, readVinylColor, vinylColor, vinylColorName } from '../web/js/media.js';
+import { gameMedium, hasDrawing, kitKey, mediumOf } from '../web/js/media.js';
+import { changeVinylColor, colorName, packVinylColor, readVinylColor, vinylColor, vinylColorName } from '../web/js/vinyl.js';
 
 const named = (pressing) => vinylColorName(readVinylColor(pressing));
 
@@ -24,15 +25,38 @@ test('words about something else than the record leave it black', () => {
   }
 });
 
+test('what the records look like that say more than a color', () => {
+  for (const [text, name] of [
+    ['LP · Mercury Blue, 180g, Gatefold', 'Teal'], ['LP · Custard', 'Mustard'], ['LP · Smoky Clear, 180g', 'See-through Gray'], ['LP · Marbled', 'Cream & Gray Marbled'], ['LP · Magenta & Black Galaxy', 'Black & Hot Pink Smoke'],
+    ['LP · Clear W/ Red, Blue, & Yellow Splatter', 'Clear, Red, Blue & Yellow Splatter'], ['LP · Blue With Rainbow Spatter', 'Blue, Red, Cream & Dark Green Splatter'], ['LP · Clear w/ White Splatter ["Spilled Milk"]', 'Clear & White Splatter'],
+    ['LP · Translucent Red With Black Splatter', 'See-through Red & Black Splatter'], ['LP · Blue Color-In-Color, White', 'Blue & White Rings'],
+  ]) assert.equal(named(text), name, text);
+});
+
 test('a color set by hand wins, and nonsense is ignored', () => {
   const item = newItem({ format: 'vinyl', pressing: 'LP · Blue' });
-  assert.deepEqual([vinylColor(item).a, vinylColor(item).by], ['Blue', 'Discogs']);
-  item.vinylColor = packVinylColor({ look: 'Splatter', a: 'Red', b: 'Black' });
-  assert.equal(item.vinylColor, 'Splatter, Red, Black');
-  assert.deepEqual([vinylColorName(vinylColor(item)), vinylColor(item).by], ['Red & Black Splatter', 'you']);
-  assert.equal(packVinylColor({ look: 'Solid', a: 'Red', b: 'Black' }), 'Solid, Red');
-  assert.equal(vinylColor({ ...item, vinylColor: 'Plaid, Red' }).a, 'Blue');
+  assert.deepEqual([vinylColor(item).colors, vinylColor(item).by], [['Blue'], 'Discogs']);
+  item.vinylColor = packVinylColor({ look: 'Splatter', colors: ['Red', 'Black', '#12ab9f'], clear: true, amount: 'A Lot' });
+  assert.equal(item.vinylColor, 'Splatter, See-through, A Lot, Red, Black, #12ab9f');
+  assert.deepEqual(vinylColor(item), { look: 'Splatter', colors: ['Red', 'Black', '#12ab9f'], clear: true, amount: 'A Lot', by: 'you' });
+  assert.equal(vinylColorName(vinylColor(item)), 'See-through Red, Black & Turquoise Splatter');
+  assert.equal(colorName('#1c1c1c'), 'Black');
+  for (const nonsense of ['Plaid, Red', 'Solid', 'Solid, Reddish', 'Solid, #12', 'Photo, https://example.com/a.jpg', 'Photo']) assert.deepEqual(vinylColor({ ...item, vinylColor: nonsense }).colors, ['Blue'], nonsense);
   assert.deepEqual([normalize({}).pressing, normalize({}).vinylColor], ['', '']);
+});
+
+test('colors chosen in an earlier version still count', () => {
+  const by = (vinylColorText) => vinylColorName(vinylColor(newItem({ format: 'vinyl', vinylColor: vinylColorText })));
+  assert.deepEqual(['See-through, Red', 'Swirl, Red, White', 'Solid, Gold', 'Picture Disc, Black'].map(by), ['See-through Red', 'Red & White Swirl', 'Gold', 'Picture Disc']);
+});
+
+test('a pattern gets as many colors as it needs, and a photo is kept whole', () => {
+  const now = vinylColor(newItem({ format: 'vinyl', pressing: 'LP · White' }));
+  assert.equal(changeVinylColor(now, { look: 'Swirl' }), 'Swirl, White, Black');
+  assert.equal(changeVinylColor({ ...now, colors: ['Red', 'Blue'] }, { look: 'Solid' }), 'Solid, Red');
+  const photo = 'data:image/jpeg;base64,/9j/4AAQ+w==', kept = changeVinylColor(now, { look: 'Photo', photo });
+  assert.deepEqual([vinylColor({ vinylColor: kept, pressing: '' }).photo, vinylColorName(vinylColor({ vinylColor: kept, pressing: '' }))], [photo, 'From a Photo']);
+  assert.equal(changeVinylColor(vinylColor({ vinylColor: kept, pressing: '' }), { look: 'Solid' }), 'Solid, Black');
 });
 
 test('what a game comes on', () => {
