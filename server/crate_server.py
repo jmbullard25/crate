@@ -16,7 +16,7 @@ API (JSON; HTTP Basic auth, user "crate"):
   GET    /api/apple-music?album=ID     that album's songs
   GET / PUT / DELETE  /api/discogs     {"connected"}; PUT {"token"} checks and keeps a Discogs token (never sent back)
   GET    /api/discogs/release/ID          {"url", "images": [{"thumb", "type"}], "tracks": [{"position", "title", "duration", "artist"}],
-                                          "formats": [{"name", "text", "descriptions": []}]}
+                                          "formats": [{"name", "text", "qty", "descriptions": []}]}
   GET    /api/discogs/release/ID/image/N  the full-size image
   GET    /api/discogs/release/ID/prices   {"currency", "prices": {"mint": cents, "nearMint": cents, ...}}  what Discogs suggests for each grade
   GET    /api/discogs/collection           {"currency", "low", "median", "high", "records"}  what past sales say your Discogs collection is worth, in cents
@@ -325,7 +325,7 @@ class Discogs:
         return {"url": f"https://www.discogs.com/release/{id_}",
                 "images": [{"thumb": i.get("uri150") or i["uri"], "type": i.get("type", "")} for i in self._images(id_)[:8]],
                 "tracks": tracklist(self._release(id_).get("tracklist")),
-                "formats": [{**{k: str(f.get(k) or "") for k in ("name", "text")}, "descriptions": [str(d) for d in f.get("descriptions") or []]}
+                "formats": [{**{k: str(f.get(k) or "") for k in ("name", "text", "qty")}, "descriptions": [str(d) for d in f.get("descriptions") or []]}
                             for f in self._release(id_).get("formats") or [] if isinstance(f, dict)]}
 
     def barcode(self, code):

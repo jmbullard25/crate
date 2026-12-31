@@ -11,7 +11,7 @@ import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { ease, kitKey, makeKit } from './media.js';
-import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, MOST_COLORS, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName } from './vinyl.js';
+import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
@@ -543,9 +543,15 @@ function stageHTML(item) {
 
 const swatch = (color) => `<i class="swatch" style="--c:${hexOf(color)}"></i>`;
 let vinylPart = 0; // which of the open record's colors the swatches change
+let vinylDisc = null; // and which record in the sleeve; null for all
+const openVinyl = (item) => vinylColor(item, vinylDisc ?? 0);
 const vinylColors = ({ look, colors }) => (['Picture Disc', 'Photo'].includes(look) ? [] : hasMoreColors(look) ? colors : colors.slice(0, 1));
 
-const vinylNow = (now) => `${vinylColors(now).map(swatch).join('')}${vinylColorName(now)}`;
+function vinylNow(item) {
+  const all = vinylRecords(item), names = new Set(all.map(vinylColorName));
+  if (names.size > 1) return `${all.slice(0, 5).map((r) => vinylColors(r).slice(0, 1).map(swatch).join('')).join('')}${all.length} Records`;
+  return `${vinylColors(all[0]).map(swatch).join('')}${all.length > 1 ? `${all.length} × ` : ''}${vinylColorName(all[0])}`;
+}
 function vinylParts(now) {
   const colors = vinylColors(now), at = Math.min(vinylPart, colors.length - 1);
   if (!hasMoreColors(now.look)) return '';
@@ -555,11 +561,17 @@ function vinylParts(now) {
 }
 function vinylHTML(item) {
   if (item.format !== 'vinyl') return '';
-  const now = vinylColor(item), colors = vinylColors(now), chosen = colors[Math.min(vinylPart, colors.length - 1)];
+  const count = recordCount(item);
+  if (vinylDisc >= count || count === 1) vinylDisc = null;
+  const now = openVinyl(item), colors = vinylColors(now), chosen = colors[Math.min(vinylPart, colors.length - 1)];
   const choice = (key, value, on) => `<button class="btn toggle" data-vinyl-${key}="${value}" aria-pressed="${on}">${value}</button>`;
   return `<div class="group-title">Vinyl Color</div>
     <div class="group">
-      <details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${vinylNow(now)}</span>${icon('chevronDown')}</summary>
+      <details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${vinylNow(item)}</span>${icon('chevronDown')}</summary>
+        <div class="pick vinyl-count"><span>Records in the Sleeve</span><div class="stepper" role="group" aria-label="Records in the sleeve">
+          <button data-vinyl-count="-1" aria-label="One record less" ${count > 1 ? '' : 'disabled'}>${icon('minus')}</button><output aria-live="polite">${count}</output>
+          <button data-vinyl-count="1" aria-label="One record more" ${count < MOST_RECORDS ? '' : 'disabled'}>${icon('plus')}</button></div>
+          ${count > 1 ? `<div class="looks" role="group" aria-label="Which record to color">${['All', ...Array(count).keys()].map((n) => `<button class="btn toggle" data-vinyl-disc="${n}" aria-pressed="${n === (vinylDisc ?? 'All')}">${n === 'All' ? n : n + 1}</button>`).join('')}</div>` : ''}</div>
         <div class="pick"><span>Pattern</span><div class="looks" role="group" aria-label="Pattern">${VINYL_LOOKS.map((l) => choice('look', l, l === now.look)).join('')}</div></div>
         ${colors.length ? `<div class="pick"><span>${hasMoreColors(now.look) ? 'Colors' : 'Color'}</span>
           <div class="vinyl-parts" role="group" aria-label="Colors of the record">${vinylParts(now)}</div>
@@ -570,7 +582,7 @@ function vinylHTML(item) {
         <div class="pick" data-vinyl-photo><button class="btn" data-vinyl-photos>${icon('photo')}${now.look === 'Photo' ? 'Use Another Photo' : 'Use a Photo of the Record'}</button></div>
         ${now.by === 'you' ? `<div class="pick"><button class="btn link-btn" data-vinyl-reset>${item.pressing ? 'Use the Color from Discogs' : 'Back to Black'}</button></div>` : ''}
       </details>
-      ${item.pressing ? `<div class="field"><span>Discogs</span><span class="value">${esc(item.pressing)}</span></div>` : ''}
+      ${item.pressing ? `<div class="field"><span>Discogs</span><span class="value pressing">${esc(pressingText(item.pressing))}</span></div>` : ''}
     </div>`;
 }
 
@@ -584,8 +596,8 @@ function refreshVinyl() {
   if (section.shown === key) return;
   section.shown = key;
   if (section.mixing) { // drawing the color picker anew would close it
-    section.querySelector('.vinyl-pick .value').innerHTML = vinylNow(vinylColor(item));
-    section.querySelector('.vinyl-parts').innerHTML = vinylParts(vinylColor(item));
+    section.querySelector('.vinyl-pick .value').innerHTML = vinylNow(item);
+    section.querySelector('.vinyl-parts').innerHTML = vinylParts(openVinyl(item));
     section.querySelector('.swatches [aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     section.querySelector('.any-color').classList.add('on');
     section.querySelector('.any-color').style.setProperty('--c', section.querySelector('[data-vinyl-any]').value);
@@ -602,8 +614,9 @@ function refreshVinyl() {
 
 /** Does what a click on one of the choices says. Returns false for a click on something else. */
 function changeVinyl(item, data) {
-  let now = vinylColor(item);
-  if (now.look === 'Photo') now = vinylColor({ ...item, vinylColor: '' }); // back to what Discogs says, to go on from there
+  if (data.vinylCount) { store.update(item.id, { vinylColor: withRecordCount(item, recordCount(item) + Number(data.vinylCount)) }); return true; }
+  let now = openVinyl(item);
+  if (now.look === 'Photo') now = openVinyl({ ...item, vinylColor: '' }); // back to what Discogs says, to go on from there
   const colors = [...now.colors], at = Math.min(vinylPart, vinylColors(now).length - 1);
   let change;
   if (data.vinylLook) change = { look: data.vinylLook };
@@ -613,19 +626,19 @@ function changeVinyl(item, data) {
   else if ('vinylRemove' in data) { colors.splice(at, 1); vinylPart = Math.max(0, at - 1); change = { colors }; }
   else if ('vinylAdd' in data) { vinylPart = colors.push(['White', 'Black', 'Red', 'Blue', 'Yellow'].find((c) => !colors.includes(c))) - 1; change = { colors }; }
   else return false;
-  store.update(item.id, { vinylColor: changeVinylColor(now, change) });
+  store.update(item.id, { vinylColor: withRecordColor(item, vinylDisc, changeVinylColor(now, change)) });
   return true;
 }
 
 /** Lets you draw the record from a photo. The one beside the cover shows how it will look. */
 function openVinylPhoto(id, place) {
-  const before = place.cloneNode(true);
+  const before = place.cloneNode(true), disc = vinylDisc;
   const done = () => { tool.replaceWith(before); lift.kit?.paint(); before.querySelector('button').focus({ preventScroll: true }); };
   const tool = photoTool(store.get(id), {
-    onTry: (photo) => { if (lift.id === id) lift.kit?.paint(photo ? { look: 'Photo', photo, colors: ['Black'] } : undefined); },
+    onTry: (photo) => { if (lift.id === id) lift.kit?.paint(photo && { look: 'Photo', photo, colors: ['Black'] }, disc); },
     onUse: (photo) => {
       tool.replaceWith(before);
-      store.update(id, { vinylColor: changeVinylColor(vinylColor(store.get(id)), { look: 'Photo', photo }) });
+      store.update(id, { vinylColor: withRecordColor(store.get(id), disc, changeVinylColor(vinylColor(store.get(id)), { look: 'Photo', photo })) });
       const summary = document.querySelector('.vinyl-pick summary');
       summary.focus({ preventScroll: true });
       summary.style.scrollMarginTop = `${stage().getBoundingClientRect().bottom - $('sheet-body').getBoundingClientRect().top + 12}px`; // the record stays above it
@@ -640,12 +653,12 @@ const pressingLookups = new Set(); // ids asked about since Crate was opened
 /** Asks Discogs once what a record is pressed on, and keeps the answer with the item. */
 async function lookUpPressing(id) {
   const { format, discogsID, pressing } = store.get(id) ?? {};
-  if (format !== 'vinyl' || !discogsID || pressing || pressingLookups.has(id) || !await discogs.connected()) return;
+  if (format !== 'vinyl' || !discogsID || isCounted(pressing) || pressingLookups.has(id) || !await discogs.connected()) return;
   pressingLookups.add(id);
   try {
     const found = await discogs.pressing(discogsID);
     await settled();
-    if (store.get(id)?.discogsID === discogsID) await store.update(id, { pressing: found });
+    if (store.get(id)?.discogsID === discogsID && found !== store.get(id).pressing) await store.update(id, { pressing: found });
   } catch { pressingLookups.delete(id); } // next time it's opened
 }
 
@@ -655,7 +668,7 @@ async function lookUpPressings() {
   for (;;) {
     await pause(4); // Discogs allows 60 questions a minute, for everything in Crate together
     if (document.hidden || !$('layer').hidden) continue;
-    const next = store.items.find((i) => i.format === 'vinyl' && i.discogsID && !i.pressing && !pressingLookups.has(i.id));
+    const next = store.items.find((i) => i.format === 'vinyl' && i.discogsID && !isCounted(i.pressing) && !pressingLookups.has(i.id));
     if (!next || !await discogs.connected()) { await pause(60); continue; }
     await lookUpPressing(next.id);
     pressingLookups.add(next.id); // not again until Crate is opened anew
@@ -827,6 +840,7 @@ function bindDetail(root, id) {
   detail.addEventListener('toggle', (e) => { if (e.target.matches('.vinyl-pick')) stage()?.classList.toggle('stay', e.target.open); }, true); // the record stays in sight while you color it
 
   vinylPart = 0;
+  vinylDisc = null;
   let mixing = null;
   detail.addEventListener('input', (e) => {
     if ('vinylAny' in e.target.dataset) {
@@ -899,12 +913,16 @@ function bindDetail(root, id) {
     } else if (t.dataset.vinylPart) {
       vinylPart = Number(t.dataset.vinylPart);
       refreshVinyl();
+    } else if (t.dataset.vinylDisc) {
+      vinylDisc = t.dataset.vinylDisc === 'All' ? null : Number(t.dataset.vinylDisc);
+      vinylPart = 0;
+      refreshVinyl();
     } else if (changeVinyl(item, t.dataset)) {
       haptic();
     } else if ('vinylPhotos' in t.dataset) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
-      store.update(id, { vinylColor: '' });
+      store.update(id, { vinylColor: withRecordColor(item, vinylDisc, '') });
     } else if (t.dataset.action === 'slide') {
       slideOut(!lift.wanted);
       t.setAttribute('aria-pressed', lift.wanted);
@@ -1793,7 +1811,7 @@ function arrived() {
 
 function slideOut(out) {
   lift.wanted = out;
-  lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: 0.5 } : { damping: 1, response: 0.3 });
+  lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: lift.kit?.pieces > 1 ? 0.64 : 0.5 } : { damping: 1, response: 0.3 });
 }
 
 /** The way back, once the medium is nearly inside. */

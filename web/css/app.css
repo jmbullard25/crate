@@ -496,6 +496,10 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .looks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .sheet.lift .looks .btn { padding: 0 12px; font-size: 14px; }
 .vinyl-pick .link-btn { background: none; padding: 0; }
+.vinyl-pick .vinyl-count { display: flex; flex-wrap: wrap; align-items: center; padding-top: 2px; padding-bottom: 2px; }
+.vinyl-count .looks { width: 100%; margin: 0 0 8px; }
+.vinyl-count .looks .btn { min-width: 44px; }
+.pressing { white-space: pre-line; }
 .vinyl-parts { display: flex; flex-wrap: wrap; align-items: center; margin: 4px -6px 0; }
 .vinyl-parts:empty { display: none; }
 .vinyl-parts:not(:empty) + .swatches { margin-top: 6px; border-top: 1px solid var(--separator); padding-top: 6px; }

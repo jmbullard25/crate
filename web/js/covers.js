@@ -71,13 +71,13 @@ export const discogs = {
     const { tracks = [], url } = await (await sync.request(`discogs/release/${id}`)).json();
     return { tracks, url };
   },
-  /** What a record is pressed on, in one line: 'LP, Album · Blue Translucent'. */
+  /** What the records in a sleeve are pressed on, a line for each kind: '2 × LP, Album · Blue Translucent'. An older server doesn't say how many. */
   async pressing(id) {
     const { formats } = await (await sync.request(`discogs/release/${id}`)).json();
     if (!formats) throw new Error('older server');
-    const of = formats.filter((f) => f.name === 'Vinyl');
-    const kinds = [...new Set(of.flatMap((f) => f.descriptions))].join(', ') || 'Vinyl', text = of.find((f) => f.text)?.text;
-    return text ? `${kinds} · ${text}` : kinds;
+    const lines = formats.filter((f) => f.name === 'Vinyl').map(({ qty, text, descriptions }) =>
+      `${qty == null ? '' : `${parseInt(qty, 10) || 1} × `}${descriptions.join(', ') || 'Vinyl'}${text ? ` · ${text}` : ''}`);
+    return lines.join('\n') || '1 × Vinyl';
   },
   async covers(id) {
     const { images, url } = await (await sync.request(`discogs/release/${id}`)).json();
