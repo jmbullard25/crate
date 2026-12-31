@@ -22,7 +22,7 @@ const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) =
   analoguePocket: ['Game Boy Color', 'Game Boy'], chromatic: ['Game Boy Color', 'Game Boy'], superNt: 'Super Nintendo', supaboy: 'Super Nintendo', retron3: 'Super Nintendo', megaSg: 'Sega Genesis', ntMini: 'NES', retron5: 'NES', retron1: 'NES',
   analogue3D: 'Nintendo 64', m64: 'Nintendo 64', analogueDuo: 'TurboGrafx-16', retron77: 'Atari 2600', evercade: 'Evercade', evercadeVs: 'Evercade' }; // whose games go in
 
-const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|les paul|stratocaster|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
+const ACCESSORY = /\b(accessor(y|ies)|peripherals?|advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|les paul|stratocaster|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
 /** Models that share a name with one that's drawn, and look nothing like it. */
 const UNLIKE = /advance sp|\bsp\b|micro\b|switch lite|\bmini\b|\b2ds\b(?! xl)|top.?load|nes.?101|playstation tv|vita tv|\bnomad\b|psp ?go|\bseries s\b|turbo ?express|steam deck|flashback|evercade|analogue|retron|\bshield\b/;
 const USUAL = { n64: 'Charcoal', gbc: 'Grape', wii: 'White' }; // where the first color is a special one
@@ -40,8 +40,10 @@ function colorIn(kind, title, usual) {
   return best >= 0 ? best : usual ? colorIn(kind, usual) : Math.max(0, colors.findIndex(([name]) => name === USUAL[kind]));
 }
 
+/** Who mostly makes controllers, also when the name doesn't say that it is one: "8BitDo Ultimate". */
+const PADS_BY = /\b(8bitdo|mobapad|gulikit|gamesir|nyxi|easysmx|flydigi|powera|scuf|hori(pad)?|binbok|bigbig ?won|victrix|nacon|afterglow)\b/;
 /** Made by others, or a special model: not like the one that's drawn. Then what only goes with one. */
-const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
+const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|mobapad|gulikit|nyxi|easysmx|flydigi|binbok|bigbig ?won|victrix|nacon|turtle ?beach|brawler(64)?|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
 const GEAR = /\b(charg\w*|cables?|cords?|docks?|stands?|mounts?|cases?|bags?|pouch|skins?|covers?|shells?|grips?|batter\w*|adapt\w*|converters?|extension|holders?|straps?|receivers?|parts?|box only|manual|cleaning|cleaner|link|multi-?tap|film|paper|replacement)\b/;
 const PAD = /controller|control(ler)? ?pad|game ?pad|joy ?pad|\bpad\b/;
 /** Which accessory it is: [its drawing, the color it usually has], from what it's called and the console it's for. */
@@ -107,15 +109,26 @@ const lower = (title) => title.toLowerCase().normalize('NFD').replace(/[\u0300-\
 /** What a title is about, without what comes with it. */
 const headOf = (title) => title.replace(/[[(].*?[\])]/g, ' ').split(/\b(?:with|w\/|plus|and|for|includes?)\s|[+&]/)[0].trim() || title;
 /** Whether it's called something that goes with a console, rather than one. */
-export const isAccessory = (item) => ACCESSORY.test(headOf(lower(item.title)));
+export const isAccessory = (item) => !!anyOf(item) || [ACCESSORY, PADS_BY].some((re) => re.test(headOf(lower(item.title))));
+
+/** The one drawing for all controllers without their own, and the one for everything else that goes with a console. */
+export const GENERIC = { anyPad: 'Other Controller', anyGear: 'Other Accessory' };
+/** Which of those was picked by hand: kept in `vinylColor` before the color, "Other Controller, White". */
+const anyOf = ({ vinylColor }) => Object.keys(GENERIC).find((kind) => vinylColor?.split(', ')[0] === GENERIC[kind]);
+/** Things with nothing to plug in or press: a photo says more. */
+const PLAIN = /\b(manual|poster|box only|cases?|bags?|pouch|skins?|covers?|shells?|stands?|mounts?|straps?|stylus|screen protector|parts?|cleaning|cleaner)\b/;
+const generic = (head) => [(PAD.test(head) || (PADS_BY.test(head) && !ACCESSORY.test(head)) || /joy ?stick|fight ?stick|arcade stick|advantage|remote|joy-?con|wii ?mote/.test(head)) && !GEAR.test(head) && !/pa[ck]k?\b/.test(head) ? 'anyPad' : 'anyGear'];
+/** What to keep in `vinylColor` for a color chosen by hand, or for none. */
+export const packHardwareColor = (item, color = '') => [GENERIC[anyOf(item)], color].filter(Boolean).join(', ');
 
 /** Which drawing it gets and the color that has if the title says nothing, or null. */
 function kindOfHardware(item, title) {
-  const head = headOf(title);
+  const head = headOf(title), any = anyOf(item);
+  if (any) return [any];
   const name = (consoleIn(head) ?? consoleIn(item.artist) ?? consoleIn(title))?.[0];
-  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
+  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return [name === 'Wii' ? 'hdmi' : 'anyGear'];
   if (/quick ?shot.*python/.test(title)) return ['python'];
-  if (ACCESSORY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name); // "Super Game Boy" isn't for a Game Boy
+  if (ACCESSORY.test(head) || PADS_BY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name) ?? (PLAIN.test(head) && item.hasArtwork ? null : generic(head)); // "Super Game Boy" isn't for a Game Boy
   if (OTHERS[name]) return [OTHERS[name]];
   if (UNLIKE.test(title)) return null;
   if (name) return [KINDS[name]];
@@ -133,7 +146,7 @@ export function drawnAs(item) {
   if (found.size > 2000) found.clear();
   if (!found.has(key)) {
     const title = lower(item.title), [kind, usual] = kindOfHardware(item, title) ?? [];
-    const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor) : -1;
+    const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor?.split(', ').at(-1)) : -1;
     found.set(key, kind ? { kind, color: own >= 0 ? own : colorIn(kind, title, usual), by: own >= 0 ? 'you' : '' } : item.hasArtwork ? null : { kind: 'other', color: 0, by: '' });
   }
   return found.get(key);
@@ -141,7 +154,7 @@ export function drawnAs(item) {
 /** Kept in `vinylColor`, where a chosen color goes, for hardware that shows its photo after all. */
 export const AS_PHOTO = 'Photo';
 /** The drawing it shows, if it shows one. */
-export const drawingOf = (item) => (item.vinylColor === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
+export const drawingOf = (item) => (item.vinylColor?.split(', ').at(-1) === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
 export const hardwareColors = ({ kind }) => (DRAWINGS[kind].colors ?? []).map(([name, one, two]) => ({ name, css: / and /.test(name) ? `linear-gradient(90deg, ${one} 50%, ${two} 50%)` : one }));
 
 /** Which games go in: yours for the same console, the ones with a cover if there are any. In a Pokémon edition of the Game Boy Color, your Pokémon games. */

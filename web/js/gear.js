@@ -1,6 +1,6 @@
 // The consoles and accessories to pick from when adding one: every drawing Crate has, by the name and console that lead to it (see hardware.js).
 import { consoleChoices, consoleIn } from './barcode.js';
-import { drawnAs, isAccessory } from './hardware.js';
+import { drawnAs, GENERIC, isAccessory } from './hardware.js';
 import { quantity } from './model.js';
 
 const FOR = { // by console, oldest first within a maker; '' is for more than one
@@ -46,9 +46,14 @@ function entry(part, title, name) {
   return { part, title, console: name, kind, words: [title, title.replace(/[-.\s]/g, ''), name, ALSO[name] ?? '', ...more].flatMap(bits) };
 }
 
+/** For everything without a drawing of its own. `any` is what makes an item one, see packHardwareColor in hardware.js. */
+const ANY = Object.entries(GENERIC).map(([kind, title]) => ({ part: 'accessory', title, console: '', kind, any: title,
+  words: bits(`${title} generic third party 3rd brand ${kind === 'anyPad' ? 'gamepad pad joypad joystick 8bitdo mobapad hori powera gamesir gulikit' : 'peripheral adapter converter cable charger dock hub'}`) }));
+
 /** Everything there is to pick, as [{part, heading, entries}]: consoles by maker, then accessories by console. */
 export const GEAR = [
   ...consoleChoices([]).map(([maker, names]) => ({ part: 'console', heading: maker, entries: names.map((name) => entry('console', name, name)) })),
+  { part: 'accessory', heading: 'Any Brand', entries: ANY },
   ...Object.entries(FOR).map(([name, titles]) => ({ part: 'accessory', heading: name || 'Several Consoles', entries: titles.map((title) => entry('accessory', title, name)) })),
 ];
 
@@ -72,7 +77,7 @@ export function gearFor(kind, console = '') {
 export function likeIt({ title, artist }, items) {
   const probe = (i) => drawnAs({ ...i, format: 'gameHardware', hasArtwork: false })?.kind, on = (text) => consoleIn(text ?? '')?.[0] ?? '';
   const kind = title.trim() ? probe({ title, artist }) : 'other', name = on(artist);
-  if (kind === 'other') return [];
+  if (kind === 'other' || kind in GENERIC) return []; // the same drawing says nothing there
   return items.filter((i) => i.format === 'gameHardware' && !i.isWishlist && probe(i) === kind && (!name || !on(i.artist) || on(i.artist) === name));
 }
 /** How many of them that is, by copies. */
