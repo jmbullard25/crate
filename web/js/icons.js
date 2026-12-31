@@ -19,6 +19,7 @@ const P = {
   shelf: '<path d="M4 4v16M20 4v16M4 20h16"/><rect x="6.5" y="7" width="3" height="13"/><rect x="10.5" y="9" width="3" height="11"/><path d="m15 9.5 2.6-.7 2.4 11.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
+  copies: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>',
   tag: '<path d="M4 4.5h7.2L20 13.3 13.3 20 4.5 11.2z"/><circle cx="8.3" cy="8.4" r="1.2"/>',
   barcode: '<path d="M3.5 8V5.5a2 2 0 0 1 2-2H8M16 3.5h2.5a2 2 0 0 1 2 2V8M20.5 16v2.5a2 2 0 0 1-2 2H16M8 20.5H5.5a2 2 0 0 1-2-2V16M7.5 8v8M10.5 8v8M13.5 8v8M16.5 8v8"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
