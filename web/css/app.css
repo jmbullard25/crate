@@ -961,7 +961,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 
 /* ============ Menu (popover anchored to its trigger) ============ */
 .menu {
-  position: fixed; z-index: 60; min-width: 220px; padding: 5px;
+  position: fixed; z-index: 60; min-width: 220px; padding: 5px; max-height: calc(100dvh - 16px); overflow-y: auto;
   background: color-mix(in srgb, var(--bg-elevated) 86%, transparent);
   -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
   border-radius: 12px; box-shadow: 0 0 0 1px var(--separator), 0 10px 40px rgba(0,0,0,.2);
@@ -980,6 +980,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .menu-item.danger { color: var(--danger); }
 .menu-sep { height: 1px; background: var(--separator); margin: 5px 8px; }
 .menu-label { font-size: 11px; font-weight: 600; color: var(--text-3); padding: 6px 10px 2px; }
+.menu-note { font-size: 12px; color: var(--text-2); padding: 4px 10px; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 
 /* ============ Toast ============ */
 .toast {
