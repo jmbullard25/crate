@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { consoleNames } from '../web/js/barcode.js';
-import { DRAWINGS } from '../web/js/consoles.js';
+import { DRAWINGS } from '../web/js/traced.js';
 import { AS_PHOTO, drawingOf, drawnAs, drawnConsoles, gamesFor, hardwareColors } from '../web/js/hardware.js';
 import { newItem } from '../web/js/model.js';
 
@@ -19,6 +19,9 @@ test('the drawings are whole', () => {
     const svg = d.draw('id');
     assert.ok(!/undefined|NaN|\[object/.test(svg), kind);
     assert.ok(d.d > 1 && d.d < 6 && d.crop.length === 4 && typeof d.pose === 'function', kind);
+    const part = { style: {}, setAttribute: (name, value) => assert.ok(!/undefined|NaN/.test(value), `${kind}, ${name}: ${value}`) }, parts = new Proxy({}, { get: () => part });
+    for (let t = 0; t <= d.d; t += 0.1) d.pose(parts, t);
+    d.tint?.(parts, 0);
     const ids = [...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(ids.every((id) => id.startsWith('id')) && new Set(ids).size === ids.length, `${kind} has names of its own`);
   }
@@ -39,7 +42,7 @@ test('accessories get their own drawing, or keep their photo', () => {
     ['Nintendo NES Controller', 'NES', 'nespad'], ['Wii Remote (Black)', 'Nintendo Wii', 'remote, Black'], ['White Wii Remote Controller', 'Nintendo Wii', 'remote, White'],
     ['Quick Shot Python 2 Deluxe Digital Joystick', 'NES', 'python'], ['PORTHOLIC Wii to HDMI Converter 1080P for Full HD Device', 'Nintendo Wii', 'hdmi'],
     ['Super Nintendo Controller', 'Super Nintendo', 'snespad, Super Nintendo'], ['Controller', 'Super Famicom', 'snespad, Super Famicom'], ['Nintendo 64 Controller (Grape Purple)', 'Nintendo 64', 'n64pad, Grape Purple'],
-    ['GameCube Controller, Platinum', 'GameCube', 'gcpad, Platinum'], ['WaveBird Wireless Controller', 'GameCube', 'gcpad, WaveBird'], ['Memory Card 251', 'GameCube', 'gcCard, Black'],
+    ['GameCube Controller, Platinum', 'GameCube', 'gcpad, Platinum'], ['WaveBird Wireless Controller', 'GameCube', 'wavebird, Gray'], ['Memory Card 251', 'GameCube', 'gcCard, Black'],
     ['Wii Nunchuk', 'Nintendo Wii', 'nunchuk, White'], ['Classic Controller', 'Nintendo Wii', 'classic, White'], ['Wii Wheel', 'Nintendo Wii', 'wiiWheel'], ['Wii Balance Board', 'Nintendo Wii', 'balanceBoard, White'],
     ['Joy-Con Pair, Neon Red / Neon Blue', 'Nintendo Switch', 'joycon, Neon Blue and Red'], ['Nintendo Switch Pro Controller', 'Nintendo Switch', 'switchpro, Black'], ['Switch 2 Pro Controller', 'Nintendo Switch 2', 'switchpro, Light Gray Sticks'],
     ['NES Zapper', 'NES', 'zapper, Gray'], ['Orange NES Zapper Light Gun', 'NES', 'zapper, Orange'], ['Power Glove', 'NES', 'powerglove'], ['R.O.B. the Robot', 'NES', 'rob'], ['Game Genie', 'NES', 'gameGenie'], ['Super Scope 6', 'Super Nintendo', 'superscope'],
@@ -51,6 +54,15 @@ test('accessories get their own drawing, or keep their photo', () => {
     ['Sega Genesis Controller', 'Sega Genesis', 'gen3'], ['Genesis 6-Button Arcade Pad', 'Sega Genesis', 'gen6'], ['Saturn Controller', 'Sega Saturn', 'saturnPad, Black'], ['Dreamcast Controller', 'Sega Dreamcast', 'dcPad'], ['VMU, Blue', 'Sega Dreamcast', 'vmu, Blue'], ['Control Pad', 'Sega Master System', 'smsPad'], ['Atari 2600 Joystick', 'Atari 2600', 'cx40'],
     ['Mad Catz GameCube Controller', 'GameCube', null], ['NES Advantage', 'NES', null], ['NES Advantage Joystick', 'NES', null], ['DualSense Charging Station', 'PlayStation 5', null], ['Xbox Elite Wireless Controller Series 2', 'Xbox One', null], ['Nintendo 64 Controller Pak', 'Nintendo 64', null], ['Nintendo 64 Jumper Pak', 'Nintendo 64', null], ['Wii U Pro Controller', 'Wii U', null], ['PlayStation VR2', 'PlayStation 5', null], ['Kinect', 'Xbox One', null], ['Game Genie', 'Sega Genesis', null],
   ]) assert.equal(drawn(title, artist), want, title);
+});
+
+test('a guitar has one drawing, whatever game or console it is for', () => {
+  for (const [title, artist] of [['Guitar Hero SG Controller', 'PlayStation 2'], ['Guitar Hero World Tour Guitar', 'Nintendo Wii'], ['Rock Band Fender Stratocaster', 'Xbox 360'], ['Guitar Hero Live Guitar', 'PlayStation 4'], ['Mad Catz Rock Band 3 Wireless Guitar', 'PlayStation 3'], ['Guitar Hero Guitar', '']]) {
+    assert.equal(drawnAs(thing(title, artist))?.kind, 'guitar', title);
+  }
+  assert.equal(drawn('Guitar Strap', 'Xbox 360'), null);
+  assert.equal(drawn('Rock Band Guitar and Drum Kit', 'Xbox 360').split(',')[0], 'guitar');
+  assert.equal(drawn('Guitar Hero Drum Kit', 'Xbox 360'), null);
 });
 
 test('models that look different keep their photo, and without one there is a plain drawing', () => {

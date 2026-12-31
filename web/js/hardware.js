@@ -1,6 +1,6 @@
 // Consoles and accessories that are drawn instead of shown as a photo: which drawing an item gets, and how that comes to life.
 import { consoleIn } from './barcode.js';
-import { DRAWINGS } from './consoles.js';
+import { DRAWINGS } from './traced.js';
 
 const KINDS = { // by a console's usual name
   'Nintendo Switch 2': 'switch2', 'Nintendo Switch': 'switch', 'Super Nintendo': 'snes', NES: 'nes', 'Super Famicom': 'superFamicom', Famicom: 'famicom', 'Nintendo 64': 'n64',
@@ -14,7 +14,7 @@ const KINDS = { // by a console's usual name
 export const drawnConsoles = [...Object.keys(KINDS), 'PC'];
 const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy' }; // whose games go in
 
-const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
+const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|les paul|stratocaster|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
 /** Models that share a name with one that's drawn, and look nothing like it. */
 const UNLIKE = /advance sp|\bsp\b|micro\b|switch lite|\bmini\b|\b2ds\b(?! xl)|top.?load|nes.?101|playstation tv|vita tv|\bnomad\b|psp ?go|\bseries s\b|turbo ?express|steam deck|flashback|evercade|analogue|retron|\bshield\b/;
 const USUAL = { n64: 'Charcoal', gbc: 'Grape', wii: 'White' }; // where the first color is a special one
@@ -48,14 +48,14 @@ function accessory(head, name) {
   if (is(/bongos/)) return ['bongos'];
   if (is(/balance board/)) return ['balanceBoard'];
   if (is(/ps ?vr|playstation vr/)) return is(/vr ?2/) ? null : ['psvr'];
-  if (is(/guitar/)) return is(/les paul|gibson/) || (is(/guitar hero/) && name !== 'PlayStation 2' && !is(/world tour|warriors|live|explorer|\bsg\b|strat|drum|\b[1245]\b|\bii\b/)) ? ['guitar'] : null;
+  if (is(/guitar|les paul|stratocaster/)) return is(/drum/) ? null : ['guitar']; // one for every game and console: the item says which console
   if (name === 'Sega Genesis' && is(/\b(6|six).?button arcade pad/)) return ['gen6'];
   if (is(ANOTHER)) return null;
   if (is(/joy-?cons?\b/)) return is(/\b(left|right|l|r|wheel)\b/) ? null : ['joycon'];
   if (is(/dual ?sense/)) return ['dualsense'];
   if (is(/dual ?shock ?4/)) return ['dualshock4'];
   if (is(/dual ?shock ?3|six-?axis/)) return ['dualshock3'];
-  if (is(/wave ?bird/)) return ['gcpad', 'wavebird'];
+  if (is(/wave ?bird/)) return ['wavebird'];
   if (is(/\bduke\b/)) return ['duke'];
   const card = is(/memory (card|unit)/);
   switch (name) {
