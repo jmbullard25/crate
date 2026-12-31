@@ -1,0 +1,107 @@
+// What a collection is worth: suggestions from Discogs, prices that imports left in the notes, and the totals.
+import { CONDITIONS, copiesOf, FORMAT_KEYS, isDigital, kindOf, withCopyChanged } from './model.js';
+import { sync } from './sync.js';
+
+export const CURRENCY = 'USD';
+const moneyFmt = new Intl.NumberFormat(undefined, { style: 'currency', currency: CURRENCY });
+const roundFmt = new Intl.NumberFormat(undefined, { style: 'currency', currency: CURRENCY, maximumFractionDigits: 0 });
+/** Amounts are whole cents, so that adding them up stays exact. */
+export const money = (cents) => (cents == null ? '' : moneyFmt.format(cents / 100));
+/** For big totals, where cents are only noise. */
+export const roughMoney = (cents) => (cents >= 100_00 ? roundFmt : moneyFmt).format(cents / 100);
+
+/** '$1,234.50', '1234.5' or '12,50' in cents; null when empty, undefined when it isn't an amount. */
+export function parseMoney(text) {
+  const t = String(text ?? '').replace(/[\s$]|USD/gi, '');
+  if (!t) return null;
+  const plain = /^\d{1,3}(,\d{3})+(\.\d{0,2})?$/.test(t) ? t.replace(/,/g, '') : t.replace(/^(\d*),(\d{1,2})$/, '$1.$2');
+  return /^(\d{1,9}(\.\d{0,2})?|\.\d{1,2})$/.test(plain) ? Math.round(parseFloat(plain) * 100) : undefined;
+}
+
+/** The price in a line such as 'Price paid: 12.50', which is how imports keep it. Null when there's none in dollars. */
+export function priceInNotes(notes) {
+  for (const line of notes.split('\n')) {
+    const [, amount] = line.match(/^[^:]*\b(?:price|paid|cost)\b[^:]*:\s*(.+)$/i) ?? [];
+    const cents = amount && parseMoney(amount);
+    if (cents != null && cents !== '') return cents;
+  }
+  return null;
+}
+
+/** Owned items with a price in the notes of a copy that has none of its own. */
+export const pricedInNotes = (items) => items.filter((i) => !i.isWishlist && copiesOf(i).some((c) => c.pricePaid == null && priceInNotes(c.notes) != null));
+
+export function usePricesInNotes(item) {
+  for (const c of copiesOf(item)) {
+    const pricePaid = c.pricePaid == null ? priceInNotes(c.notes) : null;
+    if (pricePaid != null) Object.assign(item, withCopyChanged(item, c.id, { pricePaid }));
+  }
+}
+
+/** Digital games can't be sold on, so they have a price but no value. */
+export const hasValue = (item) => !isDigital(item.format);
+
+/** What you own adds up to {value, paid, copies, valued, formats: [{format, value, paid, copies, valued}]}, in cents. */
+export function worth(items) {
+  const none = () => ({ value: 0, paid: 0, copies: 0, valued: 0 });
+  const all = none(), formats = new Map();
+  for (const i of items) {
+    if (i.isWishlist) continue;
+    if (!formats.has(i.format)) formats.set(i.format, none());
+    for (const sum of [all, formats.get(i.format)]) {
+      for (const c of copiesOf(i)) {
+        sum.paid += c.pricePaid ?? 0;
+        if (!hasValue(i)) continue;
+        sum.copies++;
+        if (c.value != null) { sum.value += c.value; sum.valued++; }
+      }
+    }
+  }
+  return { ...all, formats: FORMAT_KEYS.filter((f) => formats.has(f)).map((format) => ({ format, ...formats.get(format) })) };
+}
+
+// ---------- Discogs ----------
+
+const fromDiscogs = (copy) => copy.valued.startsWith('Discogs ');
+/** Values you typed in are yours; only missing ones and Discogs' own older ones are looked up. */
+const open = (copy) => copy.value == null || fromDiscogs(copy);
+
+/** Owned pressings that Discogs could price, and how many of those can't be because no copy is graded. */
+export function priceable(items) {
+  const known = items.filter((i) => !i.isWishlist && i.discogsID && kindOf(i.format) !== 'game' && copiesOf(i).some(open));
+  const graded = known.filter((i) => copiesOf(i).some((c) => open(c) && c.condition !== 'unknown'));
+  return { graded, ungraded: known.length - graded.length };
+}
+
+/** {mint: cents, nearMint: cents…} for a release. */
+export async function discogsPrices(id) {
+  let found;
+  try { found = await (await sync.request(`discogs/release/${id}/prices`)).json(); } catch (e) {
+    // An older server answers without a reason of its own that would make sense here.
+    throw e.status === 404 && e.reason === 'not found' ? Object.assign(e, { reason: 'Your server needs updating before it can look up prices.' }) : e;
+  }
+  const { currency, prices } = found;
+  if (currency && currency !== CURRENCY) throw Object.assign(new Error('currency'), { reason: `Discogs gives you prices in ${currency}, and Crate counts in dollars. Change your currency in Discogs’ settings.` });
+  return prices;
+}
+
+/** Gives copies the price for their grade: all that are open to it, or just the one asked for. Changes the item. */
+export function usePrices(item, prices, copyID = null, today = new Date()) {
+  const valued = `Discogs ${[today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-')}`;
+  for (const c of copiesOf(item)) {
+    const value = prices[c.condition];
+    if (value != null && (copyID == null ? open(c) : c.id === copyID)) Object.assign(item, withCopyChanged(item, c.id, { value, valued }));
+  }
+}
+
+/** 'Discogs, Dec 30, 2026', or '' for a value you gave it yourself. */
+export function valuedText(copy) {
+  const [, source, y, m, d] = copy.valued.match(/^(\w+) (\d{4})-(\d\d)-(\d\d)$/) ?? [];
+  return source && copy.value != null ? `${source}, ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(y, m - 1, d))}` : '';
+}
+
+/** A row per copy for the insurance list. */
+export const inventory = (items) => items.filter((i) => !i.isWishlist).flatMap((i) => copiesOf(i).map((c, n, all) => ({
+  item: i, copy: c, number: all.length > 1 ? n + 1 : 0,
+  about: [i.year, i.label, i.catalogNumber, i.barcode && `Barcode ${i.barcode}`, c.condition !== 'unknown' && CONDITIONS[c.condition].name].filter(Boolean).join(' · '),
+})));

@@ -1,5 +1,6 @@
 // Import/export: Discogs CSV, Crate CSV export, and full backups (JSON with artwork).
 import { CONDITIONS as C, copiesOf, FORMATS, newItem, normalize, quantity, withCopy } from './model.js';
+import { parseMoney, priceInNotes } from './value.js';
 
 /** RFC 4180 CSV reader: quoted fields, escaped quotes, newlines inside quotes. */
 export function parseCSV(text) {
@@ -213,6 +214,7 @@ export function parseGameye(text, existing) {
         f('Tags') && `Tags: ${f('Tags')}`,
       ].filter(Boolean).join('\n'),
     });
+    if (!isWishlist) item.pricePaid = priceInNotes(item.notes);
     // A wanted game that's since been bought in Crate shouldn't come back as wanted.
     const match = [key(item, isWishlist), ...(isWishlist ? [key(item, false)] : [])].find((k) => already.get(k) > 0);
     if (match) { already.set(match, already.get(match) - 1); skipped++; continue; }
@@ -262,6 +264,9 @@ export function parseCrate(text, existing) {
       playMinutes: Math.round(parseFloat(f('Hours Played')) * 60),
       dlc: f('DLC'),
       steamID: f('Steam App'),
+      pricePaid: parseMoney(f('Price Paid')),
+      value: parseMoney(f('Value')),
+      valued: f('Valued'),
     });
     const another = parseInt(f('Copy'), 10) > 1;
     if (!another) last = null;
@@ -333,6 +338,7 @@ export function parseDiscogs(text, existing) {
       dateAdded: isNaN(added) ? new Date().toISOString() : added.toISOString(),
       notes,
     });
+    if (!isWantlist) item.pricePaid = priceInNotes(notes);
     const key = keyOf(item);
     if (key && seen.has(key)) { skipped++; continue; }
     if (key) seen.add(key);
@@ -348,13 +354,15 @@ export function parseDiscogs(text, existing) {
 /** A row for each copy; those of one item are numbered in the last column. */
 export function exportCSV(items) {
   const header = ['Title', 'Artist', 'Format', 'Year', 'Label', 'Catalog #', 'Barcode', 'Genre', 'Condition', 'Sleeve',
-                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes', 'Copy', 'Hours Played', 'DLC', 'Steam App'];
+                  'Location', 'Rating', 'Favorite', 'Wishlist', 'Date Added', 'Discogs Release', 'Notes', 'Copy', 'Hours Played', 'DLC', 'Steam App',
+                  'Price Paid', 'Value', 'Valued'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = items.flatMap((i) => copiesOf(i).map((c, n, all) => [
     i.title, i.artist, FORMATS[i.format].name, i.year ?? '', i.label, i.catalogNumber, i.barcode, i.genre,
     C[c.condition].short, C[c.sleeveCondition].short, c.location, i.rating || '', i.isFavorite ? 'Yes' : '',
     i.isWishlist ? 'Yes' : '', c.dateAdded, i.discogsID ?? '', c.notes, all.length > 1 ? n + 1 : '',
     ...(n ? ['', '', ''] : [i.playMinutes ? Math.round(i.playMinutes / 0.6) / 100 : '', i.dlc, i.steamID ?? '']),
+    ...[c.pricePaid, c.value].map((cents) => (cents == null ? '' : (cents / 100).toFixed(2))), c.valued,
   ].map(esc).join(',')));
   return [header.map(esc).join(','), ...rows].join('\n');
 }

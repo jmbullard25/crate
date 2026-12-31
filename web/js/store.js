@@ -243,7 +243,7 @@ export const store = {
   async duplicate(id) {
     const src = this.get(id);
     if (!src) return null;
-    const copy = { ...src, id: newID(), copies: '', dateAdded: new Date().toISOString() };
+    const copy = { ...src, id: newID(), copies: '', pricePaid: null, dateAdded: new Date().toISOString() };
     if (src.hasArtwork) {
       const blob = await db.getArtwork(src.id);
       if (blob) await saveArtwork(copy.id, blob); else copy.hasArtwork = false;

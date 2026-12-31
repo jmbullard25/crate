@@ -53,6 +53,7 @@ export function normalize(raw) {
   const discogsID = parseInt(raw.discogsID, 10);
   const steamID = parseInt(raw.steamID, 10);
   const playMinutes = parseInt(raw.playMinutes, 10);
+  const cents = (v) => { const n = parseInt(v, 10); return n >= 0 ? n : null; };
   const date = new Date(raw.dateAdded);
   return {
     id: s(raw.id) || newID(),
@@ -71,6 +72,9 @@ export function normalize(raw) {
     notes: s(raw.notes),
     tracks: s(raw.tracks),
     copies: s(raw.copies),
+    pricePaid: cents(raw.pricePaid),
+    value: cents(raw.value),
+    valued: s(raw.valued), // where the value is from and when, such as 'Discogs 2026-12-30'; empty when typed in
     steamID: steamID > 0 ? steamID : null,
     playMinutes: playMinutes > 0 ? playMinutes : 0,
     dlc: s(raw.dlc), // one name per line
@@ -83,12 +87,12 @@ export function normalize(raw) {
 }
 
 // ---------- Several copies of one item ----------
-// The item's own condition, shelf, notes and date are its first copy's. Any others are in `copies`: JSON kept as text,
-// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, location, notes, dateAdded}]
+// The item's own condition, shelf, notes, price, value and date are its first copy's. Any others are in `copies`: JSON kept as text,
+// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, location, notes, dateAdded, pricePaid, value, valued}]
 
 const copyFields = (raw) => {
-  const { condition, sleeveCondition, location, notes, dateAdded } = normalize(raw);
-  return { condition, sleeveCondition, location, notes, dateAdded };
+  const { condition, sleeveCondition, location, notes, dateAdded, pricePaid, value, valued } = normalize(raw);
+  return { condition, sleeveCondition, location, notes, dateAdded, pricePaid, value, valued };
 };
 
 /** The copies after the first one, also for something that's on the wishlist for now. */
@@ -140,6 +144,12 @@ export function amongCopies(item, read) {
   return item.copies ? [...new Set(copiesOf(item).map(read).filter(Boolean))].join(', ') : read(item);
 }
 
+/** What all copies are worth together, in cents; null when that isn't known for any. */
+export function valueOf(item) {
+  const known = copiesOf(item).filter((c) => c.value != null);
+  return known.length ? known.reduce((n, c) => n + c.value, 0) : null;
+}
+
 /** "The Beatles" files under B, like a record-store bin. */
 export function sortKey(s) {
   const lower = (s || '').toLowerCase();
@@ -169,6 +179,7 @@ export const SORTS = {
   format:    { name: 'Format',     cmp: (a, b) => cmpStr(FORMATS[a.format].name, FORMATS[b.format].name) || SORTS.artist.cmp(a, b),
                group: (i) => FORMATS[i.format].name },
   played:    { name: 'Hours Played', cmp: (a, b) => b.playMinutes - a.playMinutes || SORTS.title.cmp(a, b) },
+  value:     { name: 'Value',      cmp: (a, b) => (valueOf(b) ?? -1) - (valueOf(a) ?? -1) || SORTS.title.cmp(a, b) },
   dateAdded: { name: 'Date Added', cmp: (a, b) => { const x = lastAdded(a), y = lastAdded(b); return y > x ? 1 : y < x ? -1 : 0; },
                group: (i) => monthFmt.format(new Date(lastAdded(i))) },
 };
@@ -264,7 +275,7 @@ export function sectionName(section) {
  */
 export function arrangement(section, sort) {
   const { cmp, group } = SORTS[sort];
-  if (!SECTIONS[section]) return { cmp, group };
+  if (!SECTIONS[section] || sort === 'value') return { cmp, group }; // most valuable first, whatever it is
   if (['genre', 'console', 'format'].includes(sort)) return { cmp, group, always: true };
   return { cmp: (a, b) => FORMAT_KEYS.indexOf(a.format) - FORMAT_KEYS.indexOf(b.format) || cmp(a, b), group: SORTS.format.group, always: true };
 }
