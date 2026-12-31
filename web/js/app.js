@@ -10,7 +10,7 @@ import { barcodeKey, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, valid
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
-import { hasTwoColors, kitKey, makeKit, packVinylColor, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName } from './media.js';
+import { ease, hasTwoColors, kitKey, makeKit, packVinylColor, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName } from './media.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
 
 // ============ State ============
@@ -583,6 +583,20 @@ async function lookUpPressing(id) {
     await settled();
     if (store.get(id)?.discogsID === discogsID) await store.update(id, { pressing: found });
   } catch { pressingLookups.delete(id); } // next time it's opened
+}
+
+/** Asks about the other records too, one now and then while nothing else is going on, so they have their color before they're opened. */
+async function lookUpPressings() {
+  const pause = (seconds) => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); });
+  for (;;) {
+    await pause(4); // Discogs allows 60 questions a minute, for everything in Crate together
+    if (document.hidden || !$('layer').hidden) continue;
+    const next = store.items.find((i) => i.format === 'vinyl' && i.discogsID && !i.pressing && !pressingLookups.has(i.id));
+    if (!next || !await discogs.connected()) { await pause(60); continue; }
+    await lookUpPressing(next.id);
+    pressingLookups.add(next.id); // not again until Crate is opened anew
+    if (!store.get(next.id)?.pressing) await pause(30); // Discogs is busy or doesn't know it
+  }
 }
 
 function detailHTML(item) {
@@ -1560,7 +1574,7 @@ const lift = {
 lift.drag.onUpdate = () => { if (sheet.mode === 'lift') applySheet(sheet.spring.value); };
 lift.out.onUpdate = (v) => {
   lift.kit?.pose(v / 1000, sheet.spring.value / 1000);
-  if (!sheet.open && v < 300) putBack();
+  if (!sheet.open && v < 500) putBack();
 };
 lift.out.onRest = () => arrived();
 
@@ -1655,6 +1669,7 @@ function takeOff() {
   lift.to = { x: r.left + x, y: r.top + y };
   stage().classList.remove('landed');
   $('lift').append(el);
+  applySheet(sheet.spring.value); // where it was is measured from the page now, not from the stage
 }
 
 /** Runs when either spring comes to rest. */
@@ -1671,7 +1686,7 @@ function slideOut(out) {
 
 /** The way back, once the medium is nearly inside. */
 function putBack() {
-  if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.34 : 0.22 });
+  if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.36 : 0.22 });
 }
 
 function applyLift(v) {
@@ -1679,20 +1694,22 @@ function applyLift(v) {
   const p = v / 1000, shown = Math.max(0, Math.min(1, p));
   const pull = lift.drag.value * p;
   $('scrim').style.opacity = String(shown);
-  el.style.opacity = p === 1 ? '' : String(Math.min(1, shown * 1.5));
+  // On the way back the details are gone by halfway, so the cover flies over the shelf and not through a ghost of them.
+  el.style.opacity = p === 1 ? '' : String(sheet.open || !from ? Math.min(1, shown * 1.5) : ease((shown - 0.45) / 0.5));
   // At rest no scale, so text is crisp.
   el.style.transform = p !== 1 ? `translateY(${(1 - p) * 22 + pull}px) scale(${0.96 + 0.04 * p})` : pull ? `translateY(${pull}px)` : '';
   if (kit && from && kit.el.parentElement === $('lift')) {
     const mix = (a, b) => a + (b - a) * p;
     const arc = -26 * Math.sin(Math.PI * shown);
     kit.el.style.transform = `translate(${mix(from.x, to.x)}px, ${mix(from.y, to.y) + arc + pull}px) scale(${mix(from.h / kit.h, 1)})`;
-    // It opens out from the shelf's crop to the whole cover early on.
-    const uncrop = Math.min(1, shown * 4);
+    // It opens out from the shelf's crop to the whole cover along the way.
+    const uncrop = ease(shown / 0.8);
     const width = `${Math.round(kit.h * ((from.w / from.h) * (1 - uncrop) + kit.ar * uncrop))}px`;
     const cover = kit.el.firstElementChild;
     if (cover.style.width !== width) cover.style.width = width;
   }
   kit?.pose(lift.out.value / 1000, p);
+  if (!sheet.open && v < 3 && sheet.spring.target === 0 && sheet.spring.raf) { sheet.spring.set(0); sheet.spring.onRest?.(0); return; } // less than a pixel to go
   if (sheet.open && lift.wanted && p > 0.74 && lift.out.target !== 1000) slideOut(true);
 }
 
@@ -1821,7 +1838,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     if (lift.from) takeOff(); else land();
     hideLiftSource();
     lift.wanted = false;
-    if (lift.out.value > 300) lift.out.to(0, { damping: 1, response: 0.26 });
+    if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
     else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
   else sheet.spring.to(0, { damping: 1, response: 0.22 });
@@ -3130,6 +3147,7 @@ async function boot() {
         localStorage.setItem('crate.syncOffered', '1');
         if (!sheet.open) openSync();
       }
+      lookUpPressings();
     }).catch((e) => console.warn('Crate sync:', e));
   }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

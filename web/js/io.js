@@ -40,7 +40,10 @@ export function discogsFormat(s, folder = '') {
     if (['8-trk', '8-track cartridge'].includes(t)) return 'eightTrack';
     if (['reel', 'reel-to-reel'].includes(t)) return 'reelToReel';
     if (['minidisc', 'md'].includes(t)) return 'miniDisc';
+    if (t === 'dcc') return 'dcc';
     if (t === 'vhs') return 'vhs';
+    if (t === 'betamax') return 'betamax';
+    if (t === 'hd dvd') return 'hdDVD';
     if (['dvd', 'dvd-v', 'dvd-a', 'dvdr'].includes(t)) return 'dvd';
     if (['blu-ray', 'blu-ray-r'].includes(t)) return 'bluRay';
     if (['laserdisc', 'ld'].includes(t)) return 'laserDisc';
@@ -95,7 +98,10 @@ function icollectFormat(s) {
   const first = (s.split(',')[0] || '').trim().toLowerCase();
   if (first === 'vhs') return 'vhs';
   if (first === 'dvd' || first === 'dvd-r') return 'dvd';
-  if (first === 'blu-ray' || first === '4k ultra hd' || first === '4k') return 'bluRay';
+  if (first === '4k ultra hd' || first === '4k') return 'uhd';
+  if (first === 'blu-ray') return 'bluRay';
+  if (first === 'hd dvd' || first === 'hd-dvd') return 'hdDVD';
+  if (first === 'betamax') return 'betamax';
   if (first === 'laser disc' || first === 'laserdisc') return 'laserDisc';
   return 'other';
 }
