@@ -941,6 +941,38 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 @media (max-width: 759px) { .game-console select { min-height: 44px; font-size: 16px; } }
 @media (min-width: 760px) { .sheet:has(.games:not([hidden])) { height: min(680px, calc(100dvh - 80px)); } }
 
+/* Search everything */
+.find-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: 6px 0 0; padding: 0 12px; border-radius: 10px; background: var(--bg-field); color: var(--text-2); font-size: 16px; text-align: left; }
+.find-open .icon { flex: none; width: 18px; height: 18px; }
+.find-open + .scan-open { margin-top: 10px; }
+.shelves { display: flex; gap: 6px; margin: 10px 0 0; padding: 0 18px; overflow-x: auto; scrollbar-width: none; }
+.shelves::-webkit-scrollbar { display: none; }
+.shelves button { flex: none; min-height: 32px; padding: 0 12px; border-radius: 16px; background: var(--bg-field); font-size: 14px; font-weight: 500; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.shelves button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.shelves button:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.shelves button[aria-pressed="true"]:focus-visible { outline-color: #fff; }
+.game-console[hidden] { display: none; }
+[data-found] { transition: opacity 150ms ease-out; }
+[data-found].old { opacity: 0.5; }
+.game-box:has(img.web) { position: relative; }
+.game-box img.web { position: absolute; inset: 0; margin: auto; opacity: 0; animation: none; transition: opacity 200ms ease-out; }
+.game-box img.web.loaded { opacity: 1; }
+.game-box:has(img.web.loaded) { background: none; }
+.game-box:has(img.web.loaded) .icon { visibility: hidden; }
+.game-box.drawn { background: var(--drawn); padding: 5px; }
+.game-box.drawn img { max-height: 58px; outline: 0; }
+.find-more { min-height: 40px; color: var(--accent); background: none; }
+.find-formats { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 8px 12px 76px; }
+.find-formats .btn { min-height: 36px; }
+.game-row[hidden] { display: none; }
+[aria-busy="true"]:is(.game-row, .find-formats .btn) { animation: find-busy 900ms ease-in-out infinite alternate; }
+@keyframes find-busy { to { opacity: 0.45; } }
+.find-pressing { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 12px; border-top: 1px solid var(--separator); font-size: 15px; text-align: left; }
+.find-pressing span:first-child { flex: 1; color: var(--accent); }
+.find-pressing span + span { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.find-pressing .icon { width: 14px; height: 14px; color: var(--text-3); rotate: -90deg; }
+@media (pointer: coarse) { .shelves button, .find-formats .btn, .find-more { min-height: 44px; } .shelves button { border-radius: 22px; } }
+
 /* Scan a barcode */
 .scan-open { width: 100%; margin: 6px 0 12px; }
 .scan { padding: 6px 18px 22px; }

@@ -57,6 +57,7 @@ export function defaultQuery(item) {
 
 // ---------- Discogs, through the Crate server ----------
 let discogsOn = null; // null until asked
+const DISCOGS_NAMES = { vinyl: 'Vinyl', cassette: 'Cassette', cd: 'CD', eightTrack: '8-Track Cartridge', miniDisc: 'Minidisc', reelToReel: 'Reel-To-Reel', dcc: 'DCC' };
 export const discogs = {
   async connected() {
     if (!sync.connected) return false;
@@ -68,6 +69,11 @@ export const discogs = {
   async setToken(token) {
     const options = token ? { method: 'PUT', body: JSON.stringify({ token }) } : { method: 'DELETE' };
     discogsOn = (await (await sync.request('discogs', options)).json()).connected;
+  },
+  /** Releases that fit some words, in one format or any, as Discogs describes them: {results, albums}, see fromDiscogs and find.js. */
+  async search(text, format) {
+    const query = new URLSearchParams({ q: text.slice(0, 200), ...(DISCOGS_NAMES[format] && { format: DISCOGS_NAMES[format] }) });
+    return (await sync.request(`discogs/search?${query}`)).json();
   },
   async tracks(id) {
     const { tracks = [], url } = await (await sync.request(`discogs/release/${id}`)).json();
@@ -187,7 +193,7 @@ async function apple(mine, path, params) {
   }
   return (await getJSON(`https://itunes.apple.com/${path}?${new URLSearchParams(params)}`)).results ?? [];
 }
-const appleAlbums = async (term) => (await apple({ term }, 'search', { term, media: 'music', entity: 'album', limit: '25' }))
+export const appleAlbums = async (term) => (await apple({ term }, 'search', { term, media: 'music', entity: 'album', limit: '25' }))
   .filter((a) => a.artworkUrl100);
 export const appleSongs = async (album) => (await apple({ album }, 'lookup', { id: album, entity: 'song', limit: '200' }))
   .filter((s) => s.kind === 'song');
@@ -213,10 +219,10 @@ async function appleMusic(item, custom) {
 
 // ---------- Wikipedia / Commons ----------
 // Wikimedia only serves certain widths, and rounds up what it's asked for.
-const wikiThumb = (url) => url.replace(/\/\d+px-(?=[^/]*$)/, '/330px-');
+export const wikiThumb = (url) => url.replace(/\/\d+px-(?=[^/]*$)/, '/330px-');
 
 // Wikimedia also says "too busy" inside a normal answer.
-async function wiki(site, params) {
+export async function wiki(site, params) {
   for (let attempt = 0; ; attempt++) {
     await pace('wiki', 150);
     const json = await getJSON(`https://${site}/w/api.php?${new URLSearchParams({ action: 'query', format: 'json', origin: '*', ...params })}`, 3);
