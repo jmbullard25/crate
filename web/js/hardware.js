@@ -188,6 +188,8 @@ export function hardwarePicture(drawn) {
 }
 
 const WIDE = 240, HIGH = 150, INSET = 0.09; // the last one as in .drawn img
+const GAMES = ['cart', 'card', 'disc', 'umd']; // the parts that aren't the console's own
+const SLIDES = new Set(['hdmi', 'expansionPak', 'gcCard', 'ps1Card', 'ps2Card']); // what goes into something else simply comes out again
 /**
  * What makeKit in media.js returns, for a drawing. It comes off its tile whole, and pose(out) plays the show: `seconds` long, and just
  * as well backward. `tile` is the shape of the tile. insert(game, src) puts a game's cover, or else its name, on what goes in.
@@ -204,7 +206,7 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   // How it sat on its tile: that part of it, as large as fits.
   const [cx, cy, cw, ch] = d.crop, room = 1 - 2 * INSET, small = Math.min(room * h * tile / cw, room * h / ch);
   const from = { k: small / (w / WIDE), x: h * tile / 2 - (cx + cw / 2) * small, y: h / 2 - (cy + ch / 2) * small };
-  let at = 0, frame = 0;
+  let at = 0, frame = 0, rest = null, left = 0;
   const playOn = () => {
     if (!d.playOn || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const since = performance.now(), next = (now) => { frame = d.playOn(parts, Math.max(0, now - since) / 1000) ? requestAnimationFrame(next) : 0; if (!frame) d.pose(parts, at); };
@@ -214,6 +216,7 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
   const kit = { el, cover, w, h, ar: w / h, src: true, total: w, item, pieces: 1, seconds: d.d, swap: d.swap && d.swap / d.d, turn() {}, showBack() {}, forget() { cancelAnimationFrame(frame); }, paint: () => Promise.resolve(), painted: Promise.resolve() };
   kit.pose = (all, open) => {
     svg.style.transform = open === 1 ? '' : `translate(${from.x * (1 - open)}px, ${from.y * (1 - open)}px) scale(${from.k + (1 - from.k) * open})`;
+    if (rest) rest.style.transform = svg.style.transform;
     cover.style.opacity = Math.max(0, Math.min(1, 1.15 - open * 1.4));
     const t = Math.max(0, Math.min(1, all)) * d.d;
     if (t === at) return;
@@ -221,6 +224,18 @@ export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
     at = t;
     d.pose(parts, t);
     if (t === d.d) playOn();
+  };
+  /** The way back isn't the show in reverse: the console as it sits on its shelf comes through, so its lights go out, and its game lifts away. */
+  kit.leave = (x) => {
+    if (x === left) return;
+    left = x;
+    if (SLIDES.has(drawn.kind)) { d.pose(parts, at * (1 - x * x * (3 - 2 * x))); return; }
+    if (!rest) svg.before(rest = draw(drawn, [0, 0, WIDE, HIGH]).svg);
+    rest.style.transform = svg.style.transform;
+    rest.style.opacity = Math.min(1, x / 0.3); // under it first: shadows and clear plastic would jump
+    const gone = Math.max(0, Math.min(1, (x - 0.15) / 0.75)), soft = gone * gone * (3 - 2 * gone);
+    svg.style.opacity = x ? 1 - soft : '';
+    for (const name of GAMES) if (parts[name] && drawn.kind !== 'evercadeVs') parts[name].style.translate = x ? `0 ${-22 * x * (2 - x)}px` : '';
   };
   kit.insert = (game, src) => {
     if (!label) return;

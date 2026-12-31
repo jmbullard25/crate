@@ -1986,6 +1986,7 @@ const lift = {
   key: '',
   game: null, // which of your games goes into a console; null until it's picked
   shown: false, // whether a console's show has played
+  held: 0, // where a console's show was when it began to leave; it stays there while the console goes, see leave in hardware.js
   swapping: false, // whether its game is on the way out for the next one
   from: null, // where that cover sits on screen; null = fade instead of flying
   to: null,
@@ -2010,7 +2011,11 @@ const turnShown = () => facing() + (lift.turn.value - facing()) * (1 - tucked())
 const poseKit = () => {
   lift.kit?.turn(turnShown() / 1000);
   stage()?.classList.toggle('turning', turnShown() % 2000 !== 0);
-  lift.kit?.pose((lift.out.value / 1000) * (1 - tucked()), sheet.spring.value / 1000);
+  const { kit, held } = lift, out = lift.out.value, back = tucked();
+  if (kit?.leave) {
+    kit.pose((held || out) / 1000, sheet.spring.value / 1000);
+    kit.leave(out ? 1 - (held ? out / held : 1) * (1 - back) : held ? 1 : 0);
+  } else kit?.pose((out / 1000) * (1 - back), sheet.spring.value / 1000);
   lift.fold?.pose((lift.open.value / 1000) * (1 - tucked()));
 };
 
@@ -2026,7 +2031,14 @@ lift.open.onUpdate = (v) => {
   if (!lift.opened && v < 150 && lift.open.target === 0 && lift.out.target !== 1000) slideOut(true);
 };
 lift.open.onRest = () => { if (lift.fold && lift.opened) placeFoldHit(); };
-lift.out.onRest = (v) => { if (lift.swapping && !v && sheet.open) slideOut(true); else arrived(); };
+lift.out.onRest = (v) => {
+  if (lift.held && v === (lift.wanted ? lift.held : 0)) { // gone, or back where it was
+    lift.held = 0;
+    poseKit();
+    if (lift.wanted && sheet.open && v < 1000) { slideOut(true); return; }
+  }
+  if (lift.swapping && !v && sheet.open) slideOut(true); else arrived();
+};
 lift.turn.onUpdate = () => { poseKit(); if (!sheet.open) putBack(); };
 lift.turn.onRest = (v) => { lift.turn.value = lift.turn.target = v - facing(); };
 
@@ -2253,6 +2265,16 @@ function swapGame() {
   out.drive(0, 0.75 * out.value / off);
 }
 
+const LEAVING = 0.38; // seconds
+
+/** A console goes back to how it sits on its shelf. */
+function leave() {
+  const { out } = lift;
+  if (!out.value) return;
+  lift.held ||= out.value;
+  out.drive(0, LEAVING * out.value / lift.held);
+}
+
 function slideOut(out) {
   lift.wanted = out;
   lift.swapping = false;
@@ -2260,7 +2282,9 @@ function slideOut(out) {
   if (seconds) {
     if (out && !lift.out.value && lift.shown) { lift.game++; insertGame(); }
     lift.shown = true;
-    lift.out.drive(out ? 1000 : 0, out ? seconds * (1 - lift.out.value / 1000) : Math.min(0.8, seconds * lift.out.value / 1000));
+    if (!out) leave();
+    else if (lift.held && lift.out.value) lift.out.drive(lift.held, LEAVING * (1 - lift.out.value / lift.held) || 0.01);
+    else lift.out.drive(1000, seconds * (1 - lift.out.value / 1000));
     return;
   }
   lift.out.to(out ? 1000 : 0, out ? { damping: 0.86, response: lift.kit?.pieces > 1 ? 0.64 : 0.5 } : { damping: 1, response: 0.3 });
@@ -2268,7 +2292,7 @@ function slideOut(out) {
 
 /** The way back, once the medium is nearly inside and the cover nearly closed and facing you. */
 function putBack() {
-  if (lift.out.value >= (lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
+  if (lift.out.value >= (lift.held ? lift.held * 0.55 : lift.kit?.seconds ? 1 : 500) || lift.open.value >= 300 || Math.abs(lift.turn.value - facing()) >= 300) return;
   if (sheet.spring.target !== 0) sheet.spring.to(0, { damping: 1, response: lift.from ? 0.36 : 0.22 });
 }
 
@@ -2311,6 +2335,7 @@ function endLift() {
   lift.turn.value = lift.turn.target = lift.turn.velocity = 0;
   lift.fold = null;
   lift.opened = lift.shown = lift.swapping = false;
+  lift.held = 0;
   hideLiftSource();
   $('sheet').style.opacity = '';
   liftStopped();
@@ -2409,6 +2434,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
   if (sheet.mode === 'lift') { // from here on the medium goes in by itself, from where the finger left it and as fast
     const speed = lift.drag.value > 0 && velocity > 0 ? velocity / ($('sheet').offsetHeight * CLOSE_AT) : 0;
     const out = lift.out.value * (1 - tucked());
+    if (lift.kit?.leave) lift.held ||= lift.out.value;
     if (speed) lift.out.velocity = -Math.min(speed * lift.out.value, out * 20); // no faster than it can stop
     lift.turn.value = turnShown();
     lift.out.value = out;
@@ -2438,7 +2464,7 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     lift.wanted = lift.opened = lift.swapping = false;
     if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.26 });
     if (lift.turn.value !== facing()) lift.turn.to(facing(), { damping: 1, response: 0.3 });
-    if (lift.kit.seconds && lift.out.value) lift.out.drive(0, Math.min(0.45, lift.kit.seconds * lift.out.value / 1000));
+    if (lift.kit.seconds && lift.out.value) leave();
     else if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
     else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
