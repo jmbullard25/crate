@@ -76,6 +76,15 @@ Optional. A small server (Python and SQLite, no other dependencies) keeps one co
 
 You need a NAS that runs Docker containers (on Synology, **Container Manager**; on QNAP, **Container Station**).
 
+**With the installer.** `./scripts/build-installer.sh` makes `build/Install Crate.zip`, one file with everything in it, which you can also give to someone who doesn't have this repo.
+
+- **From a Mac:** turn on SSH in the NAS's settings, unzip it and double-click **Install Crate.command**. It asks for the NAS's address and your sign-in there, a folder and a password for Crate, and opens Crate when it's done. If macOS blocks a downloaded copy, choose **Done**, then **Open Anyway** in System Settings → Privacy & Security.
+- **On the NAS or any Linux computer with Docker:** `sh "Install Crate.command"`.
+
+To update, run a newer one the same way. It copies the collection to `data/backups/` first, keeps your password and compose file, and goes back to the previous version if the new one doesn't start.
+
+**By hand:**
+
 1. Copy this repo to a folder on the NAS.
 2. In that folder, copy `.env.example` to `.env` and choose a password. On Synology, also create an empty `data` folder.
 3. Start it: `docker compose up -d --build`, or create a project from the folder in Container Manager.
@@ -87,7 +96,7 @@ To bring in a collection you already have in another copy of the web app, use **
 | --- | --- |
 | Your data | `data/crate.db`, with a copy for each of the last 14 days it changed in `data/backups/` |
 | Go back to a backup | Stop the container, replace `data/crate.db` with a backup, start it. Items a connected device still has are added back, so use **Stop Syncing Here** on each device first, and connect a fresh browser |
-| Update | Copy the new version over the old (keep `.env` and `data`), then `docker compose up -d --build` |
+| Update | Run a newer installer, or copy the new version over the old (keep `.env` and `data`), then `docker compose up -d --build` |
 | Edits on two devices | Different fields of one item are both kept; for the same field, the last to sync wins. An item deleted on one device but edited on another is kept |
 
 **Use HTTPS if you can.** Over plain `http://`, browsers don't let Crate install or open without a connection, and the password crosses your network unencrypted. Your NAS's reverse proxy with a certificate, or [Tailscale](https://tailscale.com/kb/1312/serve), fixes both. The address counts as a new site to the browser, so pick it before connecting your devices. Don't forward the port to the internet without HTTPS.
