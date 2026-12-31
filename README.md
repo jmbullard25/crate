@@ -158,3 +158,7 @@ Stored in `~/Library/Application Support/Crate/` (File → Show Library in Finde
 - `Artwork/` — one JPEG per item
 
 Back up that folder and you've backed up everything. Set `CRATE_LIBRARY_DIR` to point the app at a different folder.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The barcode reader in `web/vendor/zxing-wasm/` keeps its own MIT license.
