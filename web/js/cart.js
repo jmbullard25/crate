@@ -1,14 +1,11 @@
 // The color of a game's cartridge or card: the usual one for its console, the one a well-known game came in, or chosen by hand.
 import { colorName, hexOf, packVinylColor, unpackVinylColor } from './vinyl.js';
 
-// The plastic in each drawing in media.js: the shell's own color first, then its lighter and darker parts.
+// The plastic in each drawing in cartridges.js and media.js: the shell's own color first, then any other shades of it.
 const SHELLS = {
-  nes: ['#a5a6a8', '#959699', '#7b7c80', '#6e6f73'], snes: ['#b9b8bd', '#a5a4aa', '#8b8a91', '#8d8c93'], n64: ['#8e9095', '#a6a8ad', '#7f8186', '#74767b', '#66686d'],
-  gameBoy: ['#a9abb0', '#94969c', '#8b8d93', '#7c7e84'], gameBoyColor: ['#a59cc9'], gameBoyAdvance: ['#56575f', '#6b6c75', '#3f4047', '#8a8b94'],
-  ds: ['#3b3c42', '#2a2b30', '#77787f'], ds3: ['#d3d5da', '#b4b7be', '#8c9098'], card: ['#3a3b40', '#6a6b72'], switch2: ['#d2342f', '#f0a29d'], vita: ['#26282f', '#4d505a'],
-  famicom: ['#c33b34', '#a52f2a', '#8f2823'], superFamicom: ['#b6b7bb', '#a4a5aa', '#8b8c92', '#93949a'], virtualBoy: ['#2a2a2f', '#17171a'],
-  masterSystem: ['#26262a', '#3c3c42', '#6a6a72'], gameGear: ['#2c2c31', '#48484f', '#1b1b1f', '#6a6a72'], cartridge: ['#2b2b30', '#1f1f23', '#3a3a40'],
-  neoGeo: ['#202024', '#17171a', '#303036', '#37373d'], atari: ['#222226', '#303036', '#36363c', '#111113'], lynx: ['#3b3c42', '#53545b'], jaguar: ['#26262a', '#111113'], intellivision: ['#2b2622', '#463e37'],
+  nes: ['#8e8f92'], snes: ['#a9a7ae'], n64: ['#8f9094'], gameBoy: ['#b1a9ae'], gameBoyColor: ['#7b7c85'], gameBoyAdvance: ['#55565b'], ds: ['#4b4c54'], ds3: ['#e6e6e8'],
+  card: ['#33343a'], switch2: ['#d2342f'], vita: ['#2b2d33'], famicom: ['#c33b34'], superFamicom: ['#bcbec3'], virtualBoy: ['#b5b1b6'], masterSystem: ['#2a2a2e'], gameGear: ['#2b2b30'],
+  neoGeo: ['#232327'], atari: ['#26262a'], lynx: ['#4c4f58'], jaguar: ['#2a2a2e'], cartridge: ['#2b2b30', '#1f1f23', '#3a3a40'], intellivision: ['#2b2622', '#463e37'],
 };
 export const hasShell = (medium) => !!SHELLS[medium];
 export const isCard = (medium) => ['card', 'switch2', 'ds', 'ds3', 'vita'].includes(medium);
@@ -57,10 +54,11 @@ export function dyed(html, medium, { color, clear, by }) {
   const [base, ...rest] = SHELLS[medium];
   if (!by && !clear) return html;
   const tones = Object.fromEntries([base, ...rest].map((tone) => [tone, shade(hexOf(color), tone, base)]));
-  const plastic = html.replace(/(fill|stroke)="(#[0-9a-f]{6})"/g, (all, kind, tone) => (tones[tone] ? `${kind}="${tones[tone]}"${clear ? ` ${kind}-opacity="${tone === base ? 0.68 : 0.5}"` : ''}` : all));
+  const plastic = html.replace(/(fill|stroke)="(#[0-9a-f]{6})"/g, (all, kind, tone) => (tones[tone] ? `${kind}="${tones[tone]}"${clear ? ` ${kind}-opacity="${tone === base ? 0.58 : 0.45}"` : ''}` : all));
   if (!clear) return plastic;
   const [, w, h] = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(html).map(Number), at = (x, y, ww, hh, fill) => `<rect x="${w * x}" y="${h * y}" width="${w * ww}" height="${h * hh}" fill="${fill}"/>`;
-  const pins = Array.from({ length: 16 }, (_, i) => at(0.155 + i * 0.0435, 0.905, 0.026, 0.055, '#d9b765')).join('');
-  const shell = html.match(new RegExp(`<(path|rect)[^>]*fill="${base}"/>`))[0].replace(base, '#e9edf0'); // light behind it
-  return plastic.replace(/<svg [^>]*>/, (open) => `${open}${shell}${at(0.11, 0.2, 0.78, 0.77, '#3f7a5f')}${at(0.17, 0.82, 0.24, 0.06, '#26272c')}${at(0.56, 0.82, 0.26, 0.06, '#26272c')}${pins}`);
+  const [x, y, ww, hh] = medium === 'gameBoyColor' ? [0.055, 0.075, 0.89, 0.895] : [0.11, 0.2, 0.78, 0.77], n = 20;
+  const pins = Array.from({ length: n }, (_, i) => at(x + ww * (0.03 + (i * 0.945) / n), 0.925, (ww * 0.6) / n, 0.045, '#d9b765')).join('');
+  const shell = html.match(new RegExp(`<(path|rect)[^>]*fill="${base}"/>`))[0].replace(base, '#d3d7dc'); // light behind it
+  return plastic.replace(/<svg [^>]*>/, (open) => `${open}${shell}${at(x, y, ww, hh, '#24583f')}${at(0.17, 0.82, 0.24, 0.06, '#26272c')}${at(0.56, 0.82, 0.26, 0.06, '#26272c')}${pins}`);
 }

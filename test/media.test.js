@@ -99,9 +99,9 @@ test('the color of a cartridge', () => {
   assert.deepEqual([mine.vinylColor, name(mine), cartColor(mine, 'n64').by], ['Solid, See-through, Green', 'See-through Green', 'you']);
   assert.equal(name(game('Star Fox 64', 'N64', 'Splatter, Red, Black')), 'Usual Color'); // it was a record before
   assert.deepEqual(['n64', 'card', 'disc', 'huCard'].map(hasShell), [true, true, false, false]);
-  const html = '<svg viewBox="0 0 10 10"><path d="M0 0" fill="#a5a6a8"/><text>#a5a6a8</text></svg>';
-  assert.equal(dyed(html, 'nes', { color: '#a5a6a8', clear: false, by: '' }), html);
-  assert.equal(dyed(html, 'nes', { color: '#cf2b2b', clear: false, by: 'you' }), html.replace('"#a5a6a8"', '"#cf2b2b"'));
+  const html = '<svg viewBox="0 0 10 10"><path d="M0 0" fill="#8e8f92"/><text>#8e8f92</text></svg>';
+  assert.equal(dyed(html, 'nes', { color: '#8e8f92', clear: false, by: '' }), html);
+  assert.equal(dyed(html, 'nes', { color: '#cf2b2b', clear: false, by: 'you' }), html.replace('"#8e8f92"', '"#cf2b2b"'));
   assert.match(dyed(html, 'nes', { color: '#cf2b2b', clear: true, by: 'you' }), /fill="#cf2b2b" fill-opacity/);
 });
 
