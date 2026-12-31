@@ -2123,11 +2123,11 @@ function nextGame(later = 0) {
 
 /** Puts it in, with its cover as soon as that's there. */
 async function insertGame() {
-  const { kit } = lift, game = nextGame();
-  kit.insert(game, game && store.cachedThumbURL(game.id));
+  const { kit } = lift, game = nextGame(), shell = game && shellOf(game), look = shell && cartColor(game, shell);
+  kit.insert(game, game && store.cachedThumbURL(game.id), look);
   if (!game?.hasArtwork || store.cachedThumbURL(game.id)) return;
   const url = await store.thumbURL(game).catch(() => null);
-  if (url && lift.kit === kit && nextGame() === game) kit.insert(game, url);
+  if (url && lift.kit === kit && nextGame() === game) kit.insert(game, url, look);
 }
 
 /** Redraws them when the open item changed in a way that shows. `whole`: its picture did. */
