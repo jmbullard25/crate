@@ -4,6 +4,7 @@
 // Local first: the collection in IndexedDB stays complete and editable offline. For every item we remember a "base",
 // the server's version when we last heard from it. Whatever differs from the base is a local change still to send, so
 // nothing needs queueing and an interrupted sync simply carries on next time.
+import { ownPictures } from './extras.js';
 import { normalize } from './model.js';
 import { store } from './store.js';
 
@@ -34,6 +35,7 @@ let account = null;       // {credentials, library, since}
 let bases = new Map();    // id -> {id, data, artwork}
 let deletes = new Set();  // removed here, not yet confirmed by the server
 let covers = new Map();   // id -> token: cover chosen or removed here, not yet sent
+let pictures = new Set(); // ids of pictures the server has
 let running = null, again = false, timer = null, lastSync = null;
 const listeners = new Set();
 
@@ -66,6 +68,7 @@ export const sync = {
       bases = new Map(saved.map((b) => [b.id, { ...b, data: pick(normalize({ ...b.data, id: b.id })) }]));
       deletes = await tx('meta', 'readonly', (s) => s.get('deletes')) ?? deletes;
       covers = await tx('meta', 'readonly', (s) => s.get('covers')) ?? covers;
+      pictures = await tx('meta', 'readonly', (s) => s.get('pictures')) ?? pictures;
       setStatus('syncing');
     } else if (await serverHere()) setStatus('available');
     else return;
@@ -184,14 +187,17 @@ async function run() {
   await pull();
   await push();
   await sendCovers();
+  await sendPictures();
   await fetchCovers();
+  await fetchPictures();
 }
 
 async function forget() {
-  bases.clear(); deletes.clear(); covers.clear();
+  bases.clear(); deletes.clear(); covers.clear(); pictures.clear();
   await tx('bases', 'readwrite', (s) => { s.clear(); });
   await saveMeta('deletes', deletes);
   await saveMeta('covers', covers);
+  await saveMeta('pictures', pictures);
 }
 
 async function pull() {
@@ -339,5 +345,35 @@ async function fetchCovers() {
       if (!covers.has(id) && store.get(id)?.hasArtwork && bases.get(id)?.artwork === version) await store.putArtworkBlob(id, blob);
     }));
     store.coversArrived(ids);
+  }
+}
+
+/** Your own pictures of inserts and gatefolds. They never change, so each goes one way once. */
+async function sendPictures() {
+  for (const id of new Set(store.items.flatMap(ownPictures))) {
+    if (pictures.has(id)) continue;
+    const blob = await store.getPicture(id);
+    if (!blob) continue; // from another device, see below
+    try { await api(`picture/${id}`, { method: 'PUT', body: blob }); } catch (e) {
+      if (e.status === 404) return; // an older server
+      if (![400, 415].includes(e.status)) throw e;
+      console.warn('Crate sync: picture not sent', e);
+    }
+    pictures.add(id);
+    await saveMeta('pictures', pictures);
+  }
+}
+
+async function fetchPictures() {
+  const wanted = store.items.flatMap(ownPictures);
+  if (!wanted.length) return;
+  const have = new Set(await store.pictureKeys());
+  for (const id of new Set(wanted)) {
+    if (have.has(id)) continue;
+    let blob;
+    try { blob = await (await api(`picture/${id}`)).blob(); } catch (e) { if (e.status === 404) continue; throw e; } // still on its way there
+    await store.putPicture(id, blob);
+    pictures.add(id);
+    await saveMeta('pictures', pictures);
   }
 }

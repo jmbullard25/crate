@@ -2,7 +2,7 @@
 // Everything stays on this device, unless it's connected to a Crate server (see sync.js).
 
 const DB_NAME = 'crate';
-let dbPromise, thumbsPromise;
+let dbPromise, thumbsPromise, picturesPromise;
 
 function open() {
   return dbPromise ??= new Promise((resolve, reject) => {
@@ -31,8 +31,18 @@ function openThumbs() {
   });
 }
 
+// Your own pictures of inserts and gatefolds, by the ids in the items' `extras`. A picture never changes: another one has another id.
+function openPictures() {
+  return picturesPromise ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('crate-pictures', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('pictures');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 function tx(store, mode, fn) {
-  return (store === 'thumbs' ? openThumbs() : open()).then((db) => new Promise((resolve, reject) => {
+  return ({ thumbs: openThumbs, pictures: openPictures }[store] ?? open)().then((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     const result = fn(t.objectStore(store));
     t.oncomplete = () => resolve(result instanceof IDBRequest ? result.result : result);
@@ -56,6 +66,10 @@ export const db = {
     const [ids, blobs] = await Promise.all([db.allThumbKeys(), tx('thumbs', 'readonly', (s) => s.getAll())]);
     return ids.length === blobs.length ? ids.map((id, n) => [id, blobs[n]]) : [];
   },
+  getPicture: (id) => tx('pictures', 'readonly', (s) => s.get(id)),
+  putPicture: (id, blob) => tx('pictures', 'readwrite', (s) => s.put(blob, id)),
+  deletePictures: (ids) => tx('pictures', 'readwrite', (s) => { for (const id of ids) s.delete(id); }),
+  allPictureKeys: () => tx('pictures', 'readonly', (s) => s.getAllKeys()),
   allThumbKeys: () => tx('thumbs', 'readonly', (s) => s.getAllKeys()),
 };
 

@@ -1,6 +1,7 @@
 // In-memory collection backed by IndexedDB, with undo for destructive changes.
 import { db, requestPersistence } from './db.js';
 import { mergeOf } from './duplicates.js';
+import { ownPictures } from './extras.js';
 import { downscaleImage } from './io.js';
 import { arrangement, copiesOf, countIn, divisionOf, FORMAT_KEYS, inSection, kindOf, matches, newID, normalize, quantity, withCopy, withCopyChanged, withoutCopy } from './model.js';
 
@@ -29,6 +30,7 @@ export const store = {
     this.ready = true;
     requestPersistence();
     emit();
+    forgetPictures().catch(() => {});
   },
 
   subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -332,6 +334,11 @@ export const store = {
   /** Stores artwork for an item that's about to be added (no item update). */
   putArtworkBlob: (id, blob) => saveArtwork(id, blob),
 
+  // ---------- Pictures of inserts and gatefolds ----------
+  getPicture: (id) => db.getPicture(id),
+  putPicture: (id, blob) => db.putPicture(id, blob),
+  pictureKeys: () => db.allPictureKeys(),
+
   artworkKeys: () => db.allArtworkKeys(),
 
   // ---------- Changes from other devices ----------
@@ -413,6 +420,13 @@ async function makeThumb(id) {
   if (change !== coverChanges.get(id)) { await db.deleteThumb(id); prepareAgain = true; return false; }
   keepThumb(id, thumb);
   return true;
+}
+
+/** Pictures that no item has anymore. Only when Crate starts: until then they're there for Undo. */
+async function forgetPictures() {
+  const keys = await db.allPictureKeys(), used = new Set(store.items.flatMap(ownPictures));
+  const gone = keys.filter((id) => !used.has(id));
+  if (gone.length) await db.deletePictures(gone);
 }
 
 function pushUndo(label, undo, finalize) {

@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
+import { amongCopies, arrangement, CONDITIONS, copiesOf, countIn, creatorLabel, displayTitle, divisionOf, dlcList, FORMAT_KEYS, formatOf, FORMATS, hasTracks, hoursToMinutes, inSection, isDigital, isPlayed, kindOf, lastAdded, newID, newItem, parseDivision, parseLibrary, playTime, quantity, sameName, SECTIONS, sectionName, SORTS, trackList, valueOf, withCopyChanged } from './model.js';
 import { downscaleImage, download, exportCSV, makeBackup, parseCollectionCSV, readBackup } from './io.js';
 import { project, reducedMotion, rubberband, Spring, VelocityTracker } from './spring.js';
 import { store } from './store.js';
@@ -7,6 +7,9 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
+import { canFold, guessInside, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, likeness, ownPictures, picturesOf, readExtras, withGatefold, withKind, withoutPicture, withPictures } from './extras.js';
+import { makeFold } from './gatefold.js';
+import { openViewer } from './viewer.js';
 import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
@@ -535,7 +538,9 @@ function refreshPlay(id, whole = false) {
 
 /** What goes with the cover, which moves in by itself (see lift). Without a picture, the cover is where you add one. */
 function stageHTML(item) {
-  if (item.hasArtwork) return '<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>';
+  if (item.hasArtwork) return `<button class="stage-hit" data-action="slide" aria-label="What’s inside" aria-pressed="true"></button>
+    <button class="fold-hit" data-action="fold" aria-expanded="false" aria-label="Open the gatefold" hidden><span class="fold-tip">${icon('gatefold')}Open</span></button>
+    <button class="btn primary fold-add" data-action="add-inside" hidden>${icon('photo')}Add a Photo of the Inside</button>`;
   return `<button class="stage-hit" data-action="artwork" aria-label="Choose your own image"></button>
     <span class="cover-hint">${matchMedia('(hover: hover)').matches ? 'Drop cover art here' : 'Tap to add your own photo'}</span>
     <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`;
@@ -722,6 +727,8 @@ function detailHTML(item) {
       <button class="btn" data-action="artwork" title="Choose your own image" aria-label="Choose your own image">${icon('photo')}</button>
     </div>
 
+    <section data-extras aria-label="Inserts and extras">${extrasHTML(item)}</section>
+
     <div class="detail-columns"><div>
     <div class="group-title">Details</div>
     <div class="group">
@@ -837,6 +844,7 @@ function bindDetail(root, id) {
   const detail = root.querySelector('[data-detail]');
   if (!trackList(store.get(id)) && trackLookups.get(id) !== 'none') lookUpTracks(id);
   lookUpPressing(id);
+  lookUpPhotos(id);
   detail.addEventListener('toggle', (e) => { if (e.target.matches('.vinyl-pick')) stage()?.classList.toggle('stay', e.target.open); }, true); // the record stays in sight while you color it
 
   vinylPart = 0;
@@ -876,6 +884,8 @@ function bindDetail(root, id) {
       refreshCreator(detail, item);
       if (!item.hasArtwork) refreshKit(true); // the placeholder has the format's shape
       lookUpPressing(id);
+      lookUpPhotos(id);
+      refreshExtras();
       refreshTracks(id);
       refreshPlay(id, true);
       showPhysical(detail, item);
@@ -924,8 +934,20 @@ function bindDetail(root, id) {
     } else if ('vinylReset' in t.dataset) {
       store.update(id, { vinylColor: withRecordColor(item, vinylDisc, '') });
     } else if (t.dataset.action === 'slide') {
-      slideOut(!lift.wanted);
+      if (lift.opened) openFold(false); else slideOut(!lift.wanted);
       t.setAttribute('aria-pressed', lift.wanted);
+    } else if (t.dataset.action === 'fold') {
+      openFold(!lift.opened);
+      haptic();
+    } else if (t.dataset.action === 'add-inside' || t.dataset.action === 'add-extras') {
+      pickExtras(id, t.dataset.action === 'add-inside');
+    } else if (t.dataset.picture) {
+      showPictures(id, Number(t.dataset.picture));
+    } else if (t.dataset.action === 'gatefold') {
+      const on = !isGatefold(item);
+      if (!on && lift.opened) openFold(false);
+      store.update(id, withGatefold(item, on));
+      haptic();
     } else if (t.dataset.action === 'own') {
       moveItems(new Set([id]), false, id);
     } else if (t.dataset.action === 'more-copies') {
@@ -994,6 +1016,153 @@ function refreshDetailCover(id) {
     d.querySelector('.stage').insertAdjacentHTML('beforeend', stageHTML(store.get(id)));
     if (lift.id === id) refreshKit(true);
   }
+}
+
+// ============ Inserts & extras ============
+
+const photoLookups = new Map(); // Discogs id -> 'busy' | 'failed' | what discogs.pictures says, for as long as Crate is open
+const photosOf = (item) => photoLookups.get(item.discogsID)?.photos ?? [];
+const pictureURLs = new Map(); // id or path -> promise of an address
+
+/** The address of a picture at full size, asked for once. */
+function pictureURL(p) {
+  const key = p.id ?? p.path;
+  if (!pictureURLs.has(key)) {
+    pictureURLs.set(key, (async () => {
+      const blob = p.id ? await store.getPicture(p.id) : await (await sync.request(p.path)).blob();
+      if (!blob) throw new Error('not here yet');
+      return URL.createObjectURL(blob);
+    })().catch((e) => { pictureURLs.delete(key); throw e; }));
+    for (const [old, url] of pictureURLs) { // the ones looked at last are kept
+      if (pictureURLs.size <= 60) break;
+      pictureURLs.delete(old);
+      url.then(URL.revokeObjectURL, () => {});
+    }
+  }
+  return pictureURLs.get(key);
+}
+
+function extrasHTML(item) {
+  if (!hasExtras(item)) return '';
+  const pictures = picturesOf(item, photosOf(item)), looking = photoLookups.get(item.discogsID) === 'busy';
+  const add = (inside) => `<button class="${inside}" data-action="add-extras">${icon('plus')}Add Photos</button>`;
+  const tiles = pictures.map((p, n) => `<button class="extra" data-picture="${n}" style="--ar:${Math.max(0.6, Math.min(2.1, p.w / p.h || 1)).toFixed(3)}" aria-label="${esc(kindName(p.kind) || `Picture ${n + 1}`)}">
+    <span><img alt="" loading="lazy" referrerpolicy="no-referrer" ${p.id ? `data-own="${p.id}"` : `src="${esc(p.thumb)}"`}></span>${p.kind ? `<small>${kindName(p.kind)}</small>` : ''}</button>`).join('');
+  const folds = canFold(item) && item.hasArtwork ? `<button class="btn toggle" data-action="gatefold" aria-pressed="${isGatefold(item)}">${icon('gatefold')}Gatefold</button>` : '';
+  const strip = pictures.length || looking ? `<div class="extras">${tiles}${looking ? '<i class="extra-wait" aria-hidden="true"></i>'.repeat(3) : ''}${add('extra-add')}</div>` : '';
+  return `<div class="group-title">Inserts & Extras</div>${strip}
+    <div class="extras-foot">${strip ? '' : `<button class="btn" data-action="add-extras">${icon('plus')}Add Photos</button>`}${folds}
+      ${photosOf(item).length ? `<a class="link-btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Data provided by Discogs.</a>` : ''}</div>`;
+}
+
+/** Redraws the open item's pictures and its gatefold when they changed. */
+function refreshExtras() {
+  const section = document.querySelector('[data-detail] [data-extras]');
+  const item = section && store.get(section.closest('[data-detail]').dataset.detail);
+  if (!item) return;
+  const html = extrasHTML(item);
+  if (section.shown !== html) {
+    const left = section.querySelector('.extras')?.scrollLeft, had = section.contains(document.activeElement) ? Object.entries(document.activeElement.dataset)[0] : null;
+    section.innerHTML = section.shown = html;
+    if (left) section.querySelector('.extras')?.scrollTo(left, 0);
+    if (had) [...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1])?.focus({ preventScroll: true });
+  }
+  for (const img of section.querySelectorAll('img[data-own]:not([src])')) pictureURL({ id: img.dataset.own }).then((url) => { img.src = url; }, () => {});
+  refreshFold();
+}
+
+/** Asks Discogs which photos it has of this pressing, and looks for the inside of a gatefold among them. */
+async function lookUpPhotos(id) {
+  const { discogsID } = store.get(id) ?? {};
+  if (!discogsID || !hasExtras(store.get(id))) return;
+  if (!photoLookups.get(discogsID)?.photos && photoLookups.get(discogsID) !== 'busy') {
+    if (!await discogs.connected()) return;
+    photoLookups.set(discogsID, 'busy');
+    refreshExtras();
+    const found = await discogs.pictures(discogsID).catch(() => 'failed');
+    await settled();
+    photoLookups.set(discogsID, found);
+  }
+  refreshExtras();
+  let item = store.get(id);
+  if (!item) return;
+  const { gatefold: named } = photoLookups.get(discogsID);
+  // Kept with the item, so that it opens right away the next time.
+  if (named && canFold(item) && !isGatefold(item) && readExtras(item).gatefold == null) await store.update(id, withGatefold(item, true));
+  item = { ...store.get(id) };
+  const inside = await guessInside(item, photosOf(item), named, async (p) => looksLikeCover(item, p)).catch(() => null);
+  const now = store.get(id);
+  if (inside && now && now.extras === item.extras) { await settled(); await store.update(id, withKind(now, inside, 'both')); }
+}
+
+/** Whether the right half of a wide photo is the front cover: then it shows the outside. */
+async function looksLikeCover(item, photo) {
+  const gray = async (blob, half) => {
+    const bitmap = await createImageBitmap(blob), size = 24;
+    const context = Object.assign(document.createElement('canvas'), { width: size, height: size }).getContext('2d', { willReadFrequently: true });
+    const from = half ? bitmap.width / 2 : 0;
+    context.drawImage(bitmap, from, 0, bitmap.width - from, bitmap.height, 0, 0, size, size);
+    const { data } = context.getImageData(0, 0, size, size);
+    return Array.from({ length: size * size }, (_, i) => data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11);
+  };
+  const cover = await store.getArtworkBlob(item.id);
+  if (!cover) return false;
+  return likeness(await gray(cover), await gray(await (await fetch(await pictureURL(photo))).blob(), true)) > 0.6;
+}
+
+function pickExtras(id, inside) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: !inside });
+  input.addEventListener('change', () => addPictures(id, [...input.files], inside));
+  input.click();
+}
+
+/** Keeps your own pictures with an item. `inside` is one that shows an open gatefold. */
+async function addPictures(id, files, inside = false) {
+  const added = [];
+  let failed = 0;
+  for (const file of files) {
+    try {
+      const blob = await downscaleImage(file, 1800), bitmap = await createImageBitmap(blob), picture = { id: newID(), w: bitmap.width, h: bitmap.height, kind: '' };
+      bitmap.close();
+      await store.putPicture(picture.id, blob);
+      added.push(picture);
+    } catch { failed++; }
+  }
+  if (failed) toast(failed === 1 ? 'That image couldn’t be read.' : `${failed} images couldn’t be read.`);
+  const item = store.get(id);
+  if (!added.length || !item) return;
+  const games = kindOf(item.format) === 'game';
+  let next = { ...item, ...withPictures(item, added) };
+  for (const p of added) {
+    const opens = inside || (isSpread(p) && isGatefold(next) && !readExtras(next).list.some((e) => KINDS[e.kind]?.inside));
+    next = { ...next, ...withKind(next, p, opens ? 'both' : games ? 'manual' : 'insert') };
+  }
+  await store.update(id, { extras: next.extras });
+}
+
+function showPictures(id, at) {
+  const list = picturesOf(store.get(id), photosOf(store.get(id)));
+  const kindOfNow = (p) => picturesOf(store.get(id) ?? { extras: '' }, [p]).find((e) => (p.id ? e.id === p.id : e.key === p.key))?.kind ?? '';
+  openViewer({
+    at,
+    pictures: list.map((p) => ({ src: () => pictureURL(p), alt: '', of: p })),
+    foot: (n) => {
+      const p = list[n], item = store.get(id), kind = kindOfNow(p);
+      return `<label><span>Shows</span><select data-kind><option value="">Not Labeled</option>${kindsFor(item).map((k) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${KINDS[k].name}</option>`).join('')}</select></label>
+        ${p.id ? `<button class="btn" data-remove aria-label="Remove this picture">${icon('trash')}</button>` : `<a class="btn" href="https://www.discogs.com/release/${item.discogsID}" target="_blank" rel="noopener">Discogs</a>`}`;
+    },
+    onFoot: (e, n) => {
+      const item = store.get(id), p = list[n];
+      if (!item) return 'gone';
+      if (e.type === 'change' && e.target.matches('[data-kind]')) { store.update(id, withKind(item, p, e.target.value)); return null; }
+      if (e.type !== 'click' || !e.target.closest('[data-remove]')) return null;
+      const before = item.extras, after = withoutPicture(item, p);
+      store.update(id, after);
+      toast('Removed picture', 'Undo', () => { if (store.get(id)?.extras === after.extras) store.update(id, { extras: before }); });
+      list.splice(n, 1);
+      return 'gone';
+    },
+  });
 }
 
 // ============ Find cover art (open sources) ============
@@ -1698,14 +1867,24 @@ const lift = {
   out: new Spring(0), // how far the medium is out
   wanted: true, // whether it should be
   drag: new Spring(0, { damping: 1, response: 0.35 }), // phones: pulled down by the header
+  fold: null, // the cover as something that opens, see gatefold.js; only for a gatefold
+  open: new Spring(0, { damping: 1, response: 0.55 }), // how far it's open
+  opened: false, // whether it should be
   moving: false,
   waiting: [], // work held back until it stops, see settled
 };
 lift.drag.onUpdate = () => { if (sheet.mode === 'lift') applySheet(sheet.spring.value); };
 lift.out.onUpdate = (v) => {
   lift.kit?.pose(v / 1000, sheet.spring.value / 1000);
-  if (!sheet.open && v < 500) putBack();
+  if (!sheet.open && v < 500 && lift.open.value < 300) putBack();
+  if (sheet.open && lift.opened && v < 200 && lift.open.target !== 1000) lift.open.to(1000, { damping: 1, response: 0.6 });
 };
+lift.open.onUpdate = (v) => {
+  lift.fold?.pose(v / 1000);
+  if (!sheet.open) { if (v < 300 && lift.out.value < 500) putBack(); return; }
+  if (!lift.opened && v < 150 && lift.open.target === 0 && lift.out.target !== 1000) slideOut(true);
+};
+lift.open.onRest = () => { if (lift.fold && lift.opened) placeFoldHit(); };
 lift.out.onRest = () => arrived();
 
 /** Resolves once nothing is moving. Redrawing the page part-way would drop frames. */
@@ -1764,6 +1943,8 @@ function buildKit() {
     height: at.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom),
   });
   lift.key = kitKey(item);
+  lift.fold = null;
+  refreshFold();
   if (lift.from) lift.kit.el.style.setProperty('--grow', Math.max(1, lift.kit.h / lift.from.h));
   before?.forget();
   if (before) before.el.replaceWith(lift.kit.el); else at.prepend(lift.kit.el);
@@ -1780,12 +1961,66 @@ function refreshKit(whole = false) {
   if (whole || kitKey(item) !== lift.key) { lift.ar = whole || !item.hasArtwork ? coverShape(item) : lift.ar; buildKit(); }
 }
 
+/** Makes the cover one that opens, or not anymore, and puts the right pictures inside. */
+function refreshFold() {
+  const item = sheet.mode === 'lift' && lift.kit && store.get(lift.id), at = stage();
+  if (!item || !at) return;
+  if (!item.hasArtwork || !isGatefold(item)) {
+    if (lift.fold) { lift.fold.pose(0); lift.fold.el.remove(); lift.fold = null; lift.opened = false; lift.open.set(0); }
+    placeFoldHit();
+    return;
+  }
+  if (!lift.fold) {
+    const box = getComputedStyle(at);
+    lift.fold = makeFold(lift.kit, at.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight));
+    lift.fold.pose(lift.open.value / 1000);
+  }
+  const fold = lift.fold, inside = insideOf(picturesOf(item, photosOf(item))), key = JSON.stringify(Object.values(inside).map((p) => p?.id ?? p?.path));
+  fold.empty = !Object.values(inside).some(Boolean) && !readExtras(item).list.some((e) => KINDS[e.kind]?.inside); // that one is on its way
+  if (fold.key !== key) {
+    fold.key = key;
+    // Loaded ahead of time, so that they're there when it opens.
+    Promise.all(Object.entries(inside).map(async ([side, p]) => [side, p && await pictureURL(p).catch(() => null)])).then(async (urls) => {
+      await Promise.all(urls.map(async ([, src]) => { if (src) await Object.assign(new Image(), { src }).decode().catch(() => {}); }));
+      if (lift.fold === fold && fold.key === key) fold.show(Object.fromEntries(urls));
+    });
+  }
+  placeFoldHit();
+}
+
+/** The part of the stage that opens and closes it: the cover, or all of it once open. */
+function placeFoldHit() {
+  const at = stage(), hit = at?.querySelector('.fold-hit');
+  if (!hit || !lift.kit) return;
+  const { fold, kit, opened } = lift;
+  hit.hidden = !fold;
+  at.querySelector('.fold-add').hidden = !(fold?.empty && opened);
+  if (!fold) return;
+  const { x, y } = restingPlace(), r = opened ? fold.spread : { x: 0, y: 0, w: kit.w, h: kit.h };
+  hit.style.cssText = `left:${x + r.x}px;top:${y + r.y}px;width:${r.w}px;height:${r.h}px`;
+  hit.classList.toggle('open', opened);
+  hit.setAttribute('aria-expanded', opened);
+  hit.setAttribute('aria-label', opened ? 'Close the gatefold' : 'Open the gatefold');
+}
+
+/** What's inside goes in first, then the cover opens; and the other way around. */
+function openFold(open) {
+  if (!lift.fold || lift.opened === open) return;
+  lift.opened = open;
+  if (open) {
+    if (lift.out.value > 200) slideOut(false); else { slideOut(false); lift.open.to(1000, { damping: 1, response: 0.6 }); }
+  } else if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.42 });
+  else slideOut(true);
+  placeFoldHit();
+}
+
 /** Hands the cover to the sheet. */
 function land() {
   const { el } = lift.kit, at = stage(), { x, y } = restingPlace();
   if (el.parentElement !== at) at.prepend(el);
   el.style.transform = `translate(${x}px, ${y}px)`;
   at.classList.add('landed');
+  placeFoldHit();
 }
 
 /** Hands it back, to fly on its own. */
@@ -1852,6 +2087,10 @@ function endLift() {
   lift.out.value = lift.out.target = lift.out.velocity = 0;
   lift.drag.stop();
   lift.drag.value = 0;
+  lift.open.stop();
+  lift.open.value = lift.open.target = lift.open.velocity = 0;
+  lift.fold = null;
+  lift.opened = false;
   hideLiftSource();
   $('sheet').style.opacity = '';
   liftStopped();
@@ -1967,9 +2206,10 @@ function closeSheet({ immediate = false, velocity = 0, flyBack = true, replaced 
     if (!flyBack) lift.from = null;
     if (lift.from) takeOff(); else land();
     hideLiftSource();
-    lift.wanted = false;
+    lift.wanted = lift.opened = false;
+    if (lift.open.value) lift.open.to(0, { damping: 1, response: 0.26 });
     if (lift.out.value > 500) lift.out.to(0, { damping: 1, response: 0.26 });
-    else { lift.out.to(0, { damping: 1, response: 0.2 }); putBack(); }
+    else { lift.out.to(0, { damping: 1, response: 0.2 }); if (lift.open.value < 300) putBack(); }
   } else if (sheet.mode === 'sheet') sheet.spring.to(sheet.height, { velocity, damping: 1, response: 0.32 });
   else sheet.spring.to(0, { damping: 1, response: 0.22 });
 }
@@ -3063,10 +3303,11 @@ $('file-backup').addEventListener('change', async (e) => {
   e.target.value = '';
   if (!file) return;
   try {
-    const { items, artwork } = await readBackup(await file.text());
+    const { items, artwork, pictures } = await readBackup(await file.text());
     const existing = new Set(store.items.map((i) => i.id));
     const fresh = items.filter((i) => !existing.has(i.id));
     for (const i of fresh) if (artwork.has(i.id)) await store.putArtworkBlob(i.id, artwork.get(i.id));
+    for (const id of fresh.flatMap(ownPictures)) if (pictures.has(id)) await store.putPicture(id, pictures.get(id));
     if (!fresh.length) { toast('Everything in that backup is already here'); return; }
     await store.add(fresh, { undoLabel: `Restored ${plural(fresh.length, 'item')}` });
     setSection('all');
@@ -3085,7 +3326,7 @@ function exportSpreadsheet() {
 async function backup() {
   if (!store.items.length) { toast('Nothing to back up yet'); return; }
   toast('Preparing backup…');
-  const json = await makeBackup(store.items, store.getArtworkBlob);
+  const json = await makeBackup(store.items, store.getArtworkBlob, store.getPicture);
   download(`Crate Backup ${today()}.json`, json, 'application/json');
   toast(`Backed up ${plural(store.items.length, 'item')}`);
 }
@@ -3202,7 +3443,8 @@ function bindEvents() {
     if (detail.undo) return;
     refreshKit();
     refreshVinyl();
-    if (detail.fields?.every((f) => ['tracks', 'pressing', 'vinylColor'].includes(f))) return; // only the open item shows those, and lookUpTracks draws them
+    refreshExtras();
+    if (detail.fields?.every((f) => ['tracks', 'pressing', 'vinylColor', 'extras'].includes(f))) return; // only the open item shows those, and lookUpTracks draws them
     refreshCopies(detail.copies);
     refreshOwn();
     refreshMoney();
