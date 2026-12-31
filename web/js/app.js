@@ -7,12 +7,12 @@ import { sync } from './sync.js';
 import { defaultQuery, discogs, downloadCover, findCovers } from './covers.js';
 import { findTracks, totalTime } from './tracks.js';
 import { barcodeKey, consoleChoices, consoleNames, lookUpBarcode, ownConsole, tidyBarcode, validBarcode } from './barcode.js';
-import { findBack } from './boxes.js';
+import { findBack, frontCover, searchGames } from './boxes.js';
 import { backOf, canFold, canTurn, hasExtras, insideOf, isGatefold, isSpread, KINDS, kindName, kindsFor, ownPictures, picturesOf, readExtras, withFound, withGatefold, withKind, withoutPicture, withPictures, waitingFor, wantsBoxBack, withBoxBack } from './extras.js';
 import { findSides, isSquare, RULES, SIZE } from './inside.js';
 import { makeFold } from './gatefold.js';
 import { openViewer } from './viewer.js';
-import { alreadyHere, describe, findDuplicates, groupKey, waysToMerge } from './duplicates.js';
+import { alreadyHere, describe, findDuplicates, groupKey, nameKey, waysToMerge } from './duplicates.js';
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
@@ -2706,6 +2706,7 @@ const chosenGear = (title, artist, color) => drawnAs({ format: 'gameHardware', t
 /** `scan` is what a scanned barcode turned up: {code, match, trouble}, see openScan. */
 function openAdd(origin, scan) {
   const found = scan?.match;
+  const searchable = sync.connected; // your server has the list of games
   const here = parseDivision(state.section); // adding from a genre or console starts with it filled in
   const defaultFormat = formatOf(state.section) ?? 'vinyl';
   const toWishlist = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist';
@@ -2721,7 +2722,7 @@ function openAdd(origin, scan) {
   openSheet({
     origin,
     still: !!scan,
-    focus: found ? undefined : '[name="title"]',
+    focus: found ? undefined : isPlayed(format) && searchable ? '[data-pick-game]' : '[name="title"]',
     html: `<div data-adding><div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
       <form class="add" autocomplete="off">
         ${scan ? scannedHTML(scan) : `<button type="button" class="btn large scan-open" data-scan>${icon('barcode')}Scan Barcode</button>`}
@@ -2761,7 +2762,11 @@ function openAdd(origin, scan) {
       /** Under the formats: how the console or accessory will look, or the way to pick one. */
       const showGear = () => {
         let html = '';
-        if (format === 'gameHardware') {
+        if (isPlayed(format) && searchable) {
+          const game = pickedGame();
+          html = game ? `<div class="group"><button type="button" class="gear-picked" data-pick-game>${boxHTML(game)}<span class="txt"><strong>${esc(game.title)}</strong><span>${esc(aboutGame(game))}</span></span><span class="gear-change">Change</span></button></div>`
+            : `<button type="button" class="btn large gear-open" data-pick-game>${icon('search')}Find a Game…</button>`;
+        } else if (format === 'gameHardware') {
           const drawn = title.value.trim() ? chosenGear(title.value, form.elements.artist.value, color) : null;
           if (drawn && drawn.kind !== 'other') {
             const is = partOf({ title: title.value });
@@ -2774,6 +2779,7 @@ function openAdd(origin, scan) {
         if (now.html === html) return;
         const at = now.contains(document.activeElement) ? document.activeElement.dataset.gearColor : undefined;
         now.innerHTML = now.html = html;
+        loadBoxes(now);
         if (at) now.querySelector(`[data-gear-color="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
       };
       let filled = ''; // the console that came with a pick
@@ -2793,7 +2799,28 @@ function openAdd(origin, scan) {
           body.scrollTop += now.getBoundingClientRect().top - body.getBoundingClientRect().top - 12; // past the formats, down to what was picked
         },
       });
+      let game = null; // the one picked from the list of games
+      /** That one, as long as the form still says so: a shorter or longer title is fine, another console isn't. */
+      const pickedGame = () => {
+        if (!game || !isPlayed(format) || form.elements.artist.value.trim() !== game.artist) return null;
+        const typed = nameKey(title.value).split(' '), its = nameKey(game.title).split(' ');
+        return title.value.trim() && (typed.every((w) => its.includes(w)) || its.every((w) => typed.includes(w))) ? game : null;
+      };
+      const pickGame = () => openGames(body, { text: pickedGame() ? '' : title.value.trim(), artist: form.elements.artist.value.trim(), format }, {
+        named: (name) => { game = null; title.value = name || title.value; sync(); title.focus(); },
+        picked: (one) => {
+          game = one;
+          title.value = one.title;
+          form.elements.artist.value = one.artist;
+          form.elements.year.value = one.year ?? '';
+          sync();
+          haptic();
+          form.querySelector('[type="submit"]').focus({ preventScroll: true });
+          body.scrollTop += now.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+        },
+      });
       now.addEventListener('click', (e) => {
+        if (e.target.closest('[data-pick-game]')) { pickGame(); return; }
         const dab = e.target.closest('[data-gear-color]');
         if (dab) { color = dab.dataset.gearColor; sync(); haptic(); } else if (e.target.closest('[data-pick-gear]')) pickGear();
       });
@@ -2837,6 +2864,7 @@ function openAdd(origin, scan) {
         sync();
         haptic();
         if (t.dataset.part && !scan) pickGear();
+        else if (isPlayed(format) && !scan && searchable && !pickedGame()) pickGame();
       });
       const add = async (keepOpen) => {
         if (!title.value.trim()) return;
@@ -2851,9 +2879,11 @@ function openAdd(origin, scan) {
           isWishlist: form.elements.wishlist.checked,
         });
         buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice
+        const front = pickedGame()?.front && frontCover(game);
         await store.add([item]);
         haptic();
-        if (found) addScannedCover(item.id, found);
+        if (front) addCover(item.id, () => front);
+        else if (found) addScannedCover(item.id, found);
         if (scan && keepOpen) {
           openScan(origin, `Added “${item.title}”`);
         } else if (keepOpen) {
@@ -2862,8 +2892,9 @@ function openAdd(origin, scan) {
           form.elements.year.value = '';
           // Keep artist, genre & format: entering several by one artist is the common case.
           color = '';
+          game = null;
           sync();
-          (now.querySelector('[data-pick-gear]') ?? title).focus();
+          (now.querySelector('[data-pick-gear], [data-pick-game]') ?? title).focus();
         } else {
           closeSheet();
           if (!state.query && inSection(item, state.section)) {
@@ -2976,6 +3007,114 @@ function openGear(body, part, { picked, named }) {
   if (matchMedia('(hover: hover)').matches) input.focus({ preventScroll: true }); else $('sheet').focus({ preventScroll: true }); // no keyboard over the pictures
 }
 
+const aboutGame = ({ artist, year, maker }) => [artist, year, maker].filter(Boolean).join(' · ');
+const boxHTML = ({ front }) => `<span class="game-box" ${front ? `data-front="${esc(front)}"` : ''}>${icon('gamepad')}</span>`;
+
+const boxThumbs = new Map(); // a picture's name -> object URL of a small copy, or null when there's none to be had
+let boxQueue = [], boxesLoading = 0;
+/** Puts the pictures in, a few at a time: they're large scans, often several MB, so only small copies of them are kept. */
+function loadBoxes(root, near = null) {
+  for (const box of root.querySelectorAll('[data-front]')) {
+    if (boxThumbs.has(box.dataset.front)) showBox(box);
+    else if (near) near.observe(box);
+    else boxQueue.push(box);
+  }
+  nextBox();
+}
+function showBox(box) {
+  const url = boxThumbs.get(box.dataset.front);
+  if (url) box.innerHTML = `<img src="${url}" alt="">`;
+}
+async function nextBox() {
+  while (boxesLoading < 3) {
+    boxQueue = boxQueue.filter((box) => box.isConnected); // not those of an earlier search
+    const box = boxQueue.shift();
+    if (!box) return;
+    const { front } = box.dataset;
+    if (boxThumbs.has(front)) { showBox(box); continue; }
+    boxesLoading++;
+    downloadCover(frontCover({ front })).then((blob) => downscaleImage(blob, 200)).then((small) => URL.createObjectURL(small), () => null).then((url) => {
+      boxesLoading--;
+      boxThumbs.set(front, url);
+      for (const one of document.querySelectorAll(`[data-front="${CSS.escape(front)}"]`)) showBox(one);
+      nextBox();
+    });
+  }
+}
+
+/**
+ * Searches the list of games in place of the form in `body`, starting with `text` and the console `artist`.
+ * picked(game) gets the one that was picked, see searchGames; named(text) what was searched for when it isn't among them.
+ */
+function openGames(body, { text, artist, format }, { picked, named }) {
+  const form = body.querySelector('[data-adding]'), page = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
+  const swap = (on) => changePage(body, on ? form : page, on ? page : form, on, () => {
+    page.classList.toggle('games', on);
+    $('sheet').classList.toggle('tall', on);
+    $('sheet').setAttribute('aria-label', body.querySelector(on ? '[data-gear] h2' : '[data-adding] h2').textContent);
+    if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
+    body.scrollTop = on ? 0 : scrolled;
+  });
+  const groups = consoleChoices(store.suggestions('artist', (i) => isPlayed(i.format)), artist);
+  page.innerHTML = `<div class="gear-head"><div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>Find a Game</h2><span class="spacer"></span></div>
+      <label class="search"><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Name of the game" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Name of the game" value="${esc(text)}"></label>
+      <label class="game-console"><span>Console</span><select><option value="">All Consoles</option>${groups.map(([name, consoles]) => `<optgroup label="${name}">${consoles.map((c) => `<option value="${esc(c)}" ${c === artist ? 'selected' : ''}>${esc(c)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
+    <div data-games-list></div><p class="visually-hidden" role="status" data-games-count></p>`;
+  const input = page.querySelector('input'), only = page.querySelector('select'), list = page.querySelector('[data-games-list]'), count = page.querySelector('[data-games-count]');
+  let games = [], turn = 0, timer = 0, near = null;
+  const done = () => { turn++; clearTimeout(timer); near?.disconnect(); page.onclick = null; swap(false); };
+  const byName = () => `<div class="gear-none"><p>${games.length ? 'Not here?' : `Nothing found for “${esc(input.value.trim())}”${only.value ? ` on ${esc(only.value)}` : ''}.`}</p>${!games.length && only.value ? '<button type="button" class="btn" data-every-console>Search All Consoles</button>' : ''}<button type="button" class="btn" data-gear-name>Add “${esc(input.value.trim())}” by Name</button></div>`;
+  const say = (html, spoken = '') => { list.innerHTML = html; count.textContent = spoken; };
+  const show = () => {
+    near?.disconnect();
+    near = new IntersectionObserver((seen) => {
+      for (const { target, isIntersecting } of seen) if (isIntersecting) { near.unobserve(target); boxQueue.push(target); }
+      nextBox();
+    }, { root: body, rootMargin: '80px' });
+    say(`${games.map((g, i) => {
+      const { same, other, wanted } = alreadyHere({ title: g.title, artist: g.artist, format }, store.items);
+      const have = same.length || other.length ? 'You have it' : wanted.length ? 'On your wishlist' : '';
+      return `<button type="button" class="game-row" data-game="${i}">${boxHTML(g)}<span class="txt"><strong>${esc(g.title)}</strong><span>${esc(aboutGame(g))}</span>${have ? `<span class="own">${have}</span>` : ''}</span></button>`;
+    }).join('')}${byName()}`, games.length ? `${plural(games.length, 'game')} found` : 'Nothing found');
+    body.scrollTop = 0;
+    loadBoxes(list, near);
+  };
+  const look = async () => {
+    const mine = ++turn, query = input.value.trim();
+    clearTimeout(timer);
+    if (query.length < 2) { games = []; say('<div class="gear-none"><p>Type the name, or part of it. You can add the console: “tetris nes”.</p></div>'); return; }
+    try {
+      const found = await searchGames(query, only.value, store.items);
+      if (mine !== turn) return;
+      if (found === 'later') {
+        if (!list.querySelector('[data-getting]')) say(`<div class="gear-none" data-getting><p><span class="spinner" aria-hidden="true"></span></p><p>Getting the list of games. This takes a minute or two, but only the first time.</p><button type="button" class="btn" data-gear-name>Add by Name Instead</button></div>`, 'Getting the list of games');
+        timer = setTimeout(() => { if (page.isConnected) look(); }, 4000);
+        return;
+      }
+      games = found.slice(0, 40);
+      show();
+    } catch {
+      if (mine !== turn) return;
+      games = [];
+      say(`<div class="gear-none"><p>Couldn’t search just now.</p><button type="button" class="btn" data-again>Try Again</button><button type="button" class="btn" data-gear-name>Add by Name Instead</button></div>`, 'Couldn’t search just now');
+    }
+  };
+  input.addEventListener('input', () => { turn++; clearTimeout(timer); timer = setTimeout(look, input.value.trim().length < 2 ? 0 : 220); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); look(); input.blur(); } });
+  only.addEventListener('change', look);
+  page.onclick = (e) => {
+    const row = e.target.closest('[data-game]');
+    if (row) { const game = games[row.dataset.game]; done(); picked(game); }
+    else if (e.target.closest('[data-gear-name]')) { done(); named(input.value.trim()); }
+    else if (e.target.closest('[data-every-console]')) { only.value = ''; look(); }
+    else if (e.target.closest('[data-again]')) look();
+    else if (e.target.closest('[data-gear-back]')) { done(); body.querySelector('[data-pick-game]')?.focus({ preventScroll: true }); }
+  };
+  swap(true);
+  look();
+  input.focus({ preventScroll: true });
+}
+
 /** Says so when what's being typed is here already. Several versions are only counted: which one to add to isn't clear. */
 function haveHTML(typed) {
   const { same, other, wanted } = alreadyHere(typed, store.items);
@@ -3004,10 +3143,15 @@ function scannedHTML({ code, match, trouble }) {
 }
 
 /** The cover of exactly this release. Films and games have several to choose from, so those wait for Find Cover Art. */
-async function addScannedCover(id, { cover, fields }) {
+function addScannedCover(id, { cover, fields }) {
+  const url = `https://coverartarchive.org/release/${cover}/front`;
+  return addCover(id, async () => (fields.discogsID ? (await discogs.covers(fields.discogsID))[0] : cover ? { full: `${url}-1200`, thumb: `${url}-500` } : null));
+}
+
+/** Gives a new item the cover that `find` comes up with. */
+async function addCover(id, find) {
   try {
-    const url = `https://coverartarchive.org/release/${cover}/front`;
-    const [c] = fields.discogsID ? await discogs.covers(fields.discogsID) : cover ? [{ full: `${url}-1200`, thumb: `${url}-500` }] : [];
+    const c = await find();
     if (!c) return;
     const blob = await downscaleImage(await downloadCover(c));
     if (!store.get(id) || store.get(id).hasArtwork) return; // removed or given a cover meanwhile
