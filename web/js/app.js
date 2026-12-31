@@ -1905,6 +1905,16 @@ async function refreshAll() {
   await Promise.race([updateApp(), limit(10_000)]).catch(() => {});
 }
 
+let appVersion = null;
+
+/** Finds the version of Crate that's open. Read once, at the start: a newer one may arrive later, but isn't used until Crate reloads. */
+async function readVersion() {
+  try {
+    const res = await fetch('sw.js');
+    if (res.ok) appVersion = /^const VERSION = 'crate-v(\d+)'/m.exec(await res.text())?.[1] ?? null;
+  } catch { /* offline, and not kept on this device */ }
+}
+
 async function updateApp() {
   const reg = await navigator.serviceWorker?.getRegistration();
   if (!reg) return;
@@ -3090,6 +3100,7 @@ function openMenu(trigger, items, at) {
   menu.innerHTML = items.map((it) => {
     if (it === '-') return '<div class="menu-sep" role="separator"></div>';
     if (it.label) return `<div class="menu-label">${esc(it.label)}</div>`;
+    if (it.note) return `<div class="menu-note">${esc(it.note)}</div>`;
     return `<button class="menu-item ${it.danger ? 'danger' : ''}" role="menuitem" data-key="${esc(it.key)}">
       ${it.icon ? icon(it.icon) : ''}<span>${esc(it.text)}</span>${it.checked ? `<span class="tick">${icon('check')}</span>` : ''}</button>`;
   }).join('');
@@ -3164,6 +3175,7 @@ function moreMenu() {
     ...(sync.status === 'off' ? [] : ['-',
       { key: 'sync', text: sync.status === 'available' ? 'Sync with Server…' : syncText(), icon: 'stack', run: () => openSync($('more-btn')) },
       ...(sync.connected ? [{ key: 'discogs', text: 'Discogs Covers…', icon: 'search', run: () => openDiscogs($('more-btn')) }] : [])]),
+    ...(appVersion ? ['-', { note: `Version ${appVersion}` }] : []),
   ];
 }
 
@@ -4027,6 +4039,7 @@ async function boot() {
   paintIcons();
   bindEvents();
   renderAll();
+  readVersion();
   try {
     await store.load();
   } catch {
