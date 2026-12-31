@@ -2078,7 +2078,7 @@ function measureLift() {
   const art = liftSource()?.querySelector('.art'), r = art?.getBoundingClientRect();
   const view = $('collection').getBoundingClientRect();
   const onScreen = r && r.width && r.bottom > view.top && r.top < view.bottom;
-  lift.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+  lift.from = onScreen ? { x: r.left, y: r.top, w: r.width, h: r.height, corner: parseFloat(getComputedStyle(art).borderTopLeftRadius) || 0 } : null;
 }
 
 /** The cover's shape: from its picture on the shelf, which is there already, or else its format's until it has loaded. */
@@ -2318,13 +2318,15 @@ function applyLift(v) {
   el.style.transform = p !== 1 ? `translateY(${(1 - p) * 22 + pull}px) scale(${0.96 + 0.04 * p})` : pull ? `translateY(${pull}px)` : '';
   if (kit && from && kit.el.parentElement === $('lift')) {
     const mix = (a, b) => a + (b - a) * p;
-    const arc = -26 * Math.sin(Math.PI * shown);
-    kit.el.style.transform = `translate(${mix(from.x, to.x)}px, ${mix(from.y, to.y) + arc + pull}px) scale(${mix(from.h / kit.h, 1)})`;
+    const arc = -26 * Math.sin(Math.PI * shown), scale = mix(from.h / kit.h, 1);
+    kit.el.style.transform = `translate(${mix(from.x, to.x)}px, ${mix(from.y, to.y) + arc + pull}px) scale(${scale})`;
     // It opens out from the shelf's crop to the whole cover along the way.
     const uncrop = ease(shown / 0.8);
     const width = `${Math.round(kit.h * ((from.w / from.h) * (1 - uncrop) + kit.ar * uncrop))}px`;
     const { cover } = kit;
     if (cover.style.width !== width) cover.style.width = width;
+    // Its corners are as round as on the shelf when it leaves, and square like the real thing by then too.
+    kit.el.style.setProperty('--corner', `${(from.corner * (1 - uncrop) / scale).toFixed(1)}px`);
   }
   poseKit();
   if (!sheet.open && v < 3 && sheet.spring.target === 0 && sheet.spring.raf) { sheet.spring.set(0); sheet.spring.onRest?.(0); return; } // less than a pixel to go

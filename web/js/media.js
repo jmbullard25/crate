@@ -265,7 +265,6 @@ function solid({ el, cover, w, h, total, item, media }, thick, room) {
       for (const one of [cover, reverse]) one.style.transform = '';
       cover.classList.toggle('away', turned);
       reverse.classList.toggle('seen', turned);
-      el.style.removeProperty('--round');
       el.style.removeProperty('--glint');
       for (const one of [cover, reverse]) light(one, 0);
       return;
@@ -291,7 +290,6 @@ function solid({ el, cover, w, h, total, item, media }, thick, room) {
     const wide = Math.max(t, Math.abs(to - from) * (1 - 0.06 * up));
     shadow.style.transform = `translate(${((from + to - wide) / 2 + axis).toFixed(1)}px, ${(up * h * 0.03).toFixed(1)}px) scale(${(wide / w).toFixed(4)}, ${(far / (far - near) * (1 - 0.06 * up)).toFixed(4)})`;
     shadow.style.opacity = (1 - 0.35 * up).toFixed(3);
-    el.style.setProperty('--round', Math.max(0.25, 1 - up * 3).toFixed(2)); // round corners would leave gaps beside the spine
     el.style.setProperty('--glint', `${(sin * 40).toFixed(1)}deg`);
   };
   /** From behind, the furthest of several records is the nearest. */
