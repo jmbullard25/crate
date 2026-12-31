@@ -1,0 +1,58 @@
+// Run with: node --test test/*.test.js
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { newItem, normalize } from '../web/js/model.js';
+import { discogs } from '../web/js/covers.js';
+import { sync } from '../web/js/sync.js';
+import { gameMedium, kitKey, mediumOf, packVinylColor, readVinylColor, vinylColor, vinylColorName } from '../web/js/media.js';
+
+const named = (pressing) => vinylColorName(readVinylColor(pressing));
+
+test('the color of a record as Discogs words it', () => {
+  for (const [text, name] of [
+    ['LP, Album · Blue Translucent', 'See-through Blue'], ['LP · Clear Red', 'See-through Red'], ['LP · Clear', 'Clear'], ['LP · Coke Bottle Clear', 'See-through Green'],
+    ['LP · Red with Black Splatter', 'Red & Black Splatter'], ['LP · Black & White Marbled', 'Black & White Marbled'], ['LP · Half White/Half Pink', 'White & Pink Split'],
+    ['LP · White [Cream]', 'White'], ['LP · Oxblood, 180g', 'Red'], ['LP, Picture Disc', 'Picture Disc'],
+  ]) assert.equal(named(text), name, text);
+});
+
+test('words about something else than the record leave it black', () => {
+  for (const text of ['', 'LP, Album, Reissue', 'LP · 180 Gram, Gatefold', 'LP · Red Labels', 'LP · Gold Foil Numbered', 'LP · Half-Speed Mastered', 'LP · White Label']) {
+    assert.deepEqual([named(text), readVinylColor(text).found], ['Black', false], text);
+  }
+});
+
+test('a color set by hand wins, and nonsense is ignored', () => {
+  const item = newItem({ format: 'vinyl', pressing: 'LP · Blue' });
+  assert.deepEqual([vinylColor(item).a, vinylColor(item).by], ['Blue', 'Discogs']);
+  item.vinylColor = packVinylColor({ look: 'Splatter', a: 'Red', b: 'Black' });
+  assert.equal(item.vinylColor, 'Splatter, Red, Black');
+  assert.deepEqual([vinylColorName(vinylColor(item)), vinylColor(item).by], ['Red & Black Splatter', 'you']);
+  assert.equal(packVinylColor({ look: 'Solid', a: 'Red', b: 'Black' }), 'Solid, Red');
+  assert.equal(vinylColor({ ...item, vinylColor: 'Plaid, Red' }).a, 'Blue');
+  assert.deepEqual([normalize({}).pressing, normalize({}).vinylColor], ['', '']);
+});
+
+test('what a game comes on', () => {
+  for (const [console, medium] of [['NES', 'nes'], ['Nintendo Entertainment System', 'nes'], ['SNES', 'snes'], ['Super Nintendo', 'snes'], ['Nintendo 64', 'n64'], ['Game Boy Advance', 'gameBoy'],
+    ['Nintendo Switch 2', 'card'], ['Nintendo 3DS', 'card'], ['PlayStation Vita', 'card'], ['Sega Genesis', 'cartridge'], ['Sega CD', 'disc'], ['GameCube', 'disc'], ['PS2', 'disc'], ['PC', 'disc'], ['', 'disc']]) {
+    assert.equal(gameMedium(console), medium, console);
+  }
+  assert.deepEqual(['videoGame', 'gameHardware', 'other', 'cd'].map((format) => mediumOf(newItem({ format, artist: 'NES' }))), ['nes', 'box', 'box', 'cd']);
+});
+
+test('what is drawn is only made again when it shows', () => {
+  const item = newItem({ format: 'videoGame', artist: 'NES', title: 'A' });
+  assert.equal(kitKey({ ...item, notes: 'x', artist: 'Nintendo Entertainment System' }), kitKey(item));
+  assert.notEqual(kitKey({ ...item, artist: 'SNES' }), kitKey(item));
+});
+
+test('the pressing is about the vinyl in a set, and an older server says nothing', async () => {
+  const answer = (body) => { sync.request = async () => ({ json: async () => body }); };
+  answer({ formats: [{ name: 'CD', text: 'Red', descriptions: ['Album'] }, { name: 'Vinyl', text: 'Blue Translucent', descriptions: ['LP', 'Album'] }] });
+  assert.equal(await discogs.pressing(1), 'LP, Album · Blue Translucent');
+  answer({ formats: [{ name: 'Vinyl', text: '', descriptions: [] }] });
+  assert.equal(await discogs.pressing(1), 'Vinyl');
+  answer({ tracks: [] });
+  await assert.rejects(discogs.pressing(1));
+});

@@ -68,7 +68,7 @@ export function waysToMerge(group) {
   return { copies: countable, single: !countable || group.every((i) => quantity(i) === 1), total: group.reduce((n, i) => n + quantity(i), 0) };
 }
 
-const FILLED = ['artist', 'label', 'catalogNumber', 'barcode', 'genre', 'tracks', 'year', 'discogsID', 'steamID'];
+const FILLED = ['artist', 'label', 'catalogNumber', 'barcode', 'genre', 'tracks', 'year', 'discogsID', 'steamID', 'pressing', 'vinylColor'];
 const richness = (i) => (i.hasArtwork ? 100 : 0) + (i.discogsID ? 10 : 0) + FILLED.filter((f) => i[f]).length;
 const joined = (texts, separator) => [...new Map(texts.map((t) => t.trim()).filter(Boolean).map((t) => [t.toLowerCase(), t])).values()].join(separator);
 

@@ -40,7 +40,8 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | --- | --- |
 | Add an item | **+** button (or press N). "Add Another" keeps the sheet open with the same artist and format |
 | Scan a barcode | **+**, then **Scan Barcode**. Crate looks it up and fills in the details for you to check; "Add & Scan Next" goes straight to the next one. It tells you when you already have the item. You can also type the number or use a photo |
-| Edit details | Tap/click an item: its cover grows and flips over to show the details, with the whole cover in its real shape. **Done**, Esc or a click outside turns it back; on phones you can also drag it down by its title |
+| Edit details | Tap/click an item: its cover lifts off the shelf, the record, tape, disc or cartridge slides out of it, and the details are underneath. Tap the cover to put it back in. **Done**, Esc or a click outside closes it; on phones you can also drag it down by its title |
+| Vinyl color | The record has the color Discogs lists for your pressing, looked up the first time you open it (needs a Discogs token, see Discogs Covers). **Color** in its details sets another color or pattern by hand |
 | Find cover art | **Find Cover Art** on an item (or **⋯ → Find Missing Cover Art…**), then pick one — Return or double-click uses it |
 | Track list and times | Looked up the first time you open an album, then kept with it (web app only). **Look Up Again** replaces it, for example after correcting the title |
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |

@@ -25,6 +25,7 @@
   --shadow-sheet: 0 -2px 20px rgba(0,0,0,.12), 0 20px 60px rgba(0,0,0,.18);
   --scrim: rgba(0, 0, 0, 0.32);
   --art-edge: rgba(0, 0, 0, 0.1);
+  --swatch-edge: rgba(0, 0, 0, 0.18);
   --radius: 10px;
   --sidebar-w: calc(240px + env(safe-area-inset-left, 0px));
   --inspector-w: 340px;
@@ -50,13 +51,14 @@
     --shadow-lift: 0 8px 18px rgba(0,0,0,.5), 0 18px 36px rgba(0,0,0,.4);
     --scrim: rgba(0, 0, 0, 0.5);
     --art-edge: rgba(255, 255, 255, 0.1);
+    --swatch-edge: rgba(255, 255, 255, 0.3);
   }
 }
 :root[data-theme="dark"] {
   --bg: #1c1c1e; --bg-sidebar: #232326; --bg-elevated: #2c2c2e; --bg-grouped: #1c1c1e;
   --bg-field: rgba(118,118,128,.24); --bg-hover: rgba(255,255,255,.06); --bg-selected: rgba(255,255,255,.10);
   --chrome: rgba(28,28,30,.72); --text: #f5f5f7; --text-2: rgba(235,235,245,.68); --text-3: rgba(235,235,245,.38);
-  --separator: rgba(84,84,88,.6); --accent: #2f8bff; --scrim: rgba(0,0,0,.5); --art-edge: rgba(255,255,255,.1);
+  --separator: rgba(84,84,88,.6); --accent: #2f8bff; --scrim: rgba(0,0,0,.5); --art-edge: rgba(255,255,255,.1); --swatch-edge: rgba(255,255,255,.3);
 }
 @media (prefers-contrast: more) {
   :root { --separator: rgba(60,60,67,.5); --text-2: rgba(60,60,67,.9); --chrome: var(--bg); }
@@ -442,17 +444,64 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 
 /* ============ Detail form ============ */
 .detail { padding: 18px 18px 40px; }
-.detail .cover { position: relative; max-width: 320px; margin: 0 auto; }
-.detail .cover .slot { aspect-ratio: auto; }
-.detail .cover .art { width: min(100%, 56dvh * var(--ar)); height: auto; border-radius: 12px; box-shadow: var(--shadow-lift); } /* the whole cover, in its real shape */
-.detail .cover.drop .art { outline: 3px dashed var(--accent); outline-offset: 4px; }
+/* The cover, with what's inside it beside it. See media.js; everything in it moves by transform only. */
+.stage { position: relative; height: clamp(200px, 37dvh, 320px); padding: 16px 18px 20px; background: var(--stage); }
+.stage-hit { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; }
+.stage-hit:focus-visible { outline: 3px solid var(--accent); outline-offset: -6px; }
+.stage.drop .kit-cover .art { outline: 3px dashed var(--accent); outline-offset: 4px; }
+.stage .cover-hint, .stage .cover-find { transition: opacity 150ms ease-out, scale 150ms ease-out; }
+.stage:not(.landed) .cover-hint, .stage:not(.landed) .cover-find { opacity: 0; }
+.stage.stay { position: sticky; top: var(--head-h); z-index: 1; } /* while choosing the color of a record */
+.lift-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.kit { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.lift-layer .kit { will-change: transform; }
+.kit-cover, .kit-medium, .kit-carton { position: absolute; left: 0; top: 0; }
+.kit-cover { z-index: 1; width: 100%; height: 100%; }
+.kit-cover .slot, .kit-cover .art { width: 100%; height: 100%; aspect-ratio: auto; }
+.kit-cover .art { box-shadow: var(--shadow-lift); border-radius: calc(8px * min(var(--grow, 1), 1.5)); } /* scaled down to start with, see applyLift */
+.kit-cover .fmt { zoom: var(--grow, 1); }
+.kit-medium, .boxed .kit-cover { will-change: transform; }
+.kit-medium > * { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.kit-medium svg { overflow: hidden; }
+.kit-carton { z-index: 2; width: 100%; height: 100%; border-radius: 4px; overflow: hidden; box-shadow: var(--shadow-lift); }
+.kit-carton svg { display: block; width: 100%; height: 100%; }
+.kit .disc:not([src]) { visibility: hidden; }
+.kit .disc { border-radius: 50%; box-shadow: 0 5px 14px rgba(0,0,0,.28); }
+.kit .sheen { border-radius: 50%; } /* the light stays put while the disc turns */
+.kit .sheen.lp {
+  background: conic-gradient(from 20deg, transparent 0 6%, rgba(255,255,255,.2) 11%, transparent 17% 50%, transparent 55%, rgba(255,255,255,.16) 61%, transparent 67%);
+  -webkit-mask: radial-gradient(circle closest-side, transparent 34.5%, #000 35%); mask: radial-gradient(circle closest-side, transparent 34.5%, #000 35%);
+}
+.kit .sheen.cd {
+  background: conic-gradient(from 25deg, transparent 0 3%, rgba(255,90,90,.4) 7%, rgba(255,220,90,.4) 10%, rgba(90,230,150,.4) 13%, rgba(80,160,255,.45) 16%, rgba(190,100,255,.35) 19%, transparent 24% 50%, rgba(190,100,255,.3) 56%, rgba(80,160,255,.4) 60%, rgba(90,230,150,.35) 63%, rgba(255,220,90,.35) 66%, transparent 72%);
+  -webkit-mask: radial-gradient(circle closest-side, transparent 22%, #000 23%); mask: radial-gradient(circle closest-side, transparent 22%, #000 23%);
+}
+.kit .sheen.print { opacity: .5; }
+/* The color of a record */
+.vinyl-pick summary { list-style: none; cursor: pointer; }
+.vinyl-pick summary::-webkit-details-marker { display: none; }
+.vinyl-pick summary .icon { width: 16px; height: 16px; color: var(--text-2); transition: rotate 200ms cubic-bezier(.2,0,0,1); }
+.vinyl-pick[open] summary .icon { rotate: 180deg; }
+.vinyl-pick .value { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--text); }
+.vinyl-pick summary > span:first-child { width: auto; }
+.vinyl-pick .value .swatch { width: 18px; height: 18px; }
+.vinyl-pick .pick { position: relative; padding: 10px 12px; font-size: 14px; color: var(--text-2); }
+.vinyl-pick .pick::before, .vinyl-pick + .field::before { content: ""; position: absolute; top: 0; left: 12px; right: 0; height: 1px; background: var(--separator); }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); margin: 4px -6px 0; }
+.swatches button { height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.swatch { display: block; width: 28px; height: 28px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px var(--swatch-edge); }
+.swatches [aria-pressed="true"] .swatch { outline: 3px solid var(--accent); outline-offset: 2px; }
+.looks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sheet.lift .looks .btn { padding: 0 12px; font-size: 14px; }
+.vinyl-pick .link-btn { background: none; padding: 0; }
+.vinyl-pick + .field .value { padding: 10px 0; overflow-wrap: anywhere; }
 .cover-hint {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
   font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 14px; white-space: nowrap;
   background: rgba(0,0,0,.35); color: white; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   pointer-events: none;
 }
-.detail .quick { display: flex; gap: 8px; margin: 16px 0 6px; flex-wrap: wrap; }
+.detail .quick { display: flex; gap: 8px; margin: 16px 0 0; flex-wrap: wrap; }
 .detail .quick .spacer { flex: 1; }
 .detail .quick .own, .sheet .detail .quick .btn.own { flex: 1 0 100%; }
 .sheet .detail .quick .own ~ .btn { flex: 1 1 auto; } /* the rest share the row below */
@@ -563,32 +612,32 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
   .grabber { display: none; }
 }
 
-/* Item details: the back of the cover. Centred by layout, not a transform — the flip owns that (see applyFlip). */
-.sheet.flip {
+/* Item details. Centred by layout, not a transform: the lift owns that (see applyLift). */
+.sheet.lift {
+  --stage: color-mix(in srgb, var(--tint) 16%, var(--bg-grouped)); --head-h: 56px;
   inset: var(--safe-t) 0 var(--safe-b); margin: auto; max-width: none; max-height: none;
   width: calc(100vw - 24px); height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b));
-  border-radius: 14px; box-shadow: var(--shadow-sheet); will-change: transform, opacity;
+  border-radius: 14px; box-shadow: var(--shadow-sheet); will-change: transform, opacity; overflow: hidden;
 }
-.sheet.flip .sheet-body { padding-bottom: 0; border-radius: inherit; }
-@supports (corner-shape: squircle) { .sheet.flip { corner-shape: squircle; border-radius: 22px; } }
-.sheet.flip .btn { min-height: 40px; }
-.sheet.flip .quick .spacer { display: none; }
-.sheet.flip .quick .btn { flex: 1 1 auto; padding: 0 10px; }
-.sheet.flip .stars button { width: 36px; height: 40px; }
-@media (max-width: 759px) { .sheet.flip .btn, .sheet.flip .stars button { min-height: 44px; } }
-.sheet.flip .sheet-head { position: sticky; top: 0; z-index: 2; background: var(--bg-grouped); touch-action: none; }
-.sheet.flip .sheet-head h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.flip-front { position: absolute; left: 0; top: 0; pointer-events: none; contain: layout size; will-change: transform; }
-.flip-front .slot, .flip-front .art { width: 100%; height: 100%; aspect-ratio: auto; }
-.flip-front .art { box-shadow: var(--shadow-lift); border-radius: calc(8px * min(var(--grow, 1), 4)); } /* scaled down to start with, see applyFlip */
-.flip-front .fmt { zoom: var(--grow, 1); }
+.sheet.lift .grabber { position: absolute; z-index: 3; left: 50%; margin-left: -18px; }
+.sheet.lift .sheet-body { padding-bottom: 0; }
+@supports (corner-shape: squircle) { .sheet.lift { corner-shape: squircle; border-radius: 22px; } }
+.sheet.lift .btn { min-height: 40px; }
+.sheet.lift .quick .spacer { display: none; }
+.sheet.lift .quick .btn { flex: 1 1 auto; padding: 0 10px; }
+.sheet.lift .stars button { width: 36px; height: 40px; }
+@media (max-width: 759px) { .sheet.lift .btn, .sheet.lift .stars button { min-height: 44px; } }
+.sheet.lift .sheet-head { position: sticky; top: 0; z-index: 2; height: var(--head-h); padding: 8px 16px 0; background: var(--stage); touch-action: none; }
+.sheet.lift .sheet-head h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet.lift .detail { padding: 0 18px 40px; }
+.sheet.lift .stage { margin: 0 -18px; }
+@media (max-width: 759px) { .stage { height: min(37dvh, 64vw); } .sheet.lift { --head-h: 64px; } .sheet.lift .sheet-head { padding-top: 14px; } }
 .lifted .art { visibility: hidden; }
 @media (min-width: 760px) {
-  .sheet.flip { --side: min(780px, 100vw - 48px, 100dvh - 48px); width: var(--side); height: var(--side); min-width: 640px; } /* square, like a sleeve */
-  .sheet.flip .sheet-head { padding-top: 14px; }
-  .sheet.flip .detail { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 22px; padding: 12px 22px 24px; align-items: start; }
-  .sheet.flip .detail-side { position: sticky; top: 64px; }
-  .sheet.flip .quick .btn { flex: 1 1 40%; }
+  .sheet.lift { width: min(780px, 100vw - 48px); height: min(860px, 100dvh - 48px); }
+  .sheet.lift .detail { padding: 0 22px 28px; }
+  .sheet.lift .stage { margin: 0 -22px; }
+  .detail-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; align-items: start; }
 }
 
 /* Find cover art */
