@@ -917,6 +917,7 @@ function bindDetail(root, id) {
   lookUpPressing(id);
   lookUpPhotos(id);
   lookUpBox(id);
+  refreshExtras(); // your own pictures need no looking up
   detail.addEventListener('toggle', (e) => { if (e.target.matches('.vinyl-pick')) stage()?.classList.toggle('stay', e.target.open); }, true); // the record stays in sight while you color it
 
   vinylPart = 0;
