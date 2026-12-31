@@ -103,9 +103,15 @@ function accessory(head, name) {
   }
 }
 
+const lower = (title) => title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** What a title is about, without what comes with it. */
+const headOf = (title) => title.replace(/[[(].*?[\])]/g, ' ').split(/\b(?:with|w\/|plus|and|for|includes?)\s|[+&]/)[0].trim() || title;
+/** Whether it's called something that goes with a console, rather than one. */
+export const isAccessory = (item) => ACCESSORY.test(headOf(lower(item.title)));
+
 /** Which drawing it gets and the color that has if the title says nothing, or null. */
 function kindOfHardware(item, title) {
-  const plain = title.replace(/[[(].*?[\])]/g, ' '), head = plain.split(/\b(?:with|w\/|plus|and|for|includes?)\s|[+&]/)[0].trim() || title;
+  const head = headOf(title);
   const name = (consoleIn(head) ?? consoleIn(item.artist) ?? consoleIn(title))?.[0];
   if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
   if (/quick ?shot.*python/.test(title)) return ['python'];
@@ -126,7 +132,7 @@ export function drawnAs(item) {
   const key = JSON.stringify([item.title, item.artist, item.vinylColor, item.hasArtwork]);
   if (found.size > 2000) found.clear();
   if (!found.has(key)) {
-    const title = item.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), [kind, usual] = kindOfHardware(item, title) ?? [];
+    const title = lower(item.title), [kind, usual] = kindOfHardware(item, title) ?? [];
     const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor) : -1;
     found.set(key, kind ? { kind, color: own >= 0 ? own : colorIn(kind, title, usual), by: own >= 0 ? 'you' : '' } : item.hasArtwork ? null : { kind: 'other', color: 0, by: '' });
   }

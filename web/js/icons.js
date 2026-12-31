@@ -9,6 +9,7 @@ const P = {
   play: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M10 9v6l5-3z" fill="currentColor"/>',
   gamepad: '<path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 3.9a2.6 2.6 0 0 1-4.6 1.1L14 16h-4l-1.5 1.9a2.6 2.6 0 0 1-4.6-1.1l-.8-3.9a4.5 4.5 0 0 1 4.4-5.4z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9" fill="currentColor"/><circle cx="17" cy="13" r=".9" fill="currentColor"/>',
   console: '<rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 9V6.5M7 6.5a1.5 1.5 0 1 0 0-.01"/><circle cx="16" cy="13.5" r="1.2"/><path d="M6 13.5h4"/>',
+  joystick: '<rect x="4" y="14" width="16" height="6" rx="2"/><path d="M12 14V8.5"/><circle cx="12" cy="6" r="2.5"/><path d="M7 17h2.500"/>',
   cloud: '<path d="M7.5 18.5H7a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.02A4 4 0 0 1 17.5 18.5h-1M12 11.5v8.5M9 17l3 3 3-3"/>',
   box: '<path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>',
   stack: '<rect x="4" y="9" width="16" height="11" rx="2"/><path d="M6 6h12M8 3h8"/>',
