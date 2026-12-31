@@ -41,7 +41,7 @@ function colorIn(kind, title, usual) {
 }
 
 /** Made by others, or a special model: not like the one that's drawn. Then what only goes with one. */
-const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
+const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|mobapad|gulikit|nyxi|easysmx|flydigi|bigbig ?won|binbok|turtle ?beach|steelseries|victrix|nacon|snakebyte|brook|krikzz|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
 const GEAR = /\b(charg\w*|cables?|cords?|docks?|stands?|mounts?|cases?|bags?|pouch|skins?|covers?|shells?|grips?|batter\w*|adapt\w*|converters?|extension|holders?|straps?|receivers?|parts?|box only|manual|cleaning|cleaner|link|multi-?tap|film|paper|replacement)\b/;
 const PAD = /controller|control(ler)? ?pad|game ?pad|joy ?pad|\bpad\b/;
 /** Which accessory it is: [its drawing, the color it usually has], from what it's called and the console it's for. */
@@ -140,8 +140,11 @@ export function drawnAs(item) {
 }
 /** Kept in `vinylColor`, where a chosen color goes, for hardware that shows its photo after all. */
 export const AS_PHOTO = 'Photo';
-/** The drawing it shows, if it shows one. */
-export const drawingOf = (item) => (item.vinylColor === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
+/** The same for a photo without its background, which stands on the shelf like a drawing. */
+export const AS_CUTOUT = 'Cutout';
+/** The drawing it shows, if it shows one. A photo without background counts as one, with 'cutout' for its kind. */
+export const drawingOf = (item) => (item.format === 'gameHardware' && item.hasArtwork && item.vinylColor === AS_CUTOUT ? { kind: 'cutout', color: 0, by: 'you' }
+  : item.vinylColor === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
 export const hardwareColors = ({ kind }) => (DRAWINGS[kind].colors ?? []).map(([name, one, two]) => ({ name, css: / and /.test(name) ? `linear-gradient(90deg, ${one} 50%, ${two} 50%)` : one }));
 
 /** Which games go in: yours for the same console, the ones with a cover if there are any. In a Pokémon edition of the Game Boy Color, your Pokémon games. */
@@ -173,9 +176,17 @@ export const swapsGames = (item) => !!DRAWINGS[drawingOf(item)?.kind]?.swap;
 
 const VARS = ['--c1', '--c2', '--see', '--k1', '--k2', '--k3'];
 let made = 0;
+/** A photo without background as a drawing: it only comes off its tile and gets a shadow. `ar` is its shape. */
+function photoDrawing(ar) {
+  const w = Math.min(196, 120 * ar), h = w / ar, x = 120 - w / 2, y = 132 - h - Math.max(0, 114 - h) / 2;
+  return { crop: [x, y, w, h], d: 0.5,
+    draw: () => `<ellipse data-p="shadow" cx="120" cy="${y + h}" rx="${w * 0.38}" ry="4.5" fill="#000" opacity="0"/><image data-p="photo" x="${x}" y="${y}" width="${w}" height="${h}"/>`,
+    pose(p, t) { p.shadow.setAttribute('opacity', 0.16 * Math.min(1, t / 0.4)); } };
+}
+
 /** The drawing as an element with its parts at hand. */
-function draw({ kind, color }, box) {
-  const d = DRAWINGS[kind], el = document.createElement('div');
+function draw({ kind, color }, box, d = DRAWINGS[kind]) {
+  const el = document.createElement('div');
   el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}" width="${box[2]}" height="${box[3]}" aria-hidden="true"><g transform="${d.tf ?? ''}">${d.draw(`hw${made++}`)}</g></svg>`;
   const svg = el.firstChild, parts = {};
   for (const part of svg.querySelectorAll('[data-p]')) parts[part.dataset.p] = part;
@@ -235,19 +246,21 @@ function dye(label, look) {
 
 const WIDE = 240, HIGH = 150, INSET = 0.09; // the last one as in .drawn img
 const GAMES = ['cart', 'card', 'disc', 'umd']; // the parts that aren't the console's own
-const SLIDES = new Set(['hdmi', 'expansionPak', 'gcCard', 'ps1Card', 'ps2Card']); // what goes into something else simply comes out again
+const SLIDES = new Set(['hdmi', 'expansionPak', 'gcCard', 'ps1Card', 'ps2Card', 'cutout']); // what goes into something else simply comes out again
 /**
  * What makeKit in media.js returns, for a drawing. It comes off its tile whole, and pose(out) plays the show: `seconds` long, and just
  * as well backward. `tile` is the shape of the tile. insert(game, src) puts a game's cover, or else its name, on what goes in.
+ * `photo` is {src, ar} of a photo without background.
  * `swap`, if it has one, is how far along the show the game is in and the power still off: from there it can come out for the next one.
  */
-export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
-  const d = DRAWINGS[drawn.kind], h = Math.floor(Math.min(height, width * HIGH / WIDE)), w = Math.round(h * WIDE / HIGH);
+export function makeHardwareKit(item, drawn, { tile = 1, width, height, photo }) {
+  const d = drawn.kind === 'cutout' ? photoDrawing(photo.ar) : DRAWINGS[drawn.kind], h = Math.floor(Math.min(height, width * HIGH / WIDE)), w = Math.round(h * WIDE / HIGH);
   const el = document.createElement('div');
   el.className = 'kit hardware';
   el.style.cssText = `width:${w}px;height:${h}px`;
   el.innerHTML = '<div class="kit-cover"><div class="art drawn"></div></div>';
-  const { svg, parts } = draw(drawn, [0, 0, WIDE, HIGH]), cover = el.firstElementChild;
+  const { svg, parts } = draw(drawn, [0, 0, WIDE, HIGH], d), cover = el.firstElementChild;
+  if (photo?.src) parts.photo?.setAttribute('href', photo.src);
   el.append(svg);
   // How it sat on its tile: that part of it, as large as fits.
   const [cx, cy, cw, ch] = d.crop, room = 1 - 2 * INSET, small = Math.min(room * h * tile / cw, room * h / ch);

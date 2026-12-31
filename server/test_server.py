@@ -1,9 +1,11 @@
 """Run with: python3 -m unittest discover server"""
 import base64
 import http.client
+import ipaddress
 import io
 import json
 import os
+import socket
 import tempfile
 import threading
 import time
@@ -588,6 +590,93 @@ class BoxBacksTest(Base):
         self.assertEqual(self.call("GET", "/api/box-backs/image/" + SCAN.format(3))[0], 404)
         for bad in ("x.jpg", "../Metadata.zip", SCAN.format(1) + "?a", "%2e%2e/" + SCAN.format(1)):
             self.assertIn(self.call("GET", "/api/box-backs/image/" + bad)[0], (200,) if "?" in bad else (400,))
+
+
+class FakeShop(BaseHTTPRequestHandler):
+    seen, pages = [], {}
+
+    def do_GET(self):
+        self.seen.append((self.headers["Host"], self.path))
+        status, kind, body = self.pages.get(self.path, (404, "text/plain", b""))
+        self.send_response(status)
+        if status == 302:
+            self.send_header("Location", body.decode())
+            body = b""
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+class ShopTest(Base):
+    def setUp(self):
+        super().setUp()
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeShop)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.server_close)
+        self.addCleanup(fake.shutdown)
+        FakeShop.seen.clear()
+        FakeShop.pages = {}
+        self.shop = self.server.RequestHandlerClass.shop
+        self.real = self.shop._connect
+        self.shop._connect = lambda host: self.real(host) if host != "shop.example" else http.client.HTTPConnection("127.0.0.1", fake.server_port, timeout=5)
+
+    def read(self, url, photo=False):
+        return self.call("GET", f"/api/shop{'/photo' if photo else ''}?" + urlencode({"url": url}))
+
+    def html(self, body):
+        return (200, "text/html; charset=utf-8", body.encode())
+
+    def test_page(self):
+        FakeShop.pages["/pad"] = self.html("""<title>Pad | Shop</title><meta property="og:title" content="Great  Pad &amp; Dock"><meta property="og:image" content="http://shop.example/a.png?v=1">
+            <script type="application/ld+json">{broken</script><script type="application/ld+json">{"@graph": [{"@type": "Product", "name": "Pad", "image": ["/b.png", {"url": "/a.png?w=9"}, 5]}]}</script>""")
+        self.assertEqual(self.read("https://shop.example/pad"), (200, {"name": "Pad", "photos": [{"url": "https://shop.example/b.png", "label": ""}, {"url": "https://shop.example/a.png?w=9", "label": ""}]}))
+        FakeShop.pages["/plain"] = self.html("<title>Only a\n title</title>")
+        self.assertEqual(self.read("https://shop.example/plain")[1], {"name": "Only a title", "photos": []})
+        FakeShop.pages["/moved"] = (302, "", b"/plain")
+        self.assertEqual(self.read("https://shop.example/moved")[1]["name"], "Only a title")
+        self.assertEqual(self.call("GET", "/api/shop?url=https://shop.example/pad", password=None)[0], 401)
+
+    def test_shopify(self):
+        FakeShop.pages["/en/products/pad"] = self.html('<title>x</title><img src="//cdn.shopify.com/a.jpg">')
+        FakeShop.pages["/products/pad.js"] = (200, "text/javascript", json.dumps({"title": "Pad", "images": ["//shop.example/box.jpg", "//shop.example/white.jpg?v=1"],
+            "variants": [{"title": "Black", "featured_image": None}, {"title": "White", "featured_image": {"src": "https://shop.example/white.jpg?v=1"}}]}).encode())
+        self.assertEqual(self.read("https://shop.example/en/products/pad")[1], {"name": "Pad", "photos": [
+            {"url": "https://shop.example/white.jpg?v=1", "label": "White"}, {"url": "https://shop.example/box.jpg", "label": ""}]})
+
+    def test_photo(self):
+        FakeShop.pages.update({"/a.jpg": (200, "image/jpeg", JPEG), "/b.jpg": (200, "image/jpeg", b"<html>"), "/no": (403, "text/html", b"")})
+        self.assertEqual(self.read("https://shop.example/a.jpg", True), (200, JPEG))
+        self.assertEqual(self.read("https://shop.example/b.jpg", True)[0], 502)
+        self.assertEqual(self.read("https://shop.example/no")[0], 502)
+        self.assertEqual(self.read("https://shop.example/none")[0], 404)
+
+    def test_nothing_at_home(self):
+        FakeShop.pages["/in"] = (302, "", b"https://127.0.0.1/admin")
+        FakeShop.pages["/round"] = (302, "", b"/round")
+        for bad in ("", "x", "http://shop.example/pad", "file:///etc/passwd", "https://shop.example:8080/", "https://a@shop.example/", "https://shop.example/a b", "https://[::1]/", "https://127.0.0.1/",
+                    "https://192.168.1.86/", "https://localhost/", "https://100.98.104.63/", "https://169.254.169.254/", "https://2130706433/", "https://[::ffff:10.0.0.1]/", "https://[64:ff9b::a00:1]/", "https://shop.example/in", "https://["):
+            self.assertEqual(self.read(bad)[0], 400, bad)
+            self.assertEqual(self.read(bad, True)[0], 400, bad)
+        self.assertEqual(self.read("https://shop.example/round")[0], 502)
+        self.assertTrue(self.shop.public(ipaddress.ip_address("1.1.1.1")) and self.shop.public(ipaddress.ip_address("2606:4700::1111")))
+
+    def test_the_checked_address_is_used(self):
+        asked, went = [], []
+        names, connect = socket.getaddrinfo, socket.create_connection
+        self.addCleanup(setattr, socket, "getaddrinfo", names)
+        self.addCleanup(setattr, socket, "create_connection", connect)
+        socket.getaddrinfo = lambda host, *a, **k: asked.append(host) or [(2, 1, 6, "", ("1.2.3.4", 443))]
+        def refuse(address, *_):
+            went.append(address)
+            raise OSError
+        socket.create_connection = refuse
+        with self.assertRaises(crate_server.LookupFailed):
+            self.shop.page("https://pads.example/x")
+        self.assertEqual((asked, went), (["pads.example"], [("1.2.3.4", 443)]))
 
 
 if __name__ == "__main__":

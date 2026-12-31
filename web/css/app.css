@@ -356,6 +356,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 }
 .art.drawn { background: var(--drawn); }
 .art img.drawing { inset: 9%; width: 82%; height: 82%; object-fit: contain; opacity: 1; transition: none; } /* the same edge as INSET in hardware.js */
+.art.white img { background: #fff; } /* its background may have been removed before */
+.art.drawn img:not(.drawing) { inset: 9%; width: 82%; height: 82%; object-fit: contain; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 200ms ease; }
 .art img.loaded { opacity: 1; }
 .art.small { border-radius: 4px; }
@@ -503,7 +505,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .kit-medium svg { overflow: hidden; }
 .kit.hardware > svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; transform-origin: 0 0; z-index: 1; } /* above its tile */
 .field > .look-photo { flex: none; width: 64px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--bg-field); }
-.look-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.look-photo img { display: block; width: 100%; height: 100%; object-fit: cover; background: #fff; }
 .field.look { padding-top: 8px; padding-bottom: 8px; justify-content: space-between; }
 .field.look .looks { flex: 1; margin: 0; justify-content: flex-end; }
 .field.look .btn { white-space: nowrap; }
@@ -907,6 +909,26 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 @media (hover: hover) { .gear-tile:hover .gear-pic { box-shadow: 0 0 0 2px var(--accent); } }
 .gear-tile .name { font-size: 13px; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
 .gear-tile .own { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.gear-other { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px; border-radius: 12px; background: var(--bg-elevated); box-shadow: 0 0 0 1px var(--separator); text-align: left; }
+.gear-other .icon { flex: none; width: 24px; height: 24px; color: var(--accent); }
+.gear-other .icon.next { width: 16px; height: 16px; rotate: -90deg; color: var(--text-3); }
+.gear-other .txt { flex: 1; min-width: 0; display: grid; font-size: 13px; color: var(--text-2); }
+.gear-other strong { font-size: 15px; font-weight: 600; color: var(--text); }
+.gear-other + section h3 { margin-top: 16px; }
+.other { display: grid; gap: 12px; padding-top: 4px; }
+.other-status { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); font-size: 14px; text-align: center; text-wrap: pretty; }
+.other-status:not(:empty) { padding: 20px 0; }
+.other-found { display: grid; gap: 12px; }
+.other-found[hidden], .other-photos[hidden] { display: none; }
+.other-found > .gear-pic { border-radius: 14px; height: 220px; padding: 20px; min-height: 0; }
+.gear-pic.whole { background: #fff; }
+.other-photos { display: flex; gap: 8px; margin: 0 -18px; padding: 4px 18px; overflow-x: auto; scrollbar-width: none; }
+.other-photos button { flex: none; width: 64px; height: 64px; border-radius: 10px; background: #fff; overflow: hidden; }
+.other-photos img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.other-photos img:not([src]) { visibility: hidden; }
+.other-photos [hidden] { display: none; }
+.other-photos button[aria-checked="true"] { outline: 3px solid var(--accent); outline-offset: 1px; }
+.other .check-row { margin: 0; }
 .gear-none { display: grid; justify-items: center; gap: 10px; padding: 26px 0 6px; color: var(--text-2); font-size: 14px; text-align: center; }
 .gear-none p { margin: 0; overflow-wrap: anywhere; }
 .gear-none .btn { max-width: 100%; min-height: 40px; height: auto; white-space: normal; overflow-wrap: anywhere; }
