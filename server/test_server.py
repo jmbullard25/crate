@@ -219,6 +219,12 @@ class FakeDiscogs(BaseHTTPRequestHandler):
             status, body = 200, json.dumps({"Mint (M)": {"currency": "USD", "value": 24.995}, "Good (G)": {"currency": "USD", "value": 3}, "Poor (P)": None}).encode()
         elif self.path == "/marketplace/price_suggestions/6":
             status = 200
+        elif self.path == "/releases/20":
+            status, body = 200, b'{"master_id": 5, "country": "US"}'
+        elif self.path == "/masters/5/versions?format=Vinyl&per_page=100":
+            version = lambda id_, text="LP", country="UK", released="2001", thumb="x": {"id": id_, "format": text, "country": country, "released": released, "thumb": thumb}
+            status, body = 200, json.dumps({"versions": [version(20), version(21), version(22, released="2010"), version(23, country="US"), version(24, "LP, Album, Gat"),
+                                                         version(25, "LP, Gatefold", "US"), version(26, thumb=""), {"id": "x"}, None, *[version(n, released="1990") for n in range(30, 40)]]}).encode()
         elif self.path == "/releases/8":
             status, headers = 302, {"Location": here + "/img/stolen"}
         elif self.path == "/releases/9":
@@ -314,6 +320,13 @@ class DiscogsTest(Base):
         status, body = self.call("GET", "/api/products/12345670")
         self.assertEqual(status, 503)
         self.assertIn("used up", body["error"])
+
+    def test_pressings(self):
+        self.call("PUT", "/api/discogs", {"token": TOKEN})
+        self.assertEqual(self.call("GET", "/api/discogs/release/20/pressings", password=None)[0], 401)
+        self.assertEqual(self.call("GET", "/api/discogs/release/20/pressings"), (200, {"pressings": [25, 24, 23, 22, 21, 30, 31, 32]}))
+        self.assertEqual(self.call("GET", "/api/discogs/release/7/pressings"), (200, {"pressings": []}))  # the only one
+        self.assertEqual(self.call("GET", "/api/discogs/release/404/pressings")[0], 404)
 
     def test_covers(self):
         self.call("PUT", "/api/discogs", {"token": TOKEN})
