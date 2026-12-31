@@ -2366,6 +2366,7 @@ function applySheet(v) {
 
 function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null, origin, onClose, focus, still = false }) {
   still &&= sheet.open; // takes over from the sheet that's showing, without moving
+  turnPage?.();
   if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
   closeMenu();
   sheet.mode = liftOf ? 'lift' : isNarrow() ? 'sheet' : 'dialog';
@@ -2831,21 +2832,60 @@ function openAdd(origin, scan) {
   });
 }
 
+let turnPage = null; // ends the change of page that's still going on
+/**
+ * Puts one page of a sheet in place of another, `resize` giving the sheet its new size. Going `deeper`, the new page comes in from
+ * the right with its pictures trailing one after the other; going back is only a short fade. Everything works right away.
+ */
+function changePage(body, from, to, deeper, resize) {
+  turnPage?.();
+  const el = $('sheet'), was = { w: el.offsetWidth, h: el.offsetHeight, page: from.offsetWidth, top: from.offsetTop - body.scrollTop };
+  from.hidden = true;
+  to.hidden = false;
+  resize();
+  if (reducedMotion.matches) { to.animate({ opacity: [0, 1] }, { duration: 150, easing: 'ease-out' }); return; }
+  const easing = 'cubic-bezier(.2,0,0,1)', running = [], bed = document.createElement('div');
+  const move = (what, frames, duration, delay = 0) => { const a = what.animate(frames, { duration, delay, easing, fill: 'backwards' }); running.push(a); return a; };
+  let fade = null;
+  const gone = () => { from.hidden = true; from.inert = false; from.classList.remove('leaving'); from.style.cssText = ''; fade?.cancel(); };
+  if (el.offsetWidth >= was.w) { // the old page stays on top of the new one while it fades, unless it no longer fits
+    from.hidden = false;
+    from.inert = true;
+    from.classList.add('leaving');
+    from.style.cssText = `width:${was.page}px;margin-left:${-was.page / 2}px;top:${was.top}px`;
+    fade = move(from, { opacity: [1, 0], ...(deeper && { translate: ['0', '-28px'] }) }, 130);
+    fade.effect.updateTiming({ fill: 'both' }); // not back for a moment at the end
+    fade.onfinish = gone;
+  }
+  move(to, { opacity: [0, 1], ...(deeper && { translate: ['36px', '0'] }) }, deeper ? 260 : 170);
+  if (deeper) {
+    const { bottom } = el.getBoundingClientRect(), seen = [...to.querySelectorAll('.gear-tile')].slice(0, 40).filter((one) => one.getBoundingClientRect().top < bottom);
+    seen.forEach((one, i) => move(one, { opacity: [0, 1], translate: ['30px', '0'] }, 260, 30 + Math.min(i, 16) * 13));
+  }
+  // The sheet has its new size already; what shows of it grows or shrinks to that.
+  const rested = () => { bed.remove(); el.classList.remove('resizing'); };
+  if (was.w !== el.offsetWidth || was.h !== el.offsetHeight) {
+    bed.className = 'sheet-bed';
+    el.prepend(bed);
+    el.classList.add('resizing');
+    move(bed, { scale: [`${was.w / el.offsetWidth} ${was.h / el.offsetHeight}`, '1 1'] }, deeper ? 260 : 170).onfinish = rested;
+  }
+  turnPage = () => { turnPage = null; for (const a of running) a.cancel(); gone(); rested(); };
+}
+
 /**
  * Shows the consoles or accessories to pick from in place of the form in `body`, which keeps what's in it.
  * picked(entry) gets the one that was picked, see gear.js; named(text) what was searched for when it isn't among them.
  */
 function openGear(body, part, { picked, named }) {
   const form = body.querySelector('[data-adding]'), gear = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
-  const swap = (on) => {
-    form.hidden = on;
-    gear.hidden = !on;
+  const swap = (on) => changePage(body, on ? form : gear, on ? gear : form, on, () => {
     $('sheet').classList.toggle('tall', on);
     $('sheet').classList.toggle('wide', on);
     $('sheet').setAttribute('aria-label', body.querySelector(on ? '[data-gear] h2' : '[data-adding] h2').textContent);
     if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
     body.scrollTop = on ? 0 : scrolled;
-  };
+  });
   const what = part === 'accessory' ? 'accessories' : 'consoles';
   gear.innerHTML = `<div class="gear-head"><div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>${part === 'accessory' ? 'Choose an Accessory' : 'Choose a Console'}</h2><span class="spacer"></span></div>
       <label class="search"><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Search ${what}" autocomplete="off" enterkeyhint="search" aria-label="Search ${what}"></label></div>
@@ -3896,7 +3936,7 @@ function onKey(e) {
   if (e.key === 'Escape') {
     if (menuTrigger) { closeMenu(); return; }
     if (navOpen()) { closeNav(); return; }
-    const back = sheet.open && $('sheet').querySelector('.gear:not([hidden]) [data-gear-back]');
+    const back = sheet.open && $('sheet').querySelector('.gear:not([hidden], .leaving) [data-gear-back]');
     if (back) { back.click(); return; }
     if (sheet.open) { closeSheet(); return; }
     if (typing) { e.target.blur(); return; }
