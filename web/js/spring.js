@@ -12,6 +12,7 @@ export class Spring {
     this.damping = damping;
     this.response = response;
     this.raf = 0;
+    this.pace = 0; // units/s while it's driven, see drive
     this.onUpdate = null;
     this.onRest = null;
   }
@@ -24,9 +25,16 @@ export class Spring {
     this.onUpdate?.(value);
   }
 
+  /** Go to target at an even pace, arriving after so many seconds: for a show with its own timing. */
+  drive(target, seconds) {
+    this.to(target, { velocity: 0 });
+    this.pace = this.raf ? Math.abs(target - this.value) / seconds : 0;
+  }
+
   /** Animate to target, optionally handing off a release velocity (units/s). */
   to(target, { velocity, damping, response } = {}) {
     this.target = target;
+    this.pace = 0;
     if (velocity !== undefined) this.velocity = velocity;
     if (damping !== undefined) this.damping = damping;
     if (response !== undefined) this.response = response;
@@ -45,17 +53,21 @@ export class Spring {
   tick = (now) => {
     let dt = Math.min(0.064, (now - this.last) / 1000);
     this.last = now;
+    if (this.pace) {
+      const left = this.target - this.value, step = this.pace * dt;
+      this.value = Math.abs(left) <= step ? this.target : this.value + Math.sign(left) * step;
+    }
     const k = (2 * Math.PI / this.response) ** 2;
     const c = (4 * Math.PI * this.damping) / this.response;
     // Fixed small sub-steps keep the integration stable at any frame rate.
-    while (dt > 0) {
+    while (dt > 0 && !this.pace) {
       const h = Math.min(dt, 1 / 240);
       const force = -k * (this.value - this.target) - c * this.velocity;
       this.velocity += force * h;
       this.value += this.velocity * h;
       dt -= h;
     }
-    if (Math.abs(this.velocity) < 12 && Math.abs(this.value - this.target) < 0.5) {
+    if (Math.abs(this.velocity) < 12 && Math.abs(this.value - this.target) < (this.pace ? 1e-6 : 0.5)) {
       this.value = this.target;
       this.velocity = 0;
       this.raf = 0;

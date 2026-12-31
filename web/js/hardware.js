@@ -1,0 +1,209 @@
+// Consoles and accessories that are drawn instead of shown as a photo: which drawing an item gets, and how that comes to life.
+import { consoleIn } from './barcode.js';
+import { DRAWINGS } from './traced.js';
+
+const KINDS = { // by a console's usual name
+  'Nintendo Switch 2': 'switch2', 'Nintendo Switch': 'switch', 'Super Nintendo': 'snes', NES: 'nes', 'Super Famicom': 'superFamicom', Famicom: 'famicom', 'Nintendo 64': 'n64',
+  GameCube: 'gamecube', 'Wii U': 'wiiu', Wii: 'wii', 'Game Boy Advance': 'gameBoyAdvance', 'Game Boy Color': 'gbc', 'Game Boy': 'gameBoy', 'Nintendo 3DS': 'ds3', 'Nintendo DS': 'ds', 'Virtual Boy': 'virtualBoy',
+  'PlayStation 5': 'ps5', 'PlayStation 4': 'ps4', 'PlayStation 3': 'ps3', 'PlayStation 2': 'ps2', PlayStation: 'ps1', 'PlayStation Vita': 'vita', PSP: 'psp',
+  'Xbox Series X': 'xboxSeries', 'Xbox One': 'xboxOne', 'Xbox 360': 'xbox360', Xbox: 'xbox',
+  'Sega Genesis': 'genesis', 'Sega Dreamcast': 'dreamcast', 'Sega Saturn': 'saturn', 'Sega CD': 'segaCd', 'Sega Master System': 'masterSystem', 'Sega Game Gear': 'gameGear', 'Sega 32X': 'sega32x',
+  'Atari 5200': 'atari5200', 'Atari 7800': 'atari7800', 'Atari Lynx': 'lynx', 'Atari Jaguar': 'jaguar', 'Atari 2600': 'atari2600',
+  'TurboGrafx-16': 'turboGrafx16', 'Neo Geo': 'neoGeo', '3DO': 'threeDO', Intellivision: 'intellivision', ColecoVision: 'colecoVision', 'Commodore 64': 'commodore64',
+};
+export const drawnConsoles = [...Object.keys(KINDS), 'PC'];
+const NAMES = { ...Object.fromEntries(Object.entries(KINDS).map(([name, kind]) => [kind, name])), gameGenie: 'NES', superGameBoy: 'Game Boy' }; // whose games go in
+
+const ACCESSORY = /\b(advantage|controllers?|button (arcade )?pad|dual ?shock( ?\d)?|dual ?sense|six-?axis|wave ?bird|cx-?40|duke|visual memory|pocket (camera|printer)|ps ?vr2?|control(ler)? ?pad|game ?pads?|joy ?sticks?|arcade stick|fight ?stick|paddles?|remotes?|wii ?mote|nunchu[ck]k?s?|joy-?cons?$|^joy-?cons?|memory (card|unit)s?|vmu|cables?|cords?|adapt[eo]rs?|converters?|power (supply|brick|glove|pad)|chargers?|charging|batter(y|ies)|dock|stand|mount|case|bag|pouch|skin|cover|shell|zapper|light ?gun|blaster|super scope|guncon|expansion|jumper|(rumble|transfer|controller|tremor) ?pa[kc]k?|multi-?tap|link|camera|printer|microphone|mic|head(set|phones?)|speakers?|keyboard|mouse|wheel|pedals|guitar|les paul|stratocaster|drums?|bongos|dance (mat|pad)|balance board|motion ?plus|sensor bar|kinect|eye ?toy|move|vr2?|game boy player|super game ?boy|game genie|gameshark|action replay|e-?reader|r\.?o\.?b\b|cleaning|cleaner|modem|broadband|hard drive|hdd|disk drive|datasette|monitor|manual|poster|box only|parts?|screen protector|stylus|strap)\b/;
+/** Models that share a name with one that's drawn, and look nothing like it. */
+const UNLIKE = /advance sp|\bsp\b|micro\b|switch lite|\bmini\b|\b2ds\b(?! xl)|top.?load|nes.?101|playstation tv|vita tv|\bnomad\b|psp ?go|\bseries s\b|turbo ?express|steam deck|flashback|evercade|analogue|retron|\bshield\b/;
+const USUAL = { n64: 'Charcoal', gbc: 'Grape', wii: 'White' }; // where the first color is a special one
+const NOT_COLORS = new Set(['and', 'lite', 'one', 's', 'swirl', 'sports', 'sega', 'play', 'it', 'loud', 'piano', 'crystal', 'cosmo', 'smoke', 'switch', 'super', 'nintendo']);
+
+/** Which color a title says it has, as a place in the drawing's list. If it says none, `usual` does. */
+function colorIn(kind, title, usual) {
+  const colors = DRAWINGS[kind].colors ?? [], words = new Set(title.replace(/grey/g, 'gray').replace(/colou?r/g, '').match(/[a-z]+/g) ?? []);
+  let best = -1, most = 0;
+  colors.forEach(([name], i) => {
+    const all = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z]+/g), said = all.filter((w) => words.has(w));
+    const score = said.some((w) => !NOT_COLORS.has(w)) || said.length === all.length ? said.length / all.length + said.length / 100 : 0;
+    if (score > most) [best, most] = [i, score];
+  });
+  return best >= 0 ? best : usual ? colorIn(kind, usual) : Math.max(0, colors.findIndex(([name]) => name === USUAL[kind]));
+}
+
+/** Made by others, or a special model: not like the one that's drawn. Then what only goes with one. */
+const ANOTHER = /\b(mad ?catz|hori(pad)?|logitech|logic ?3|8bitdo|nyko|pelican|interact|intec|powera|pdp|afterglow|razer|scuf|thrustmaster|ascii(pad|ware)?|third.?party|generic|hyperkin|retro-?bit|gamesir|brawler|elite|adaptive|arcade|fight|advantage|turbo|max|mini|satellite|edge|access|third|3rd)\b/;
+const GEAR = /\b(charg\w*|cables?|cords?|docks?|stands?|mounts?|cases?|bags?|pouch|skins?|covers?|shells?|grips?|batter\w*|adapt\w*|converters?|extension|holders?|straps?|receivers?|parts?|box only|manual|cleaning|cleaner|link|multi-?tap|film|paper|replacement)\b/;
+const PAD = /controller|control(ler)? ?pad|game ?pad|joy ?pad|\bpad\b/;
+/** Which accessory it is: [its drawing, the color it usually has], from what it's called and the console it's for. */
+function accessory(head, name) {
+  const is = (words) => words.test(head), pad = is(PAD);
+  if (is(GEAR)) return null;
+  if (is(/super game ?boy/)) return is(/super game ?boy 2/) ? null : ['superGameBoy'];
+  if (is(/(game ?boy|pocket) camera/)) return ['gbCamera'];
+  if (is(/(game ?boy|pocket) printer/)) return ['gbPrinter'];
+  if (is(/super scope/)) return ['superscope'];
+  if (is(/power glove/)) return ['powerglove'];
+  if (is(/bongos/)) return ['bongos'];
+  if (is(/balance board/)) return ['balanceBoard'];
+  if (is(/ps ?vr|playstation vr/)) return is(/vr ?2/) ? null : ['psvr'];
+  if (is(/guitar|les paul|stratocaster/)) return is(/drum/) ? null : ['guitar']; // one for every game and console: the item says which console
+  if (name === 'Sega Genesis' && is(/\b(6|six).?button arcade pad/)) return ['gen6'];
+  if (is(ANOTHER)) return null;
+  if (is(/joy-?cons?\b/)) return is(/\b(left|right|l|r|wheel)\b/) ? null : ['joycon'];
+  if (is(/dual ?sense/)) return ['dualsense'];
+  if (is(/dual ?shock ?4/)) return ['dualshock4'];
+  if (is(/dual ?shock ?3|six-?axis/)) return ['dualshock3'];
+  if (is(/wave ?bird/)) return ['wavebird'];
+  if (is(/\bduke\b/)) return ['duke'];
+  const card = is(/memory (card|unit)/);
+  switch (name) {
+    case 'NES':
+      if (is(/zapper|light ?gun/)) return ['zapper'];
+      if (is(/\br\.?o\.?b\b/)) return ['rob'];
+      if (is(/game genie/)) return ['gameGenie'];
+      return pad && !is(/four|power|wireless/) ? ['nespad'] : null;
+    case 'Super Nintendo': return pad && !is(/wireless/) ? ['snespad'] : null;
+    case 'Super Famicom': return pad && !is(/wireless/) ? ['snespad', 'super famicom'] : null;
+    case 'Nintendo 64':
+      if (is(/rumble ?pa[ck]k?/)) return ['rumblePak'];
+      if (is(/expansion ?pa[ck]k?/)) return ['expansionPak'];
+      return pad && !is(/pa[ck]k?\b|wireless/) ? ['n64pad'] : null;
+    case 'GameCube': return card ? ['gcCard', is(/251/) ? 'black' : is(/1019/) ? 'white' : ''] : pad && !is(/wireless/) ? ['gcpad'] : null;
+    case 'Wii':
+      if (is(/nunchu[ck]k?/)) return ['nunchuk'];
+      if (is(/classic/)) return is(/\bpro\b/) ? null : ['classic'];
+      if (is(/wheel/)) return ['wiiWheel'];
+      return is(/remote|wii ?mote/) ? ['remote'] : null;
+    case 'Nintendo Switch': return pad && is(/\bpro\b/) ? ['switchpro'] : null;
+    case 'Nintendo Switch 2': return pad && is(/\bpro\b/) ? ['switchpro', 'light gray sticks'] : null;
+    case 'PlayStation': return card ? ['ps1Card'] : pad || is(/dual ?shock/) ? ['dualshock'] : null;
+    case 'PlayStation 2': return card ? ['ps2Card'] : pad || is(/dual ?shock/) ? ['dualshock', 'black'] : null;
+    case 'PlayStation 3': return is(/\bmove\b/) ? (is(/navigation|sharp ?shooter/) ? null : ['psMove']) : pad ? ['dualshock3'] : null;
+    case 'PlayStation 4': return is(/\bmove\b/) ? ['psMove'] : pad ? ['dualshock4'] : null;
+    case 'PlayStation 5': return pad ? ['dualsense'] : null;
+    case 'Xbox': return pad ? [is(/wireless/) ? 'xboxPad' : 'controllerS'] : null;
+    case 'Xbox 360': return is(/kinect/) ? ['kinect'] : pad ? ['pad360'] : null;
+    case 'Xbox One': case 'Xbox Series X': return pad ? ['xboxPad'] : null;
+    case 'Sega Genesis': return pad ? [is(/\b(6|six)\b/) ? 'gen6' : 'gen3'] : null;
+    case 'Sega Saturn': return pad && !is(/3d/) ? ['saturnPad'] : null;
+    case 'Sega Dreamcast': return card || is(/\bvmu\b|visual memory/) ? ['vmu'] : pad ? ['dcPad'] : null;
+    case 'Sega Master System': return pad ? ['smsPad'] : null;
+    case 'Atari 2600': return is(/joy ?stick|cx-?40|controller/) && !is(/paddle|driving|keyboard|wireless|kids|video touch/) ? ['cx40'] : null;
+    default: return null;
+  }
+}
+
+/** Which drawing it gets and the color that has if the title says nothing, or null. */
+function kindOfHardware(item, title) {
+  const plain = title.replace(/[[(].*?[\])]/g, ' '), head = plain.split(/\b(?:with|w\/|plus|and|for|includes?)\s|[+&]/)[0].trim() || title;
+  const name = (consoleIn(head) ?? consoleIn(item.artist) ?? consoleIn(title))?.[0];
+  if (/hdmi/.test(title) && /convert|adapt/.test(title)) return name === 'Wii' ? ['hdmi'] : null;
+  if (/quick ?shot.*python/.test(title)) return ['python'];
+  if (ACCESSORY.test(head)) return accessory(head, consoleIn(item.artist)?.[0] ?? name); // "Super Game Boy" isn't for a Game Boy
+  if (UNLIKE.test(title)) return null;
+  if (name) return [KINDS[name]];
+  return /\bpc\b|computer|desktop|tower/.test(head) ? ['pc'] : null;
+}
+
+const found = new Map(); // what an item says -> its drawing; asked for on every redraw of the shelf
+/**
+ * The drawing for an item as {kind, color, by}, or null when a photo tells more. `color` is a place in the drawing's colors
+ * and `by` 'you' for one chosen by hand. Without a photo, hardware that has no drawing of its own gets a plain one.
+ */
+export function drawnAs(item) {
+  if (item.format !== 'gameHardware') return null;
+  const key = JSON.stringify([item.title, item.artist, item.vinylColor, item.hasArtwork]);
+  if (found.size > 2000) found.clear();
+  if (!found.has(key)) {
+    const title = item.title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), [kind, usual] = kindOfHardware(item, title) ?? [];
+    const own = kind ? (DRAWINGS[kind].colors ?? []).findIndex(([name]) => name === item.vinylColor) : -1;
+    found.set(key, kind ? { kind, color: own >= 0 ? own : colorIn(kind, title, usual), by: own >= 0 ? 'you' : '' } : item.hasArtwork ? null : { kind: 'other', color: 0, by: '' });
+  }
+  return found.get(key);
+}
+/** Kept in `vinylColor`, where a chosen color goes, for hardware that shows its photo after all. */
+export const AS_PHOTO = 'Photo';
+/** The drawing it shows, if it shows one. */
+export const drawingOf = (item) => (item.vinylColor === AS_PHOTO && item.hasArtwork ? null : drawnAs(item));
+export const hardwareColors = ({ kind }) => (DRAWINGS[kind].colors ?? []).map(([name, one, two]) => ({ name, css: / and /.test(name) ? `linear-gradient(90deg, ${one} 50%, ${two} 50%)` : one }));
+
+/** Which games go in: yours for the same console, the ones with a cover if there are any. */
+export function gamesFor(item, items) {
+  const name = NAMES[drawnAs(item)?.kind];
+  const all = name ? items.filter((i) => i.format === 'videoGame' && !i.isWishlist && consoleIn(i.artist)?.[0] === name) : [], covered = all.filter((i) => i.hasArtwork);
+  return covered.length ? covered : all;
+}
+
+// ---------- On the page ----------
+
+const VARS = ['--c1', '--c2', '--see', '--k1', '--k2', '--k3'];
+let made = 0;
+/** The drawing as an element with its parts at hand. */
+function draw({ kind, color }, box) {
+  const d = DRAWINGS[kind], el = document.createElement('div');
+  el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}" width="${box[2]}" height="${box[3]}" aria-hidden="true"><g transform="${d.tf ?? ''}">${d.draw(`hw${made++}`)}</g></svg>`;
+  const svg = el.firstChild, parts = {};
+  for (const part of svg.querySelectorAll('[data-p]')) parts[part.dataset.p] = part;
+  const c = d.colors?.[color];
+  if (c) VARS.forEach((name, i) => { if (c[i + 1] != null) svg.style.setProperty(name, c[i + 1]); });
+  d.tint?.(parts, color);
+  d.pose(parts, 0);
+  return { svg, parts };
+}
+
+const pictures = new Map();
+/** The address of a drawing as the shelf shows it. A picture is lighter for the page than all those shapes. */
+export function hardwarePicture(drawn) {
+  const key = `${drawn.kind} ${drawn.color}`;
+  if (!pictures.has(key)) pictures.set(key, `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(draw(drawn, DRAWINGS[drawn.kind].crop).svg))}`);
+  return pictures.get(key);
+}
+
+const WIDE = 240, HIGH = 150, INSET = 0.09; // the last one as in .drawn img
+/**
+ * What makeKit in media.js returns, for a drawing. It comes off its tile whole, and pose(out) plays the show: `seconds` long, and just
+ * as well backward. `tile` is the shape of the tile. insert(game, src) puts a game's cover, or else its name, on what goes in.
+ */
+export function makeHardwareKit(item, drawn, { tile = 1, width, height }) {
+  const d = DRAWINGS[drawn.kind], h = Math.floor(Math.min(height, width * HIGH / WIDE)), w = Math.round(h * WIDE / HIGH);
+  const el = document.createElement('div');
+  el.className = 'kit hardware';
+  el.style.cssText = `width:${w}px;height:${h}px`;
+  el.innerHTML = '<div class="kit-cover"><div class="art drawn"></div></div>';
+  const { svg, parts } = draw(drawn, [0, 0, WIDE, HIGH]), cover = el.firstElementChild;
+  el.append(svg);
+  // How it sat on its tile: that part of it, as large as fits.
+  const [cx, cy, cw, ch] = d.crop, room = 1 - 2 * INSET, small = Math.min(room * h * tile / cw, room * h / ch);
+  const from = { k: small / (w / WIDE), x: h * tile / 2 - (cx + cw / 2) * small, y: h / 2 - (cy + ch / 2) * small };
+  let at = 0;
+  const label = svg.querySelector('[data-game]'), size = Number(label?.getAttribute('font-size'));
+  const kit = { el, cover, w, h, ar: w / h, src: true, total: w, item, pieces: 1, seconds: d.d, turn() {}, showBack() {}, forget() {}, paint: () => Promise.resolve(), painted: Promise.resolve() };
+  kit.pose = (all, open) => {
+    svg.style.transform = open === 1 ? '' : `translate(${from.x * (1 - open)}px, ${from.y * (1 - open)}px) scale(${from.k + (1 - from.k) * open})`;
+    cover.style.opacity = Math.max(0, Math.min(1, 1.15 - open * 1.4));
+    const t = Math.max(0, Math.min(1, all)) * d.d;
+    if (t !== at) { at = t; d.pose(parts, t); }
+  };
+  kit.insert = (game, src) => {
+    if (!label) return;
+    svg.querySelector('.game-cover')?.remove();
+    label.textContent = game && !src ? (game.title.length > 24 ? `${game.title.slice(0, 23)}…` : game.title) : '';
+    label.setAttribute('font-size', size * Math.min(1, 13 / Math.max(1, label.textContent.length)));
+    if (!src) return;
+    const cut = svg.querySelector('[data-cover]'), given = cut?.dataset.cover ?? label.dataset.label;
+    let on = label.previousElementSibling;
+    while (!given && on && on.tagName !== 'rect') on = on.previousElementSibling; // the label is the last thing with straight sides before its text
+    const box = given ? given.split(' ') : on && ['x', 'y', 'width', 'height'].map((name) => on.getAttribute(name));
+    if (!box) return;
+    const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+    ['x', 'y', 'width', 'height'].forEach((name, i) => img.setAttribute(name, box[i]));
+    img.setAttribute('preserveAspectRatio', 'xMidYMin slice'); // the name is near the top of a box
+    img.setAttribute('href', src);
+    img.setAttribute('class', 'game-cover');
+    if (cut) cut.append(img); else label.before(img);
+  };
+  kit.insert(null);
+  return kit;
+}

@@ -2,6 +2,7 @@
 import { cartColor, dyed, hasShell } from './cart.js';
 import { CARTRIDGES } from './cartridges.js';
 import { isGatefold } from './extras.js';
+import { drawingOf } from './hardware.js';
 import { dlcList, FORMATS, playTime } from './model.js';
 import { N, paint } from './paint.js';
 import { esc, short, sticker, svg, times } from './svg.js';
@@ -23,7 +24,7 @@ const CONSOLES = [ // the first that fits; "NES/Famicom" is an NES, so those com
 ];
 export const gameMedium = (console) => CONSOLES.find(([names]) => names.test(console.toLowerCase()))?.[1] ?? 'disc';
 
-/** What's drawn for an item. For hardware and the like, the picture is the thing itself: it comes out of a plain box. */
+/** What's drawn for an item. The picture of something else is the thing itself: it comes out of a plain box. So does hardware without a drawing, see hardware.js. */
 export const mediumOf = (item) => (item.format === 'videoGame' ? gameMedium(item.artist) : ['gameHardware', 'other'].includes(item.format) ? 'box' : item.format);
 
 // ---------- Drawings ----------
@@ -324,4 +325,4 @@ export function makeKit(item, { cover, src, ar, width, height }) {
 
 /** Everything a kit shows apart from its cover's picture: when this changes, it has to be made again. */
 export const kitKey = (item) => JSON.stringify([mediumOf(item), item.format, item.title, item.hasArtwork, ...(item.format === 'digitalGame' ? [playTime(item), item.dlc] : []),
-  ...(item.format === 'vinyl' ? vinylRecords(item).map((r) => r.inches) : [])]);
+  ...(item.format === 'gameHardware' ? [drawingOf(item)] : []), ...(item.format === 'vinyl' ? vinylRecords(item).map((r) => r.inches) : [])]);
