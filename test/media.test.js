@@ -6,7 +6,7 @@ import { consoleNamed, consoleNames } from '../web/js/barcode.js';
 import { discogs } from '../web/js/covers.js';
 import { sync } from '../web/js/sync.js';
 import { gameMedium, hasDrawing, kitKey, mediumOf } from '../web/js/media.js';
-import { changeVinylColor, colorName, packVinylColor, readVinylColor, vinylColor, vinylColorName } from '../web/js/vinyl.js';
+import { changeVinylColor, colorName, packVinylColor, readVinylColor, recordCount, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from '../web/js/vinyl.js';
 
 const named = (pressing) => vinylColorName(readVinylColor(pressing));
 
@@ -59,6 +59,23 @@ test('a pattern gets as many colors as it needs, and a photo is kept whole', () 
   assert.equal(changeVinylColor(vinylColor({ vinylColor: kept, pressing: '' }), { look: 'Solid' }), 'Solid, Black');
 });
 
+test('every record in the sleeve, with its size and color', () => {
+  const names = (item) => vinylRecords(item).map((r) => `${r.inches} ${vinylColorName(r)}`);
+  const item = newItem({ format: 'vinyl', pressing: '2 × LP, Album · Red\n1 × 7", Single · Blue' });
+  assert.deepEqual(names(item), ['12 Red', '12 Red', '7 Blue']);
+  const sides = (exact) => newItem({ format: 'vinyl', pressing: 'LP', tracks: JSON.stringify({ exact, list: [{ n: 'A1' }, { n: 'D2' }, { n: '' }] }) });
+  assert.deepEqual([recordCount(sides(true)), recordCount(sides(false)), recordCount(newItem({ format: 'vinyl' }))], [2, 1, 1]);
+  item.vinylColor = withRecordColor(item, 1, 'Swirl, White, Black');
+  assert.equal(item.vinylColor, 'Discogs\nSwirl, White, Black\nDiscogs');
+  assert.deepEqual(names(item), ['12 Red', '12 White & Black Swirl', '7 Blue']);
+  item.vinylColor = withRecordCount(item, 2);
+  assert.equal(item.vinylColor, '2 ×\nDiscogs\nSwirl, White, Black');
+  item.vinylColor = withRecordColor(item, null, 'Solid, Gold');
+  assert.deepEqual([item.vinylColor, names(item)], ['2 ×\nSolid, Gold', ['12 Gold', '12 Gold']]);
+  item.vinylColor = withRecordCount({ ...item, vinylColor: withRecordColor(item, null, '') }, 3);
+  assert.equal(item.vinylColor, '');
+});
+
 test('what a game comes on', () => {
   for (const [medium, ...names] of [
     ['nes', 'NES', 'Nintendo Entertainment System', 'NES/Famicom', 'Famicom/NES'], ['famicom', 'Famicom'], ['snes', 'SNES', 'Super Nintendo', 'SNES/Super Famicom', 'Super Nintendo/Super Famicom'], ['superFamicom', 'Super Famicom'], ['n64', 'Nintendo 64'],
@@ -90,6 +107,8 @@ test('the pressing is about the vinyl in a set, and an older server says nothing
   assert.equal(await discogs.pressing(1), 'LP, Album · Blue Translucent');
   answer({ formats: [{ name: 'Vinyl', text: '', descriptions: [] }] });
   assert.equal(await discogs.pressing(1), 'Vinyl');
+  answer({ formats: [{ name: 'Vinyl', qty: '2', text: 'Red', descriptions: ['LP', 'Album'] }, { name: 'Vinyl', qty: '1', text: '', descriptions: ['7"', 'Single'] }] });
+  assert.equal(await discogs.pressing(1), '2 × LP, Album · Red\n1 × 7", Single');
   answer({ tracks: [] });
   await assert.rejects(discogs.pressing(1));
 });

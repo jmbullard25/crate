@@ -1,4 +1,5 @@
-// The color of a record: read from what Discogs says about the pressing, or chosen by hand.
+// The records in a sleeve and their colors: read from what Discogs says about the pressing, or chosen by hand.
+import { trackList } from './model.js';
 
 export const VINYL_COLORS = {
   Black: '#17171a', Gray: '#8d9299', Silver: '#b9bec5', White: '#f1efe9', Clear: '#dfe8ec', Cream: '#eee0bd', Tan: '#cfa87a', Brown: '#6b3a2c',
@@ -76,12 +77,65 @@ function unpackVinylColor(text) {
   return { look, colors: colors.slice(0, MOST_COLORS), clear, amount };
 }
 
-/** {look, colors, clear, amount, photo, by}: `by` is 'you', 'Discogs', or '' when nothing is known and it's drawn black. */
-export function vinylColor(item) {
-  const own = unpackVinylColor(item.vinylColor);
+// ---------- How many there are ----------
+
+export const MOST_RECORDS = 12;
+const COUNTED = /^(\d+) × /;
+/** Whether Discogs said how many records there are. Pressings looked up by an earlier version don't. */
+export const isCounted = (pressing) => COUNTED.test(pressing);
+/** To show it. How many of one kind there are is next to their color already. */
+export const pressingText = (pressing) => pressing.replace(pressing.includes('\n') ? /^1 × /gm : COUNTED, '');
+
+/** What the sleeve holds by itself: [{pressing, inches}], one for each record. */
+function pressed(item) {
+  const all = item.pressing.split('\n').flatMap((line) => {
+    const pressing = line.replace(COUNTED, ''), inches = Number(/(?:^|[ ,(])(7|10)"/.exec(pressing.split(' · ')[0])?.[1] ?? 12);
+    return Array(Math.min(MOST_RECORDS, Number(COUNTED.exec(line)?.[1] ?? 1) || 1)).fill({ pressing, inches });
+  }).slice(0, MOST_RECORDS);
+  if (isCounted(item.pressing)) return all;
+  // Side C is on a second record.
+  const tracks = trackList(item), sides = tracks?.exact ? tracks.list.map((t) => /^([A-X])\d*$/.exec(t.n ?? '')?.[1]).filter(Boolean) : [];
+  const last = sides.length ? sides.reduce((x, y) => (y > x ? y : x)).charCodeAt(0) - 64 : 0;
+  return Array(Math.max(1, Math.ceil(last / 2))).fill(all[0]);
+}
+
+// By hand it's a line for each record, or one for all of them; 'Discogs' where nothing was chosen. '3 ×' comes first if their number was.
+const AUTO = 'Discogs';
+function byHand(text) {
+  const lines = text.split('\n'), count = /^(\d+) ×$/.exec(lines[0]);
+  if (count) lines.shift();
+  return { count: count && Math.max(1, Math.min(MOST_RECORDS, Number(count[1]))), lines };
+}
+const chosenFor = ({ lines }, n) => (lines.length > 1 ? lines[n] : lines[0]) || AUTO;
+function pack(item, count, lines) {
+  const all = lines.every((l) => l === lines[0]) ? (lines[0] === AUTO ? [] : [lines[0]]) : lines;
+  return [...(count && count !== pressed(item).length ? [`${count} ×`] : []), ...all].join('\n');
+}
+
+export const recordCount = (item) => byHand(item.vinylColor).count ?? pressed(item).length;
+
+/** The item's `vinylColor` with another color for record `n`, or for all of them when that's null. No `color` goes back to Discogs'. */
+export function withRecordColor(item, n, color) {
+  const mine = byHand(item.vinylColor);
+  return pack(item, mine.count, Array.from({ length: recordCount(item) }, (_, i) => (n == null || i === n ? color || AUTO : chosenFor(mine, i))));
+}
+/** The same with another number of records. */
+export function withRecordCount(item, count) {
+  const mine = byHand(item.vinylColor);
+  return pack(item, count, Array.from({ length: count }, (_, i) => chosenFor(mine, i)));
+}
+
+/** {look, colors, clear, amount, photo, by} of a record: `by` is 'you', 'Discogs', or '' when nothing is known and it's drawn black. */
+export function vinylColor(item, n = 0) {
+  const own = unpackVinylColor(chosenFor(byHand(item.vinylColor), n));
   if (own) return { ...own, by: 'you' };
-  const { found, ...read } = readVinylColor(item.pressing);
+  const all = pressed(item), { found, ...read } = readVinylColor((all[n] ?? all[0]).pressing);
   return { ...read, by: found ? 'Discogs' : '' };
+}
+/** Every record in the sleeve: its color and its size in inches. */
+export function vinylRecords(item) {
+  const all = pressed(item);
+  return Array.from({ length: recordCount(item) }, (_, n) => ({ ...vinylColor(item, n), inches: (all[n] ?? all[0]).inches }));
 }
 
 /** The same with changes made by hand, with as many colors as the pattern needs. */

@@ -1,7 +1,7 @@
 // What's inside a cover: the record, tape, disc or cartridge that slides out as an item opens. See vinyl.js for the color of a record.
 import { dlcList, FORMATS, playTime } from './model.js';
 import { N, paint } from './paint.js';
-import { hexOf, vinylColor } from './vinyl.js';
+import { hexOf, vinylRecords } from './vinyl.js';
 
 // ---------- What a game comes on ----------
 
@@ -149,57 +149,67 @@ const CARTON = `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
 
 export const ease = (v) => { const c = Math.max(0, Math.min(1, v)); return c * c * (3 - 2 * c); };
 
+/** What slides out: [{w, h, edge, inches, html…}], the front one first. `edge` is how far it ends up beyond the cover. */
+function pieces(item, medium, ar) {
+  if (!medium) return [];
+  // Not every picture has its format's usual shape. What's inside has to fit behind it.
+  const fit = Math.min(1, (ar * 0.98) / (medium.turn ? medium.h : medium.w));
+  const one = { ...medium, w: medium.w * fit, h: medium.h * fit, edge: medium.out * medium.w * fit };
+  if (medium.kind !== 'vinyl') return [one];
+  // Several records fan out in the room that one takes. The furthest is where a single one would be.
+  const records = vinylRecords(item).slice(0, 5), largest = Math.max(...records.map((r) => r.inches));
+  const step = Math.min(0.17, 0.33 / Math.max(1, records.length - 1)) * fit;
+  return records.map(({ inches }, n) => ({ ...one, inches, w: one.w * inches / largest, h: one.h * inches / largest, edge: one.edge - (records.length - 1 - n) * step }));
+}
+
 /**
  * A cover with its medium behind it, as large as fits. `cover` is the cover's HTML, `src` its picture (or null), `ar` its shape.
  * pose(out, open) moves the medium: `out` 0 is inside, 1 is out; `open` is how far the item has come from the shelf.
  */
 export function makeKit(item, { cover, src, ar, width, height }) {
   const of = { item, src, tint: FORMATS[item.format].tint };
-  const medium = MEDIA[mediumOf(item)]?.(of);
-  // Not every picture has its format's usual shape. What's inside has to fit behind it.
-  const wide = medium && (medium.turn ? medium.h : medium.w);
-  const fit = medium ? Math.min(1, (ar * 0.98) / wide) : 1;
-  const span = medium ? ar + medium.out * medium.w * fit : ar * 1.72;
+  const inside = pieces(item, MEDIA[mediumOf(item)]?.(of), ar), boxed = !inside.length;
+  const span = boxed ? ar * 1.72 : ar + inside.at(-1).edge;
   const h = Math.floor(Math.min(height, width / span)), w = Math.round(h * ar);
   const el = document.createElement('div');
-  el.className = `kit${medium ? '' : ' boxed'}`;
+  el.className = `kit${boxed ? ' boxed' : ''}`;
   const size = (sw, sh) => `width:${sw}px;height:${sh}px`;
   el.style.cssText = size(w, h);
-  const mw = medium && medium.w * fit * h, mh = medium && medium.h * fit * h;
-  el.innerHTML = `<div class="kit-cover">${cover}</div>${medium ? `<div class="kit-medium" aria-hidden="true" style="${size(mw, mh)}">${medium.html}</div>` : `<div class="kit-carton" aria-hidden="true">${CARTON}</div>`}`;
-  const front = el.firstElementChild, back = el.lastElementChild, first = back.firstElementChild;
+  el.innerHTML = `<div class="kit-cover">${cover}</div>${boxed ? `<div class="kit-carton" aria-hidden="true">${CARTON}</div>`
+    : inside.map((p) => `<div class="kit-medium" aria-hidden="true" style="${size(p.w * h, p.h * h)}">${p.html}</div>`).reverse().join('')}`; // the front one last, so it's on top
+  const front = el.firstElementChild, backs = [...el.children].slice(1).reverse();
 
-  const kit = { el, w, h, ar, src, total: span * h, item };
-  if (medium) {
-    const from = (w - mw) / 2, to = w - mw * (1 - medium.out), y = (h - mh) / 2;
-    kit.pose = (out) => {
-      back.style.visibility = out < 0.01 ? 'hidden' : '';
-      const turn = medium.turn ? ` rotate(${90 * (1 - ease((out - 0.5) / 0.45))}deg)` : '';
-      back.style.transform = `translate(${from + (to - from) * out}px, ${y}px)${turn}`;
-      if (medium.roll) first.style.transform = `rotate(${(out - 1) * 150}deg)`;
-    };
-  } else {
+  const kit = { el, w, h, ar, src, total: span * h, item, pieces: inside.length };
+  if (boxed) {
     // The box closes around the picture on its way over, then lets it out.
     kit.pose = (out, open) => {
-      back.style.opacity = ease((open - 0.35) / 0.4);
+      backs[0].style.opacity = ease((open - 0.35) / 0.4);
       front.style.transform = `translateX(${out * 0.72 * w}px)`;
     };
+  } else {
+    kit.pose = (all) => inside.forEach((p, n) => {
+      const back = backs[n], after = inside.length - 1 - n; // the furthest leads, and the others follow one by one
+      const late = after * Math.min(0.42, 0.6 / (inside.length - 1));
+      const out = all < 1 ? Math.max(0, (all - late) / (1 - late)) : 1 + (all - 1) * (1 + after * 0.6);
+      const from = (w - p.w * h) / 2, to = w + (p.edge - p.w) * h;
+      back.style.visibility = out < 0.01 ? 'hidden' : '';
+      const turn = p.turn ? ` rotate(${90 * (1 - ease((out - 0.5) / 0.45))}deg)` : '';
+      back.style.transform = `translate(${from + (to - from) * out}px, ${(h - p.h * h) / 2}px)${turn}`;
+      if (p.roll) back.firstElementChild.style.transform = `rotate(${(out - 1) * 150 + n * 80}deg)`; // turned, so that two of a kind aren't the same
+    });
   }
-  /** Draws a record or disc; resolves once that's done. */
-  let latest = 0, url = null;
-  kit.paint = async (color = vinylColor(item)) => { // or a color that's only being tried
-    if (!medium?.kind) return;
-    const mine = ++latest, { look, colors, clear, amount, photo } = color;
-    const alpha = (c) => (c === 'Clear' ? 0.42 : clear ? 0.72 : 1);
-    const blob = await paintJob(photo ?? kit.src, { kind: medium.kind, tint: of.tint, single: /(^|[ ,(])7"/.test(item.pressing), color: { look, amount, colors: colors.map((c) => ({ hex: hexOf(c), alpha: alpha(c) })) } });
-    if (!blob || mine !== latest) return; // a newer color is on its way
+
+  const shown = inside.map(() => ({ latest: 0, url: null }));
+  async function show(n, painted, photo) {
+    const at = shown[n], mine = ++at.latest, first = backs[n].firstElementChild, blob = await painted;
+    if (!blob || mine !== at.latest) return; // a newer color is on its way
     const next = URL.createObjectURL(blob), img = new Image();
     img.className = 'disc';
     img.alt = '';
     img.src = next;
     await img.decode().catch(() => {});
-    if (mine !== latest) { URL.revokeObjectURL(next); return; }
-    back.classList.toggle('from-photo', !!photo); // which has its own light
+    if (mine !== at.latest) { URL.revokeObjectURL(next); return; }
+    backs[n].classList.toggle('from-photo', !!photo); // which has its own light
     // A new color fades in over the old one.
     const old = [...first.children];
     first.append(img);
@@ -207,13 +217,29 @@ export function makeKit(item, { cover, src, ar, width, height }) {
       img.animate({ opacity: [0, 1] }, { duration: 260, easing: 'ease-out' });
       setTimeout(() => { for (const el of old) el.remove(); }, 260);
     }
-    if (url) URL.revokeObjectURL(url);
-    url = next;
+    if (at.url) URL.revokeObjectURL(at.url);
+    at.url = next;
+  }
+  /** Draws the records or the disc; resolves once that's done. `trying` is a color to show for record `n`, or for all when that's null. */
+  kit.paint = (trying = null, n = null) => {
+    const kind = inside[0]?.kind;
+    if (!kind) return Promise.resolve();
+    const colors = kind === 'vinyl' ? vinylRecords(item) : [], done = new Map(); // records of one color are painted once
+    let queue = Promise.resolve();
+    return Promise.all(inside.map((p, i) => {
+      const color = trying && (n == null || n === i) ? trying : colors[i], { look, amount, photo, clear } = color ?? {};
+      const alpha = (c) => (c === 'Clear' ? 0.42 : clear ? 0.72 : 1);
+      const job = { kind, tint: of.tint, single: p.inches === 7, color: color && { look, amount, colors: color.colors.map((c) => ({ hex: hexOf(c), alpha: alpha(c) })) } };
+      const key = JSON.stringify([job, photo]);
+      if (!done.has(key)) { queue = queue.then(() => paintJob(photo ?? kit.src, job)); done.set(key, queue); } // one after the other, to keep things moving
+      return show(i, done.get(key), photo);
+    }));
   };
-  kit.forget = () => { latest++; if (url) URL.revokeObjectURL(url); };
+  kit.forget = () => { for (const at of shown) { at.latest++; if (at.url) URL.revokeObjectURL(at.url); } };
   kit.painted = kit.paint();
   return kit;
 }
 
 /** Everything a kit shows apart from its cover's picture: when this changes, it has to be made again. */
-export const kitKey = (item) => JSON.stringify([mediumOf(item), item.format, item.title, item.hasArtwork, ...(item.format === 'digitalGame' ? [playTime(item), item.dlc] : [])]);
+export const kitKey = (item) => JSON.stringify([mediumOf(item), item.format, item.title, item.hasArtwork, ...(item.format === 'digitalGame' ? [playTime(item), item.dlc] : []),
+  ...(item.format === 'vinyl' ? vinylRecords(item).map((r) => r.inches) : [])]);
