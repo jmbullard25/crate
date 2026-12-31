@@ -1,5 +1,6 @@
 // Import/export: Discogs CSV, Crate CSV export, and full backups (JSON with artwork).
 import { CONDITIONS as C, copiesOf, FORMATS, newItem, normalize, quantity, withCopy } from './model.js';
+import { consoleNamed } from './barcode.js';
 import { parseMoney, priceInNotes } from './value.js';
 
 /** RFC 4180 CSV reader: quoted fields, escaped quotes, newlines inside quotes. */
@@ -180,12 +181,16 @@ export function parsePriceCharting(text, existing) {
 
 // ---------- GAMEYE (video games & hardware) ----------
 
+/** GAMEYE has one name for the American and the Japanese console, "NES/Famicom". Their cartridges differ, so it's the American one. */
+const gameyeConsole = (name) => name.replace(/\s*\/\s*(super )?famicom$/i, '');
+
 export function parseGameye(text, existing) {
   const rows = parseCSV(text);
   const header = (rows[0] || []).map((h) => h.trim());
   const col = Object.fromEntries(header.map((h, i) => [h, i]));
   // Title + platform + format identifies a game; counting keeps real duplicates, while re-importing adds nothing.
-  const key = (i, wanted) => JSON.stringify([i.title.toLowerCase(), i.artist.toLowerCase(), i.format, wanted]);
+  // Any name of the platform will do: earlier imports kept "NES/Famicom".
+  const key = (i, wanted) => JSON.stringify([i.title.toLowerCase(), (consoleNamed(i.artist) ?? i.artist).toLowerCase(), i.format, wanted]);
   const already = new Map();
   for (const i of existing) if (FORMATS[i.format].game) already.set(key(i, i.isWishlist), (already.get(key(i, i.isWishlist)) ?? 0) + quantity(i));
 
@@ -204,7 +209,7 @@ export function parseGameye(text, existing) {
     const grade = (name, label) => parseFloat(f(name)) > 0 && `${label}: ${Math.round(parseFloat(f(name)) * 100)}%`;
     const item = newItem({
       title: f('Title'),
-      artist: f('Platform'),
+      artist: gameyeConsole(f('Platform')),
       format: f('Category').toLowerCase() === 'games' ? 'videoGame' : 'gameHardware',
       isWishlist,
       dateAdded: added ? `${added[1]}T${added[2]}Z` : undefined,
