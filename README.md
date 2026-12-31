@@ -106,7 +106,7 @@ Only sources that need no account or key — you choose every cover:
 | Records, CDs, tapes | [MusicBrainz](https://musicbrainz.org) + [Cover Art Archive](https://coverartarchive.org) — your exact pressing first when the item came from Discogs. The web app also searches [Apple Music](https://performance-partners.apple.com/resources/documentation/itunes-store-web-service-search-api/), showing only albums whose artist and title match. With your own server and a Discogs token, [Discogs](https://www.discogs.com) comes first (see below) |
 | VHS, DVD, Blu-ray | [Wikipedia](https://en.wikipedia.org) (the film's poster) |
 | Video games | [libretro-thumbnails](https://github.com/libretro-thumbnails) box art, then Wikipedia |
-| Consoles & accessories | [Wikimedia Commons](https://commons.wikimedia.org) photos and Wikipedia. The web app searches by console, color and edition separately, puts the closest match first and leaves out photos of something else. The drawings of consoles and controllers are traced from photos there, most of them by Evan Amos |
+| Consoles & accessories | [Wikimedia Commons](https://commons.wikimedia.org) photos and Wikipedia. The web app searches by console, color and edition separately, puts the closest match first and leaves out photos of something else. The drawings of consoles and controllers take their proportions from photos there, most of them by Evan Amos |
 
 **A picture from anywhere (web app).** When none of these have it, open **Google Images** from the cover search, copy a picture and choose **paste it** (or press ⌘V). Nothing is sent to Google unless you open that link.
 
