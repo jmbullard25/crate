@@ -81,7 +81,13 @@ You need a NAS that runs Docker containers (on Synology, **Container Manager**; 
 - **From a Mac:** turn on SSH in the NAS's settings, unzip it and double-click **Install Crate.command**. It asks for the NAS's address and your sign-in there, a folder and a password for Crate, and opens Crate when it's done. If macOS blocks a downloaded copy, choose **Done**, then **Open Anyway** in System Settings → Privacy & Security.
 - **On the NAS or any Linux computer with Docker:** `sh "Install Crate.command"`.
 
-To update, run a newer one the same way. It copies the collection to `data/backups/` first, keeps your password and compose file, and goes back to the previous version if the new one doesn't start.
+Run it again to change to a newer container or turn on automatic updates on a Crate that's already there. It copies the collection to `data/backups/` first, keeps your password and compose file, and goes back to the previous version if the new one doesn't start.
+
+**Automatic updates.** A Crate from the installer follows this repository's `main` branch: every 5 minutes it looks for a new commit, tries it on the side, copies the database to `data/backups/before-update-…` (the last 5 are kept) and switches, which takes a second or two. A version that doesn't start is skipped and the one before it keeps running. `docker logs crate` says what happened. So whatever is merged to `main` runs on every such NAS within minutes.
+
+- While the repository is private, each NAS needs a key: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) made by the repository's owner, for this repository only, with **Contents: Read-only**. The installer asks for it and keeps it in `data/github-token`. When it expires, updates stop until you run the installer again. A public repository needs none.
+- To turn them on by hand, set `CRATE_UPDATES=jmbullard25/crate` in `.env`; to turn them off, make it empty. Then run `docker compose up -d`.
+- They cover `web/` and `server/`. Changes to `server/run.py`, the `Dockerfile` or `compose.yaml` need the installer or a rebuild.
 
 **By hand:**
 
@@ -96,7 +102,7 @@ To bring in a collection you already have in another copy of the web app, use **
 | --- | --- |
 | Your data | `data/crate.db`, with a copy for each of the last 14 days it changed in `data/backups/` |
 | Go back to a backup | Stop the container, replace `data/crate.db` with a backup, start it. Items a connected device still has are added back, so use **Stop Syncing Here** on each device first, and connect a fresh browser |
-| Update | Run a newer installer, or copy the new version over the old (keep `.env` and `data`), then `docker compose up -d --build` |
+| Update | Automatic if you turned that on. Otherwise run a newer installer, or copy the new version over the old (keep `.env` and `data`), then `docker compose up -d --build` |
 | Edits on two devices | Different fields of one item are both kept; for the same field, the last to sync wins. An item deleted on one device but edited on another is kept |
 
 **Use HTTPS if you can.** Over plain `http://`, browsers don't let Crate install or open without a connection, and the password crosses your network unencrypted. Your NAS's reverse proxy with a certificate, or [Tailscale](https://tailscale.com/kb/1312/serve), fixes both. The address counts as a new site to the browser, so pick it before connecting your devices. Don't forward the port to the internet without HTTPS.

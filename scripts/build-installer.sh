@@ -13,7 +13,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p build "$tmp/crate/server"
 cp -R web Dockerfile .dockerignore compose.yaml "$tmp/crate/"
-cp server/crate_server.py "$tmp/crate/server/"
+cp server/crate_server.py server/run.py "$tmp/crate/server/"
 find "$tmp" -name .DS_Store -delete
 
 sed -e "s/^VERSION=@VERSION@/VERSION=$version/" -e "s/^PAYLOAD_LINE=@PAYLOAD_LINE@/PAYLOAD_LINE=$lines/" installer/install.sh > "$out"

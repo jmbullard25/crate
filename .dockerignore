@@ -1,3 +1,4 @@
 *
 !web
 !server/crate_server.py
+!server/run.py

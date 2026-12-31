@@ -6,6 +6,7 @@
 # Made by scripts/build-installer.sh; the app's files follow the last line.
 set -u
 VERSION=@VERSION@
+REPO=jmbullard25/crate # what an installed Crate keeps itself the same as
 PAYLOAD_LINE=@PAYLOAD_LINE@
 
 say() { printf '%s\n' "$*"; }
@@ -143,7 +144,7 @@ put_files() { # put_files from to: the app's own files, never the data, the pass
 }
 
 # Without its own settings: Compose would use those, even empty ones, over what .env says
-start() { (unset CRATE_PASSWORD CRATE_PORT; cd "$dir" && $compose up -d --build --no-deps crate); }
+start() { (unset CRATE_PASSWORD CRATE_PORT CRATE_UPDATES; cd "$dir" && $compose up -d --build --no-deps crate); }
 
 healthy() {
   n=0
@@ -152,6 +153,34 @@ healthy() {
     n=$((n + 1)); sleep 1
   done
   return 1
+}
+
+# Can the new container see the repository? A private one needs a token, which stays in Crate's data folder.
+follow_github() {
+  [ -n "$(docker exec crate printenv CRATE_UPDATES)" ] || return 0
+  step "Checking automatic updates"
+  asked=
+  while :; do
+    answer=$(docker exec crate python server/run.py --check)
+    case $answer in
+      ok) say "On. Crate looks for a new version on GitHub every 5 minutes and installs it by itself."; return ;;
+      refused) ;;
+      *) say "GitHub can't be reached right now. Crate keeps trying by itself."; return ;;
+    esac
+    [ -z "$asked" ] || say "GitHub didn't accept that key."
+    asked=1
+    say "Crate's code on GitHub is private, so this NAS needs a key that can read it: a fine-grained token for"
+    say "$REPO with read-only access to Contents. Paste it here; nothing shows. Or press Return to skip."
+    trap 'stty echo 2>/dev/null; exit 1' HUP INT TERM
+    stty -echo 2>/dev/null
+    printf 'GitHub key: '; IFS= read -r token || token=
+    stty echo 2>/dev/null; printf '\n'
+    if [ -z "$token" ]; then
+      say "Skipped: Crate stays on this version until you run the installer again and paste a key."
+      return
+    fi
+    printf '%s\n' "$token" | docker exec -i crate sh -c 'umask 077; cat > /data/github-token'
+  done
 }
 
 on_linux() {
@@ -176,6 +205,7 @@ on_linux() {
 
   # Is Crate here already?
   update=
+  added=
   if docker inspect crate >/dev/null 2>&1; then
     dir=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' crate)
     service=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' crate)
@@ -229,7 +259,18 @@ sqlite3.connect("/data/crate.db").execute("VACUUM INTO ?", ("/data/backups/" + s
     fi
     mkdir -p "$dir/previous" && put_files "$dir" "$dir/previous" && put_files "$new" "$dir" ||
       die "couldn't write to $dir."
-    # A compose file may have been changed for this NAS, so it's never replaced
+    # A compose file may have been changed for this NAS, so it's never replaced. One from before automatic updates
+    # gets a small file beside it that turns them on.
+    if ! cat "$dir"/compose*.y*ml "$dir"/docker-compose*.y*ml 2>/dev/null | grep -q CRATE_UPDATES; then
+      override=$dir/compose.override.yaml
+      for f in "$dir"/docker-compose.y*ml; do [ ! -f "$f" ] || override=$dir/docker-compose.override.yaml; done
+      if ls "$dir"/*compose.override.y*ml >/dev/null 2>&1; then
+        say "To turn on automatic updates, add CRATE_UPDATES: $REPO to the environment in your compose override file."
+      elif yes_no "Should Crate keep itself up to date from GitHub from now on?" y; then
+        added=$override
+        printf 'services:\n  crate:\n    environment:\n      CRATE_UPDATES: %s\n' "$REPO" > "$override" || die "couldn't write to $dir."
+      fi
+    fi
   else
     port=${CRATE_PORT:-}
     if [ -z "$port" ]; then
@@ -242,7 +283,7 @@ sqlite3.connect("/data/crate.db").execute("VACUUM INTO ?", ("/data/backups/" + s
     say "Port:   $port"
     choose_password
     mkdir -p "$dir/data" && put_files "$new" "$dir" && cp "$new/compose.yaml" "$dir/" || die "couldn't write to $dir."
-    (umask 077; printf "CRATE_PASSWORD='%s'\nCRATE_PORT=%s\nTZ=%s\n" "$password" "$port" "$(time_zone)" > "$dir/.env") ||
+    (umask 077; printf "CRATE_PASSWORD='%s'\nCRATE_PORT=%s\nTZ=%s\nCRATE_UPDATES=%s\n" "$password" "$port" "$(time_zone)" "$REPO" > "$dir/.env") ||
       die "couldn't write to $dir."
   fi
   # Made through sudo: hand the folder to the person who ran it. The server's own files in data stay as they are.
@@ -257,6 +298,7 @@ sqlite3.connect("/data/crate.db").execute("VACUUM INTO ?", ("/data/backups/" + s
     docker logs --tail 20 crate 2>&1
     if [ "$update" ]; then
       step "That didn't work. Putting the previous version back"
+      [ -z "$added" ] || rm -f "$added"
       put_files "$dir/previous" "$dir" && start && healthy &&
         die "the new version didn't start, so the previous one is running again. Your collection is untouched."
       die "the previous version didn't start either. Your collection is safe in $dir/data."
@@ -266,6 +308,8 @@ sqlite3.connect("/data/crate.db").execute("VACUUM INTO ?", ("/data/backups/" + s
     rm -rf "$dir"
     die "it didn't start; the reason should be above. Everything it made was removed, so you can run this again."
   fi
+
+  follow_github
 
   address=$(docker port crate 8765 | head -n 1)
   port=${address##*:}
@@ -282,7 +326,7 @@ sqlite3.connect("/data/crate.db").execute("VACUUM INTO ?", ("/data/backups/" + s
       say "  tailscale serve --bg --https=8447 http://127.0.0.1:$port"
       ;;
   esac
-  say "Your collection is in $dir/data. To update later, run a newer installer the same way."
+  say "Your collection is in $dir/data."
 }
 
 case $(uname -s) in
