@@ -19,7 +19,7 @@ import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
 import { countOf, findGear, gearFor, likeIt, partOf } from './gear.js';
-import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, swapsGames, turnsFor } from './hardware.js';
+import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, packHardwareColor, swapsGames, turnsFor } from './hardware.js';
 import { AMOUNTS, changeVinylColor, colorName, hasAmount, hasMoreColors, hexOf, isCounted, MOST_COLORS, MOST_RECORDS, pressingText, recordCount, VINYL_COLORS, VINYL_LOOKS, vinylColor, vinylColorName, vinylRecords, withRecordColor, withRecordCount } from './vinyl.js';
 import { photoTool } from './vinylphoto.js';
 import { askedKey, discogsEstimate, discogsPrices, estimateAll, hasValue, inventory, money, needsAttention, parseMoney, priceable, priceLinks, pricedInNotes, rangeOf, roughMoney, usePrices, usePricesInNotes, valuedText, worth } from './value.js';
@@ -681,7 +681,7 @@ function refreshVinyl() {
 function changeVinyl(item, data) {
   if (item.format === 'gameHardware') {
     if (!data.vinylColor && !data.hardware) return false;
-    store.update(item.id, { vinylColor: data.vinylColor ?? (data.hardware === 'photo' ? AS_PHOTO : '') });
+    store.update(item.id, { vinylColor: packHardwareColor(item, data.vinylColor ?? (data.hardware === 'photo' ? AS_PHOTO : '')) });
     if (data.hardware) refreshDetailCover(item.id);
     return true;
   }
@@ -1009,7 +1009,7 @@ function bindDetail(root, id) {
     } else if ('vinylPhotos' in t.dataset) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
-      store.update(id, { vinylColor: item.format === 'vinyl' ? withRecordColor(item, vinylDisc, '') : '' });
+      store.update(id, { vinylColor: item.format === 'vinyl' ? withRecordColor(item, vinylDisc, '') : item.format === 'gameHardware' ? packHardwareColor(item) : '' });
     } else if (t.dataset.action === 'swap') {
       swapGame();
       haptic();
@@ -2774,9 +2774,9 @@ function openAdd(origin, scan) {
           html = game ? `<div class="group"><button type="button" class="gear-picked" data-pick-game>${boxHTML(game)}<span class="txt"><strong>${esc(game.title)}</strong><span>${esc(aboutGame(game))}</span></span><span class="gear-change">Change</span></button></div>`
             : `<button type="button" class="btn large gear-open" data-pick-game>${icon('search')}Find a Game…</button>`;
         } else if (format === 'gameHardware') {
-          const drawn = title.value.trim() ? chosenGear(title.value, form.elements.artist.value, color) : null;
+          const drawn = title.value.trim() || any ? chosenGear(title.value, form.elements.artist.value, gearColor()) : null;
           if (drawn && drawn.kind !== 'other') {
-            const is = partOf({ title: title.value });
+            const is = partOf({ title: title.value, vinylColor: any });
             if (is !== part) { part = is; showTiles(); }
             const colors = hardwareColors(drawn);
             html = `<div class="group"><button type="button" class="gear-picked" data-pick-gear><span class="gear-pic"><img src="${hardwarePicture(drawn)}" alt=""></span><span class="txt"><strong>${esc(gearFor(drawn.kind, form.elements.artist.value)?.title)}</strong>${colors.length > 1 ? `<span>${esc(colors[drawn.color].name)}</span>` : ''}</span><span class="gear-change">Change</span></button>
@@ -2790,6 +2790,8 @@ function openAdd(origin, scan) {
         watchPictures(now);
         if (at) now.querySelector(`[data-gear-color="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
       };
+      let any = ''; // set when it's one without a drawing of its own, see GENERIC in hardware.js
+      const gearColor = () => packHardwareColor({ vinylColor: any }, color);
       let filled = ''; // the console that came with a pick
       const showPicked = () => {
         sync();
@@ -2799,7 +2801,8 @@ function openAdd(origin, scan) {
       };
       const gearPicked = (entry) => {
         game = match = null;
-        title.value = entry.title;
+        any = entry.any ?? '';
+        title.value = any ? '' : entry.title; // its name is for you to say
         const { artist } = form.elements;
         if (entry.console) artist.value = filled = ownConsole(entry.console, store.items);
         else if (artist.value === filled) artist.value = ''; // the last one's console says nothing about this one
@@ -2807,9 +2810,10 @@ function openAdd(origin, scan) {
         color = '';
         showTiles();
         showPicked();
+        if (any) title.focus();
       };
       const pickGear = () => openGear(body, part, {
-        named: (name) => { title.value = name; color = ''; sync(); title.focus(); },
+        named: (name) => { title.value = name; color = any = ''; sync(); title.focus(); },
         picked: gearPicked,
       });
       let game = null; // the one picked from the list of games
@@ -2931,7 +2935,7 @@ function openAdd(origin, scan) {
           genre: kindOf(format) === 'game' ? '' : form.elements.genre.value.trim(),
           year: parseInt(form.elements.year.value, 10) || null,
           format,
-          ...(format === 'gameHardware' && color && hardwareColors(chosenGear(title.value, form.elements.artist.value, '')).some((c) => c.name === color) && { vinylColor: color }),
+          ...(format === 'gameHardware' && { vinylColor: packHardwareColor({ vinylColor: any }, hardwareColors(chosenGear(title.value, form.elements.artist.value, any)).some((c) => c.name === color) ? color : '') }),
           isWishlist: form.elements.wishlist.checked,
         });
         buttons.forEach((b) => { b.disabled = true; }); // a second tap mustn't add it twice

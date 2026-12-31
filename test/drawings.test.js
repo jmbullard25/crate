@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { consoleNames } from '../web/js/barcode.js';
 import { DRAWINGS } from '../web/js/lively.js';
-import { AS_PHOTO, drawingOf, drawnAs, drawnConsoles, gamesFor, hardwareColors, swapsGames, turnsFor } from '../web/js/hardware.js';
+import { AS_PHOTO, drawingOf, drawnAs, drawnConsoles, gamesFor, hardwareColors, isAccessory, packHardwareColor, swapsGames, turnsFor } from '../web/js/hardware.js';
 import { newItem } from '../web/js/model.js';
 
 const thing = (title, artist = '', more = {}) => newItem({ format: 'gameHardware', title, artist, hasArtwork: true, ...more });
@@ -37,7 +37,7 @@ test('the drawing and its color come from the title', () => {
   ]) assert.equal(drawn(title, artist), want, title);
 });
 
-test('accessories get their own drawing, or keep their photo', () => {
+test('accessories get their own drawing, or the one for any brand', () => {
   for (const [title, artist, want] of [
     ['Nintendo NES Controller', 'NES', 'nespad'], ['Wii Remote (Black)', 'Nintendo Wii', 'remote, Black'], ['White Wii Remote Controller', 'Nintendo Wii', 'remote, White'],
     ['Quick Shot Python 2 Deluxe Digital Joystick', 'NES', 'python'], ['PORTHOLIC Wii to HDMI Converter 1080P for Full HD Device', 'Nintendo Wii', 'hdmi'],
@@ -52,17 +52,34 @@ test('accessories get their own drawing, or keep their photo', () => {
     ['PlayStation Move Motion Controller', 'PlayStation 3', 'psMove'], ['PlayStation VR Headset', 'PlayStation 4', 'psvr'],
     ['Xbox Controller S', 'Xbox', 'controllerS, Black'], ['Xbox "Duke" Controller', 'Xbox', 'duke, Black'], ['Xbox 360 Wireless Controller, Black', 'Xbox 360', 'pad360, Black'], ['Kinect Sensor', 'Xbox 360', 'kinect'], ['Xbox Wireless Controller - Robot White', 'Xbox Series X', 'xboxPad, Robot White'], ['Guitar Hero III Les Paul Controller', 'Xbox 360', 'guitar, Black Les Paul'],
     ['Sega Genesis Controller', 'Sega Genesis', 'gen3'], ['Genesis 6-Button Arcade Pad', 'Sega Genesis', 'gen6'], ['Saturn Controller', 'Sega Saturn', 'saturnPad, Black'], ['Dreamcast Controller', 'Sega Dreamcast', 'dcPad'], ['VMU, Blue', 'Sega Dreamcast', 'vmu, Blue'], ['Control Pad', 'Sega Master System', 'smsPad'], ['Atari 2600 Joystick', 'Atari 2600', 'cx40'],
-    ['Mad Catz GameCube Controller', 'GameCube', null], ['NES Advantage', 'NES', null], ['NES Advantage Joystick', 'NES', null], ['DualSense Charging Station', 'PlayStation 5', null], ['Xbox Elite Wireless Controller Series 2', 'Xbox One', null], ['Nintendo 64 Controller Pak', 'Nintendo 64', null], ['Nintendo 64 Jumper Pak', 'Nintendo 64', null], ['Wii U Pro Controller', 'Wii U', null], ['PlayStation VR2', 'PlayStation 5', null], ['Kinect', 'Xbox One', null], ['Game Genie', 'Sega Genesis', null],
+    ['Mad Catz GameCube Controller', 'GameCube', 'anyPad, Gray'], ['NES Advantage', 'NES', 'anyPad, Gray'], ['NES Advantage Joystick', 'NES', 'anyPad, Gray'], ['DualSense Charging Station', 'PlayStation 5', 'anyGear, White'], ['Xbox Elite Wireless Controller Series 2', 'Xbox One', 'anyPad, Gray'], ['Nintendo 64 Controller Pak', 'Nintendo 64', 'anyGear, White'], ['Nintendo 64 Jumper Pak', 'Nintendo 64', 'anyGear, White'], ['Wii U Pro Controller', 'Wii U', 'anyPad, Gray'], ['PlayStation VR2', 'PlayStation 5', 'anyGear, White'], ['Kinect', 'Xbox One', 'anyGear, White'], ['Game Genie', 'Sega Genesis', 'anyGear, White'],
   ]) assert.equal(drawn(title, artist), want, title);
 });
 
+test('one drawing for every other controller and one for other accessories, in the color of the title or the one picked', () => {
+  for (const [title, artist, want] of [
+    ['Mobapad C2 Lite', 'Nintendo Switch 2', 'anyPad, Gray'], ['8BitDo Ultimate 2.4G, White', '', 'anyPad, White'], ['8BitDo Pro 2', 'Nintendo Switch', 'anyPad, Gray'], ['8BitDo Ultimate 2.4G Controller with Charging Dock (Black)', '', 'anyPad, Black'], ['Retro Fighters Brawler64 Controller, Red', 'Nintendo 64', 'anyPad, Red'],
+    ['8BitDo Charging Dock', 'Nintendo Switch', 'anyGear, White'], ['8BitDo Retro Mechanical Keyboard', '', 'anyGear, White'], ['Kaico PS2 to HDMI Adapter, Black', 'PlayStation 2', 'anyGear, Black'], ['EyeToy', 'PlayStation 2', 'anyGear, White'],
+    ['Switch Carrying Case', 'Nintendo Switch', null], ['Super Nintendo Manual', 'Super Nintendo', null], ['Hyperkin RetroN 2', 'NES', null],
+  ]) assert.equal(drawn(title, artist), want, title);
+  const mine = thing('Thingamajig', '', { vinylColor: 'Other Controller, Teal' });
+  assert.equal(drawn('Thingamajig', '', { vinylColor: 'Other Controller, Teal' }), 'anyPad, Teal');
+  assert.equal(drawn('Blue Thingamajig', 'NES', { vinylColor: 'Other Accessory' }), 'anyGear, Blue');
+  assert.ok(isAccessory(mine));
+  assert.equal(packHardwareColor(mine, 'Red'), 'Other Controller, Red');
+  assert.equal(packHardwareColor(mine), 'Other Controller');
+  assert.equal(packHardwareColor(thing('NES Zapper', 'NES'), 'Orange'), 'Orange');
+  const photo = { ...mine, vinylColor: packHardwareColor(mine, AS_PHOTO) };
+  assert.equal(drawingOf(photo), null);
+  assert.equal(drawnAs(photo).kind, 'anyPad');
+});
 test('a guitar has one drawing, whatever game or console it is for', () => {
   for (const [title, artist] of [['Guitar Hero SG Controller', 'PlayStation 2'], ['Guitar Hero World Tour Guitar', 'Nintendo Wii'], ['Rock Band Fender Stratocaster', 'Xbox 360'], ['Guitar Hero Live Guitar', 'PlayStation 4'], ['Mad Catz Rock Band 3 Wireless Guitar', 'PlayStation 3'], ['Guitar Hero Guitar', '']]) {
     assert.equal(drawnAs(thing(title, artist))?.kind, 'guitar', title);
   }
   assert.equal(drawn('Guitar Strap', 'Xbox 360'), null);
   assert.equal(drawn('Rock Band Guitar and Drum Kit', 'Xbox 360').split(',')[0], 'guitar');
-  assert.equal(drawn('Guitar Hero Drum Kit', 'Xbox 360'), null);
+  assert.equal(drawn('Guitar Hero Drum Kit', 'Xbox 360'), 'anyGear, White');
 });
 
 test('models that look different keep their photo, and without one there is a plain drawing', () => {
@@ -123,7 +140,7 @@ test('consoles by others have their own drawing, and play your games', () => {
     ['Analogue Duo', '', 'analogueDuo, Black'], ['ModRetro Chromatic [Wave]', '', 'chromatic, Wave'], ['ModRetro M64', 'Nintendo 64', 'm64, Purple'], ['Hyperkin RetroN 5 Gaming Console', '', 'retron5, Black'], ['Hyperkin SupaBoy SFC', 'Super Nintendo', 'supaboy, Gray'],
     ['Evercade EXP', '', 'evercade, White'], ['Evercade VS', 'Evercade', 'evercadeVs, White'], ['Miyoo Mini Plus', '', 'miyooMini, Retro Gray'], ['Steam Deck [256 GB]', 'PC', 'steamDeck'],
   ]) assert.equal(drawn(title, artist), want, title);
-  assert.equal(drawn('Analogue Pocket Dock', 'Analogue Pocket'), null);
+  assert.equal(drawn('Analogue Pocket Dock', 'Analogue Pocket'), 'anyGear, White');
   assert.equal(drawn('Super Nintendo Console', 'Super Nintendo').split(',')[0], 'snes');
   const game = (title, artist) => newItem({ format: 'videoGame', title, artist, hasArtwork: true }), items = [game('Tetris', 'Nintendo Game Boy'), game('Wario Land 3', 'Nintendo Game Boy Color'), game('Metroid', 'NES')];
   assert.deepEqual(gamesFor(thing('Analogue Pocket'), items).map((i) => i.title), ['Tetris', 'Wario Land 3']);
