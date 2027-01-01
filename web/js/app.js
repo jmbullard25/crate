@@ -17,6 +17,7 @@ import { alreadyHere, describe, findDuplicates, groupKey, nameKey, waysToMerge }
 import { planDLC, planGames, readOwned, steam } from './steam.js';
 import { readPhoto, startCamera } from './scanner.js';
 import { cartColor, cartColorName, hasShell, isCard, packCartColor } from './cart.js';
+import { markOf } from './marks.js';
 import { ease, kitKey, makeKit, mediumOf } from './media.js';
 import { countOf, findGear, gearFor, likeIt, partOf } from './gear.js';
 import { AS_PHOTO, drawingOf, drawnAs, hardwareColors, hardwarePicture, makeHardwareKit, packHardwareColor, swapsGames, turnsFor } from './hardware.js';
@@ -796,9 +797,41 @@ function typeConsole(select, id) {
   input.focus();
 }
 
+/** The title under the cover, with a drawing of what it's on and who made it when. */
+function nameHTML(item) {
+  const title = displayTitle(item), game = FORMATS[item.format].game;
+  const line = [item.artist.trim(), game ? item.label.trim() : '', item.year].filter((part) => part && part !== title);
+  return `${markOf(item)}<div><h2${title.length > 30 ? ' class="long"' : ''}>${esc(title)}</h2>${line.length ? `<p>${line.map(esc).join(' · ')}</p>` : ''}</div>`;
+}
+
+/** Keeps the open item's title up to date, also while you type it. */
+function refreshName() {
+  const name = document.querySelector('[data-detail] [data-name]');
+  const item = name && store.get(name.closest('[data-detail]').dataset.detail);
+  if (!item) return;
+  const html = nameHTML(item);
+  if (name.shown === html) return;
+  name.innerHTML = name.shown = html;
+  $('sheet-body').querySelector('.bar-title').textContent = displayTitle(item);
+  $('sheet').setAttribute('aria-label', displayTitle(item));
+}
+
+/** Once the title has scrolled out of sight, the bar shows it. */
+let nameWatcher = null;
+function watchName(root) {
+  nameWatcher?.disconnect();
+  const bar = root.querySelector('.bar-title');
+  nameWatcher = new IntersectionObserver((seen) => {
+    const { isIntersecting, boundingClientRect, rootBounds } = seen.at(-1);
+    bar.classList.toggle('on', !isIntersecting && !!rootBounds && boundingClientRect.top < rootBounds.top);
+  }, { root, rootMargin: `-${root.querySelector('.sheet-head').offsetHeight}px 0px 0px` });
+  nameWatcher.observe(root.querySelector('[data-name]'));
+}
+
 function detailHTML(item) {
   return `<div class="detail" data-detail="${item.id}">
     <div class="stage" data-cover>${stageHTML(item)}</div>
+    <div class="open-name" data-name>${nameHTML(item)}</div>
     <div class="quick">
       ${item.isWishlist ? `<button class="btn primary own" data-action="own">${ownHTML(item)}</button>` : ''}
       <button class="btn toggle fav" data-toggle="isFavorite" aria-pressed="${item.isFavorite}">${icon(item.isFavorite ? 'heartFill' : 'heart')}Favorite</button>
@@ -923,6 +956,7 @@ const showPhysical = (detail, item) => { for (const el of detail.querySelectorAl
 
 function bindDetail(root, id) {
   const detail = root.querySelector('[data-detail]');
+  watchName(root);
   if (!trackList(store.get(id)) && trackLookups.get(id) !== 'none') lookUpTracks(id);
   lookUpPressing(id);
   lookUpPhotos(id);
@@ -1753,7 +1787,7 @@ function openDetail(id, { fly = true, then } = {}) {
   const before = JSON.stringify(item);
   state.anchor = id;
   openSheet({
-    html: `<div class="sheet-head"><span class="spacer"></span><h2>${esc(displayTitle(item))}</h2><button class="btn link-btn" data-close title="Done (Esc)">Done</button></div>${detailHTML(item)}`,
+    html: `<div class="sheet-head"><span class="spacer"></span><span class="bar-title" aria-hidden="true">${esc(displayTitle(item))}</span><button class="btn link-btn" data-close title="Done (Esc)">Done</button></div>${detailHTML(item)}`,
     bind: (body) => bindDetail(body, id),
     lift: { id, fly },
     onClose: ({ replaced }) => {
@@ -4583,6 +4617,7 @@ function bindEvents() {
   store.subscribe((detail) => {
     if (detail.undo) return;
     refreshKit();
+    refreshName();
     refreshVinyl();
     refreshExtras();
     if (detail.fields?.every((f) => ['tracks', 'pressing', 'vinylColor', 'extras'].includes(f))) return; // only the open item shows those, and lookUpTracks draws them
