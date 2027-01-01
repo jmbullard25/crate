@@ -34,12 +34,13 @@ const thud=t=>bump(t,1.4,1.65)*.7;
 const flat=(r,sq,[a,b],hub='#c9ced6')=>`<g transform="scale(1 ${sq})"><circle r="${r}" fill="#eef1f4"/>${part('spin',`${path(`M0 0L${-r*.38}-${r*.92}A${r} ${r} 0 0 1 ${r*.38}-${r*.92}zM0 0L${r*.38} ${r*.92}A${r} ${r} 0 0 1${-r*.38} ${r*.92}z`,a,'opacity=".75"')}${path(`M0 0L${r*.92}-${r*.38}A${r} ${r} 0 0 1 ${r*.92} ${r*.38}z`,b,'opacity=".7"')}`)}<circle r="${r*.27}" fill="${hub}"/><circle r="${r*.13}" fill="#26262b"/></g>`;
 /** A lid that opens at its back edge: opens, takes a disc, shuts. */
 
-const lidPose=(p,t,x,y,far=-1.350)=>{const o=q(t,.1,.55,out)-q(t,1.75,2.05,inn),k=mix(1,far,o);
+const lidPose=(p,t,x,y,far=-1.350)=>{const o=q(t,.1,.55,out)-q(t,1.65,2.05,v=>v*v),k=mix(1,far,o);
   for(const [n,v] of [['lid',k>0],['lidback',k<=0]]){at(p[n],`translate(${x} ${y}) scale(1 ${k})`);op(p[n],v?1:0)}return k};
-const discIn=(p,t,x,from,y,k=1)=>{at(p.disc,`translate(${x} ${mix(from,y,q(t,.65,1.300,inn))})`);op(p.disc,q(t,.6,.7)*(t>1.700&&k>.55?0:1));at(p.spin,`rotate(${q(t,1.45,3.5,inn)*1400+t*40})`)};
-/** A tray that comes out of the front, takes a disc and goes back. Its front edge is at 0. */
+const discIn=(p,t,x,from,y,k=1)=>{at(p.disc,`translate(${x} ${mix(from,y,q(t,.65,1.300,inn))})`);op(p.disc,q(t,.6,.7)*(t>1.700&&k>.97?0:1));at(p.spin,`rotate(${q(t,1.45,3.5,inn)*1400+t*40})`)};
+/** A tray that comes out of the front, takes a disc and goes back. Its front edge is at 0. The disc on its way there is one of its own, in front of the console: the tray is cut off at the slot. */
 const trayArt=(w,c,hue)=>`${path(`M${-w*.46}-${w*.6}h${w*.92}l${w*.04} ${w*.6}h${-w}z`,c[0])}<ellipse cy="${-w*.29}" rx="${w*.42}" ry="${w*.245}" fill="#141417"/>${part('disc',flat(w*.4,.58,hue))}`;
-const trayPose=(p,t,x,y,len,w)=>{const o=q(t,.3,.9)-q(t,1.85,2.4);at(p.tray,`translate(${x} ${y+o*len}) scale(${1+o*.08})`);at(p.disc,`translate(0 ${mix(-130,-w*.29,q(t,.95,1.45,inn))})`);op(p.disc,q(t,.9,1));at(p.spin,`rotate(${t*50})`)};
+const trayAir=(w,hue)=>part('air',flat(w*.4,.58,hue)).replace('data-p="spin"','data-p="airspin"');
+const trayPose=(p,t,x,y,len,w)=>{const o=q(t,.3,.9)-q(t,1.85,2.4);at(p.tray,`translate(${x} ${y+o*len}) scale(${1+o*.08})`);const k=1+o*.08,there=t>=1.5;at(p.disc,`translate(0 ${-w*.29})`);op(p.disc,there?1:0);at(p.air,`translate(${x} ${y+o*len+mix(-88,-w*.29*k,q(t,.95,1.5,v=>v*v))}) scale(${k})`);op(p.air,there?0:q(t,.9,1.1));for(const n of ['spin','airspin'])at(p[n],`rotate(${t*50})`)};
 /** A disc going flat into a slot at the front, from below. */
 
 /** A disc going into an upright slot, from the left. The picture is cut off at the slot. */
@@ -475,7 +476,7 @@ N.segaCd={tf:'translate(16 0) scale(.86)',crop:[20,8,200,120],d:4,draw:u=>`${sha
  ${`<g transform="translate(0 -14)">${path('M20 88h200l8 24H12z','#232428')}</g>`}${path('M12 98h216v40q0 5-5 5H17q-5 0-5-5z','#141518')}${rect(12,98,216,1.300,'#3a3c42')}
  ${`<g transform="translate(0 -18)">${genTop('gled')}${genFront(92,22)}</g>`}
  ${rect(36,106,112,12,'#0c0d0f',1.500)}${txt(184,115,8,'#e8e9ec','SEGA CD',`${it} letter-spacing=".4"`)}${rect(158,119,52,1,'#c2242c')}${many(8,i=>rect(24+i*3.600,126,1.800,11,'#0a0b0c'))}${dot(200,131,1.600,'#5b1a1a')}${dot(208,131,1.600,'#1a3a1a')}${glow('led',200,131,1.600,'#ff3a30')}${glow('access',208,131,1.600,'#5df07a')}${txt(204,137,2.600,'#8d9097','POWER  ACCESS')}
- ${clip(u+'c','M0 104.500h240V210H0z',part('tray',`${trayArt(76,['#2b2c31'],['#8fb0ff','#c9a6f2'])}${path('M-56 0h112v11h-112z','#1d1e21')}${rect(-56,0,112,1.200,'#4a4c53')}${txt(-40,7.500,4,'#8d9097','CD-ROM')}`))}`,
+ ${clip(u+'c','M0 104.500h240V210H0z',part('tray',`${trayArt(76,['#2b2c31'],['#8fb0ff','#c9a6f2'])}${path('M-56 0h112v11h-112z','#1d1e21')}${rect(-56,0,112,1.200,'#4a4c53')}${txt(-40,7.500,4,'#8d9097','CD-ROM')}`))}${trayAir(76,['#8fb0ff','#c9a6f2'])}`,
  pose(p,t){trayPose(p,t,92,106,38,76);op(p.led,q(t,.1,.25));op(p.gled,q(t,.05,.2));op(p.access,q(t,2.500,2.650))}};
 
 {const D=deck(82,98,34,90);
@@ -591,7 +592,7 @@ N.threeDO={crop:[12,22,216,102],d:3.700,draw:u=>`${shade(120,121,102)}${boxed(D,
  ${rect(21,82,198,2,'#0c0d0f')}${rect(21,80,198,2,'#c9a648')}${txt(50,79,5.600,'#c9ccd3','Panasonic','style="font-weight:700"')}
  ${rect(58,86,124,13,'#0c0d0f',1.500)}${`<g transform="translate(200 95)">${path('M0-8l8 5v8l-8 5-8-5v-8z','#2f63c9')}${path('M0-8l8 5-8 5-8-5z','#e8a01f')}${path('M0 2v8l8-5v-8z','#c2342f')}</g>`}${txt(200,112,6,'#e8e9ec','3DO')}
  ${part('power',rect(28,88,16,8,'#45474e',1.500)+rect(28,88,16,1.200,'#8d9097',.6))}${txt(36,102,3,'#8d9097','POWER')}${rect(28,107,34,3,'#0c0d0f',1.500)}${txt(120,110,4.600,'#c9a648','R·E·A·L  INTERACTIVE MULTIPLAYER','letter-spacing=".6"')}${dot(50,92,1.500,'#5b1a1a')}${glow('led',50,92,1.500,'#5df07a')}
- ${clip(u+'c','M0 86h240V210H0z',part('tray',`${trayArt(74,['#33353a'],['#f2c98f','#8fb0ff'])}${path('M-61 0h122v12h-122z','#26272b')}${rect(-61,0,122,1.200,'#5a5c62')}${txt(0,8,4,'#8d9097','COMPACT DISC')}`))}`,
+ ${clip(u+'c','M0 86h240V210H0z',part('tray',`${trayArt(74,['#33353a'],['#f2c98f','#8fb0ff'])}${path('M-61 0h122v12h-122z','#26272b')}${rect(-61,0,122,1.200,'#5a5c62')}${txt(0,8,4,'#8d9097','COMPACT DISC')}`))}${trayAir(74,['#f2c98f','#8fb0ff'])}`,
  pose(p,t){at(p.power,`translate(0 ${bump(t,0,.2)})`);op(p.led,q(t,.1,.25));trayPose(p,t,120,86.500,44,74)}}}
 
 /** A phone-like keypad controller with a disc or a knob. */
