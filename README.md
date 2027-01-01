@@ -54,6 +54,7 @@ After the first visit it works offline. When you change app files, bump `VERSION
 | Your own cover | Tap the cover to choose a photo, or drag an image onto it |
 | Filter | The sidebar; on phones, open it with the button at the top left. The arrow beside a row shows what's inside: formats for the library's own lists, genres for music, consoles for games and hardware |
 | Sort | The button with two arrows. All Items, Recently Added, Favorites and Wishlist have a section for each format, sorted inside; sorting by genre or console makes those the sections instead. Within a single format, year and date added have headers too |
+| Right-click menus | Right-click an item, a row in the side menu or the space around the items for what you can do with it (press and hold an item or a row on a phone). Right-clicking one of several selected items is about all of them |
 | Genres | Set one on an item, or select several and set it for all of them. Every music format shares the same genres. To turn a shelf of music into a genre, right-click it in the sidebar (press and hold on a phone); that can be undone |
 | Refresh | On phones and tablets, pull the collection down from the top: it syncs with your server, if you have one, and picks up a new version of Crate |
 | See which version you have | At the bottom of the **⋯** menu. Compare it between devices to see whether one still has an older Crate |
