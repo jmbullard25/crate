@@ -4715,6 +4715,7 @@ function bindEvents() {
     scrolling = setTimeout(() => { scrolling = 0; $('collection').classList.remove('scrolling'); }, 120);
     $('toolbar').classList.toggle('scrolled', $('collection').scrollTop > 2);
   }, { passive: true });
+  $('sheet-body').addEventListener('scroll', (e) => { e.currentTarget.classList.toggle('scrolled', e.currentTarget.scrollTop > 0); }, { passive: true });
   new ResizeObserver(([entry]) => {
     document.documentElement.style.setProperty('--toolbar-h', `${Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight)}px`);
   }).observe($('toolbar'));
