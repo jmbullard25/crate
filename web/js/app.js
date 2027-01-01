@@ -2457,8 +2457,8 @@ function applySheet(v) {
     $('scrim').style.opacity = String(Math.max(0, Math.min(1, 1 - v / sheet.height)));
   } else {
     // v = progress 0…100
-    const p = v / 100;
-    el.style.transform = `translate(-50%, ${el.classList.contains('spot') ? 0 : -50}%) scale(${0.94 + 0.06 * p})`;
+    const p = v / 100, spot = el.classList.contains('spot');
+    el.style.transform = `translate(-50%, ${spot ? 0 : -50}%) scale(${spot ? 0.9 + 0.1 * p : 0.94 + 0.06 * p})`;
     el.style.opacity = String(Math.max(0, Math.min(1, p)));
     $('scrim').style.opacity = String(Math.max(0, Math.min(1, p)));
   }
@@ -2518,15 +2518,15 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
     sheet.spring.onRest = null;
     if (still) sheet.spring.set(0); else sheet.spring.to(0, { damping: 1, response: 0.38 });
   } else {
-    // Grow out of the element that opened it.
-    if (origin) {
+    // Grow out of the element that opened it; the search pops up where it is, also when a key opened it.
+    if (origin && !spot) {
       const o = origin.getBoundingClientRect();
-      const r = { left: innerWidth / 2 - el.offsetWidth / 2, top: spot ? el.offsetTop : innerHeight / 2 - el.offsetHeight / 2 };
+      const r = { left: innerWidth / 2 - el.offsetWidth / 2, top: innerHeight / 2 - el.offsetHeight / 2 };
       el.style.transformOrigin = `${o.left + o.width / 2 - r.left}px ${o.top + o.height / 2 - r.top}px`;
     } else el.style.transformOrigin = 'center';
     sheet.spring.set(0);
     sheet.spring.onRest = null;
-    if (still) sheet.spring.set(100); else sheet.spring.to(100, { damping: 1, response: 0.3 });
+    if (still) sheet.spring.set(100); else sheet.spring.to(100, spot ? { damping: 0.75, response: 0.28 } : { damping: 1, response: 0.3 });
   }
   const target = focus ? $('sheet-body').querySelector(focus) : null;
   (target ?? el).focus?.({ preventScroll: true });
