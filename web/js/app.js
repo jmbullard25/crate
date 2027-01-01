@@ -149,6 +149,15 @@ function renderSidebar() {
   $('sidebar').innerHTML = html;
 }
 
+/** Shows or hides what's inside a row of the side menu. */
+function toggleParts(key) {
+  const open = !state.expanded.has(key);
+  if (open) state.expanded.add(key); else state.expanded.delete(key);
+  savePrefs();
+  $('sidebar').querySelector(`[data-expand="${CSS.escape(key)}"]`).setAttribute('aria-expanded', open);
+  $(`side-sub-${key}`).classList.toggle('open', open);
+}
+
 function footerHTML() {
   return ['off', 'available'].includes(sync.status)
     ? `Stored on this device. ${sync.status === 'available' ? '<button class="link-btn" data-action="sync">Sync with server</button>' : '<button class="link-btn" data-action="backup">Back up</button>'}`
@@ -1887,6 +1896,7 @@ function bindPull() {
   };
 
   const move = (e) => {
+    if (menuTrigger && !pulling) start = null; // the finger is still down from a long press
     if (!start || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
     if (!pulling) {
@@ -1995,10 +2005,7 @@ $('select-bar').addEventListener('click', (e) => {
     store.updateMany(ids, (i) => { i.isFavorite = on; });
     toast(on ? `Added ${plural(ids.size, 'item')} to Favorites` : 'Removed from Favorites');
   } else if (a === 'edit') {
-    openSheet({
-      html: `<div class="sheet-head"><span class="spacer"></span><h2>Edit ${ids.size} Items</h2><button class="btn link-btn" data-close>Done</button></div>${batchHTML([...ids])}`,
-      bind: (body) => bindBatch(body, ids),
-    });
+    openBatch(ids);
   } else if (a === 'own') {
     moveItems(ids, false);
     exitSelecting();
@@ -2009,6 +2016,13 @@ $('select-bar').addEventListener('click', (e) => {
     exitSelecting();
   }
 });
+
+function openBatch(ids) {
+  openSheet({
+    html: `<div class="sheet-head"><span class="spacer"></span><h2>Edit ${ids.size} Items</h2><button class="btn link-btn" data-close>Done</button></div>${batchHTML([...ids])}`,
+    bind: (body) => bindBatch(body, ids),
+  });
+}
 
 function exitSelecting() {
   state.selecting = false;
@@ -3484,6 +3498,7 @@ function withOwnNames(match) {
 // ============ Menus ============
 
 let menuTrigger = null;
+let menuAtPointer = false; // opened by a right-click or a long press, rather than from a button
 
 /** Opens below the button that was used, or at a point: {x, y}. */
 function openMenu(trigger, items, at) {
@@ -3495,7 +3510,7 @@ function openMenu(trigger, items, at) {
     if (it.label) return `<div class="menu-label">${esc(it.label)}</div>`;
     if (it.note) return `<div class="menu-note">${esc(it.note)}</div>`;
     return `<button class="menu-item ${it.danger ? 'danger' : ''}" role="menuitem" data-key="${esc(it.key)}">
-      ${it.icon ? icon(it.icon) : ''}<span>${esc(it.text)}</span>${it.checked ? `<span class="tick">${icon('check')}</span>` : ''}</button>`;
+      ${it.icon ? icon(it.icon) : ''}<span>${esc(it.text)}</span>${it.keys ? `<kbd aria-hidden="true">${it.keys}</kbd>` : ''}${it.checked ? `<span class="tick">${icon('check')}</span>` : ''}</button>`;
   }).join('');
   menu.hidden = false;
   const r = trigger.getBoundingClientRect();
@@ -3512,7 +3527,8 @@ function openMenu(trigger, items, at) {
       { duration: 180, easing: 'cubic-bezier(.2,.9,.3,1)' });
   }
   menuTrigger = trigger;
-  trigger.setAttribute('aria-expanded', 'true');
+  menuAtPointer = !!at;
+  if (at) trigger.classList.add('menu-target'); else trigger.setAttribute('aria-expanded', 'true');
   menu.onclick = (e) => {
     const key = e.target.closest('[data-key]')?.dataset.key;
     if (!key) return;
@@ -3524,14 +3540,32 @@ function openMenu(trigger, items, at) {
 
 function closeMenu() {
   if (!menuTrigger) return;
-  menuTrigger.setAttribute('aria-expanded', 'false');
+  if (menuAtPointer) menuTrigger.classList.remove('menu-target'); else menuTrigger.setAttribute('aria-expanded', 'false');
   menuTrigger = null;
+  menuAtPointer = false;
   $('menu').hidden = true;
 }
 
+// The click that puts a right-click menu away does nothing else, as on the Mac: it would open whatever is under it.
+let onlyCloses = false;
 document.addEventListener('pointerdown', (e) => {
-  if (menuTrigger && !e.target.closest('#menu') && !menuTrigger.contains(e.target)) closeMenu();
+  onlyCloses = false;
+  if (!menuTrigger || e.target.closest('#menu')) return;
+  if (menuAtPointer) onlyCloses = e.button === 0;
+  else if (menuTrigger.contains(e.target)) return;
+  closeMenu();
 });
+document.addEventListener('click', (e) => {
+  // Control-click is a right-click on the Mac, but some browsers send the click as well.
+  const opened = menuAtPointer && e.ctrlKey && !e.target.closest('#menu');
+  if (!onlyCloses && !opened) return;
+  onlyCloses = false;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+}, true);
+document.addEventListener('wheel', (e) => { if (menuAtPointer && !e.target.closest('#menu')) closeMenu(); }, { passive: true });
+window.addEventListener('resize', () => { if (menuAtPointer) closeMenu(); });
+$('menu').addEventListener('contextmenu', (e) => e.preventDefault());
 $('menu').addEventListener('keydown', (e) => {
   const items = [...$('menu').querySelectorAll('.menu-item')];
   const i = items.indexOf(document.activeElement);
@@ -3598,39 +3632,160 @@ async function shelvesToGenres(shelf) {
   });
 }
 
-/** Right-click, or press and hold on touch screens: iPhones have no event of their own for that. */
-function bindShelfMenu() {
-  const el = $('sidebar');
+// ============ Right-click menus ============
+
+const isMac = /Mac/.test(navigator.platform) && !navigator.maxTouchPoints;
+const allKeys = isMac ? '⌘A' : 'Ctrl+A';
+const deleteKeys = isMac ? '⌫' : 'Del';
+
+/** For one item, or for all that are selected when it's one of them. */
+function itemMenu(id) {
+  const ids = state.selection.has(id) ? new Set(state.selection) : new Set([id]);
+  const items = [...ids].map((i) => store.get(i)).filter(Boolean);
+  if (!items.length) return null;
+  const [item] = items, one = items.length === 1;
+  const selected = state.selection.has(id) && !state.selecting; // only then do the keys do the same
+  const wanted = items.filter((i) => i.isWishlist).length;
+  const allFav = items.every((i) => i.isFavorite);
+  const done = () => { if (state.selecting && !one) exitSelecting(); };
+  const like = one && moreLike(item);
+  return [
+    ...(one ? [{ key: 'open', text: 'Open', icon: FORMATS[item.format].icon, keys: selected ? '↩' : '', run: () => openDetail(id) }]
+      : [{ label: `${items.length.toLocaleString()} Items` }, { key: 'edit', text: 'Edit All…', icon: 'more', run: () => openBatch(ids) }]),
+    ...(wanted ? [{ key: 'own', text: `Move ${wanted < items.length ? `${wanted.toLocaleString()} ` : ''}to Collection`, icon: 'stack', run: () => { moveItems(ids, false); done(); } }] : []),
+    ...(wanted < items.length ? [{ key: 'wish', text: `Move ${wanted ? `${(items.length - wanted).toLocaleString()} ` : ''}to Wishlist`, icon: 'sparkle', run: () => { moveItems(ids, true); done(); } }] : []),
+    { key: 'fav', text: allFav ? 'Remove from Favorites' : 'Add to Favorites', icon: allFav ? 'heartFill' : 'heart', keys: selected ? 'F' : '', run: () => { setFavorite(ids, !allFav); done(); } },
+    '-',
+    { key: 'covers', text: 'Find Cover Art…', icon: 'search', run: () => openCoverPicker(ids, null) },
+    ...(like ? [{ key: 'like', text: `Show All “${like.name}”`, icon: 'grid', run: like.run }] : []),
+    ...(one && item.discogsID ? [{ key: 'discogs', text: 'View on Discogs', icon: 'link', run: () => open(`https://www.discogs.com/release/${encodeURIComponent(item.discogsID)}`, '_blank', 'noopener') }] : []),
+    ...(one ? [{ key: 'duplicate', text: 'Duplicate', icon: 'copies', run: () => duplicateItem(id) }] : []),
+    ...(one && !state.selecting ? [{ key: 'select', text: 'Select', icon: 'select', run: () => {
+      state.selecting = true;
+      state.selection = new Set([id]);
+      state.anchor = id;
+      renderCollection();
+      renderSelection();
+    } }] : []),
+    '-',
+    { key: 'delete', text: one ? 'Delete' : `Delete ${items.length.toLocaleString()} Items`, icon: 'trash', danger: true, keys: selected ? deleteKeys : '', run: () => { deleteItems(ids); done(); } },
+  ];
+}
+
+/** Everything for the same console, or by the same artist. Null when that's only this item, or what's on show already. */
+function moreLike(item) {
+  const name = item.artist.trim();
+  if (!name || /^various\b/i.test(name)) return null;
+  const game = kindOf(item.format) === 'game';
+  const section = game ? `in:${item.format}:${name}` : 'all', query = game ? '' : name;
+  if (sameName(section, state.section) && sameName(query, state.query)) return null;
+  if (!store.query(section, query, 'title').some((i) => i.id !== item.id)) return null;
+  return { name, run: () => { setQuery(query); setSection(section); } };
+}
+
+function setQuery(text) {
+  state.query = text;
+  for (const id of ['search', 'search-mobile']) $(id).value = text;
+}
+
+function setFavorite(ids, on) {
+  const what = ids.size === 1 ? `“${displayTitle(store.get([...ids][0]))}”` : plural(ids.size, 'item');
+  const message = `${on ? 'Added' : 'Removed'} ${what} ${on ? 'to' : 'from'} your favorites`;
+  store.changeMany(ids, (i) => { i.isFavorite = on; }, message).then((n) => { if (n) toast(message, 'Undo', undo); });
+  haptic();
+}
+
+async function duplicateItem(id) {
+  await store.duplicate(id);
+  toast('Duplicated');
+}
+
+/** For a row in the side menu. */
+function sectionMenu(section) {
+  const items = store.query(section, '', 'title');
+  const missing = items.filter((i) => !i.hasArtwork && !drawingOf(i));
+  const shelf = section.startsWith('shelf:') ? section.slice(6) : null;
+  const key = section.startsWith('format:') ? section.slice(7) : section;
+  const toggle = $('sidebar').querySelector(`[data-expand="${CSS.escape(key)}"]`);
+  const go = () => { closeNav(); setQuery(''); if (state.section !== section) setSection(section); else renderAll(); };
+  // What's added can start out in any of these, but not on a shelf or as a favorite.
+  const addable = shelf == null && (parseLibrary(section)?.base ?? section) !== 'favorites';
+  const list = [
+    ...(addable ? [{ key: 'add', text: 'Add Item Here…', icon: 'plus', run: () => { go(); openAdd($('add-btn')); } }] : []),
+    ...(items.length ? [{ key: 'select-all', text: `Select ${items.length === 1 ? '1 Item' : `All ${items.length.toLocaleString()} Items`}`, icon: 'select', run: () => { go(); selectAll(); } }] : []),
+    ...(missing.length ? [{ key: 'covers', text: `Find ${missing.length.toLocaleString()} Missing Cover${missing.length === 1 ? '' : 's'}…`, icon: 'search', run: () => { closeNav(); openCoverPicker(new Set(missing.map((i) => i.id)), null); } }] : []),
+  ];
+  const more = [
+    ...(toggle ? [{ key: 'parts', text: `${state.expanded.has(key) ? 'Hide' : 'Show'} ${key === section ? 'Formats' : kindOf(key) === 'game' ? 'Consoles' : 'Genres'}`, icon: 'list', run: () => toggleParts(key) }] : []),
+    ...(shelf == null ? [] : shelfMenu(shelf) ?? []),
+  ];
+  if (!list.length && !more.length) return null;
+  return [...list, ...(list.length && more.length ? ['-'] : []), ...more];
+}
+
+/** For the space around the items. */
+function spaceMenu() {
+  return [
+    { key: 'add', text: 'Add Item…', icon: 'plus', run: () => openAdd($('add-btn')) },
+    ...(visible.length ? [
+      { key: 'select-all', text: 'Select All', icon: 'select', keys: allKeys, run: selectAll },
+      '-',
+      { key: 'grid', text: 'as Covers', icon: 'grid', checked: state.view === 'grid', run: () => setView('grid') },
+      { key: 'list', text: 'as List', icon: 'list', checked: state.view === 'list', run: () => setView('list') },
+      '-',
+      ...sortMenu(),
+    ] : []),
+  ];
+}
+
+function selectAll() {
+  if (!isWide() && !state.selecting) { state.selecting = true; renderCollection(); }
+  state.selection = new Set(visible.map((i) => i.id));
+  renderSelection();
+}
+
+/** Right-click, or press and hold on touch screens: iPhones have no event of their own for that.
+ *  `find(target, touch)` gives {trigger, items} for what's there, or null. */
+function bindContextMenu(el, find) {
   let timer, start = null, held = false;
-  const show = (row, x, y) => {
-    const items = shelfMenu(row.dataset.section.slice(6));
-    if (items) openMenu(row, items, { x, y });
-    return !!items;
+  const show = (target, x, y, touch) => {
+    const found = find(target, touch);
+    if (found?.items) openMenu(found.trigger, found.items, { x, y });
+    return !!found?.items;
   };
-  const shelfAt = (e) => e.target.closest('[data-section^="shelf:"]');
   const cancel = () => { clearTimeout(timer); start = null; };
   el.addEventListener('contextmenu', (e) => {
-    const row = shelfAt(e);
-    if (!row) return;
     const touch = !!start || held;
     cancel();
     if (held) { e.preventDefault(); return; } // the long press below got there first
-    const r = row.getBoundingClientRect();
+    const r = e.target.getBoundingClientRect();
     const byKey = !e.clientX && !e.clientY;
-    if (show(row, byKey ? r.left + 20 : e.clientX, byKey ? r.bottom : e.clientY)) { e.preventDefault(); held = touch; }
+    if (show(e.target, byKey ? r.left + 20 : e.clientX, byKey ? r.bottom : e.clientY, touch)) { e.preventDefault(); held = touch; }
   });
   el.addEventListener('pointerdown', (e) => {
     cancel();
     held = false;
-    const row = shelfAt(e);
-    if (!row || e.pointerType === 'mouse' || !e.isPrimary) return;
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    const { target } = e;
     start = { x: e.clientX, y: e.clientY };
-    timer = setTimeout(() => { if (start && show(row, start.x, start.y)) { held = true; haptic(); } start = null; }, 500);
+    timer = setTimeout(() => { if (start && show(target, start.x, start.y, true)) { held = true; haptic(); } start = null; }, 500);
   });
   el.addEventListener('pointermove', (e) => { if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel(); });
   for (const type of ['pointerup', 'pointercancel']) el.addEventListener(type, cancel);
-  // Letting go after a long press isn't a tap on the shelf.
+  // Letting go after a long press isn't a tap on what's there.
   el.addEventListener('click', (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+}
+
+function bindContextMenus() {
+  bindContextMenu($('sidebar'), (target) => {
+    const row = target.closest('[data-section]');
+    return row && { trigger: row, items: sectionMenu(row.dataset.section) };
+  });
+  bindContextMenu($('collection'), (target, touch) => {
+    const el = target.closest('[data-id]');
+    if (el) return { trigger: el, items: itemMenu(el.dataset.id) };
+    return touch || target.closest('button, a') ? null : { trigger: $('collection'), items: spaceMenu() };
+  });
 }
 
 /** The desktop summary panel, for screens without room for it. */
@@ -4234,15 +4389,11 @@ const haptic = () => { try { navigator.vibrate?.(8); } catch { /* unsupported */
 // ============ Events ============
 
 function bindEvents() {
-  bindShelfMenu();
+  bindContextMenus();
   $('sidebar').addEventListener('click', (e) => {
     const toggle = e.target.closest('[data-expand]');
     if (toggle) {
-      const f = toggle.dataset.expand, open = !state.expanded.has(f);
-      if (open) state.expanded.add(f); else state.expanded.delete(f);
-      savePrefs();
-      toggle.setAttribute('aria-expanded', open);
-      $(`side-sub-${f}`).classList.toggle('open', open);
+      toggleParts(toggle.dataset.expand);
       return;
     }
     const s = e.target.closest('[data-section]');
