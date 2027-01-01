@@ -77,3 +77,9 @@ test('what you have of something being typed', () => {
   assert.deepEqual(kinds({ title: 'Tetris', artist: 'Nintendo Entertainment System', format: 'videoGame' }), [0, 0, 1]);
   assert.deepEqual(kinds({ title: ' ', format: 'vinyl' }), [0, 0, 0]);
 });
+
+test('copies keep their own colors when they become one item', () => {
+  const plain = game(), red = game({ vinylColor: 'Solid, Red', dateAdded: NEW });
+  const { keep, changes } = mergeOf([plain, red]);
+  assert.deepEqual(copiesOf({ ...keep, ...changes }).map((c) => c.vinylColor).sort(), ['', 'Solid, Red']);
+});

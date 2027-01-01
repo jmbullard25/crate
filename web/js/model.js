@@ -103,20 +103,20 @@ export function normalize(raw) {
 }
 
 // ---------- Several copies of one item ----------
-// The item's own condition, originality, mods, shelf, notes, price, value and date are its first copy's. Any others are in `copies`: JSON kept as text,
-// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued}]
+// The item's own condition, originality, mods, shelf, notes, price, value, date and color are its first copy's. Any others are in `copies`: JSON kept as text,
+// like `tracks`, so that syncing can compare it like any other field: [{id: '2', condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued, vinylColor}]
 
 const copyFields = (raw) => {
-  const { condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued } = normalize(raw);
-  return { condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued };
+  const { condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued, vinylColor } = normalize(raw);
+  return { condition, sleeveCondition, originality, mods, location, notes, dateAdded, pricePaid, value, valued, vinylColor };
 };
 
-/** The copies after the first one, also for something that's on the wishlist for now. */
+/** The copies after the first one, also for something that's on the wishlist for now. One from before copies had colors looks like the first. */
 export function extraCopies(item) {
   if (!item.copies) return [];
   try {
     const list = JSON.parse(item.copies);
-    return Array.isArray(list) ? list.filter((c) => c && typeof c === 'object').map((c, n) => ({ id: String(c.id ?? n + 2), ...copyFields(c) })) : [];
+    return Array.isArray(list) ? list.filter((c) => c && typeof c === 'object').map((c, n) => ({ id: String(c.id ?? n + 2), ...copyFields({ vinylColor: item.vinylColor, ...c }) })) : [];
   } catch { return []; }
 }
 
@@ -143,16 +143,16 @@ export const quantity = (item) => (item.copies && !item.isWishlist ? 1 + extraCo
 
 const packCopies = (extras) => (extras.length ? JSON.stringify(extras) : '');
 
-/** The changes to an item that give it one more copy. */
+/** The changes to an item that give it one more copy, in the color of the first if `fields` has none. */
 export function withCopy(item, fields = {}) {
   const extras = extraCopies(item);
   const id = String(Math.max(1, ...extras.map((c) => Number(c.id) || 1)) + 1);
-  return { copies: packCopies([...extras, { id, ...copyFields(fields) }]) };
+  return { copies: packCopies([...extras, { id, ...copyFields({ vinylColor: item.vinylColor, ...fields }) }]) };
 }
 
 /** The changes that edit one copy, or all of them when `id` is null. */
 export function withCopyChanged(item, id, changes) {
-  if (id === '') return changes;
+  if (id === '') return 'vinylColor' in changes && item.copies ? { ...changes, copies: packCopies(extraCopies(item)) } : changes; // the others keep the color they had
   const extras = extraCopies(item).map((c) => (id == null || c.id === id ? { ...c, ...changes } : c));
   return { ...(id == null && changes), copies: packCopies(extras) };
 }
