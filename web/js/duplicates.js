@@ -82,7 +82,7 @@ export function mergeOf(group, { single = false } = {}) {
   const others = group.filter((i) => i !== keep);
   const next = { ...keep };
   const first = (read) => [keep, ...others].find(read);
-  for (const f of FILLED) next[f] = first((i) => i[f])?.[f] ?? keep[f];
+  for (const f of FILLED) if (single || f !== 'vinylColor') next[f] = first((i) => i[f])?.[f] ?? keep[f];
   next.extras = joinExtras([keep, ...others]);
   next.rating = first((i) => i.rating)?.rating ?? 0;
   next.isFavorite = group.some((i) => i.isFavorite);

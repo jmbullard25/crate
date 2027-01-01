@@ -441,6 +441,7 @@ function copyFieldsHTML(item, copy, n) {
       <label class="field"><span>Shelf</span><input data-field="location" list="dl-location" value="${esc(copy.location)}" placeholder="e.g. Living room"></label>
       ${addedHTML(copy)}
       ${moneyHTML(item, copy)}
+      ${n && hasLooks(item) ? `<button class="field copy-color" data-color-copy="${esc(copy.id)}">${colorRowHTML(item, copy, n)}</button>` : ''}
       ${n ? notesHTML(copy, `Notes on copy ${n}`, 'Where you found it…') : ''}`;
 }
 
@@ -527,6 +528,7 @@ function refreshCopies(force = false) {
   const section = document.querySelector('[data-detail] [data-copies]');
   const item = section && store.get(section.closest('[data-detail]').dataset.detail);
   if (!item) return;
+  refreshLooks();
   const now = copiesKey(item);
   if (!force && section.dataset.copies === now) return;
   const focused = section.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -534,7 +536,7 @@ function refreshCopies(force = false) {
   section.innerHTML = copiesHTML(item);
   if (focused) (section.querySelector(`[data-action="${focused}"]:not(:disabled)`) ?? section.querySelector('[data-action="more-copies"]'))?.focus({ preventScroll: true });
 }
-const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : hasOriginality(item.format) ? 'hardware ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
+const copiesKey = (item) => `${isDigital(item.format) ? 'digital ' : hasOriginality(item.format) ? 'hardware ' : ''}${hasLooks(item) ? 'colors ' : ''}${item.isWishlist ? 'wanted' : 'owned'} ${copiesOf(item).map((c) => c.id).join()}`;
 
 /** Hours played and DLC. Steam's own hours are only shown: the next update from Steam would replace an edit. */
 function playHTML(item) {
@@ -576,6 +578,63 @@ function stageHTML(item) {
     <button class="btn primary cover-find" data-action="find-cover">${icon('search')}Find Cover Art</button>`;
 }
 
+// Several copies can each have a color of their own. One of them is on show, and that's the one whose color the choices change.
+
+/** Whether its copies can look different from each other. */
+function hasLooks(item) {
+  if (quantity(item) < 2) return false;
+  if (item.format === 'gameHardware') { const drawn = drawnAs(item); return !!drawn && hardwareColors(drawn).length > 1; }
+  return item.format === 'vinyl' || !!shellOf(item);
+}
+const copyOnShow = (item, all = copiesOf(item)) => all.find((c) => c.id === lift.copy) ?? all[0];
+const placeOnShow = (item, all = copiesOf(item)) => all.indexOf(copyOnShow(item, all));
+/** The item as the copy on show looks. */
+const seen = (item) => ({ ...item, vinylColor: copyOnShow(item).vinylColor });
+const setColor = (item, vinylColor) => store.updateCopy(item.id, copyOnShow(item).id, { vinylColor });
+
+/** What one copy looks like: {name, chips, picture}. */
+function lookOf(item, copy) {
+  const one = { ...item, vinylColor: copy.vinylColor };
+  if (item.format === 'vinyl') {
+    const records = vinylRecords(one), names = [...new Set(records.map(vinylColorName))];
+    const colors = names.length > 1 ? records.slice(0, 3).flatMap((r) => vinylColors(r).slice(0, 1)) : vinylColors(records[0]).slice(0, 3);
+    return { name: names.length > 1 ? `${records.length} Records` : names[0], chips: colors.map(swatch).join('') };
+  }
+  if (shellOf(item)) { const now = cartColor(one, shellOf(item)); return { name: cartColorName(now), chips: swatch(now.color) }; }
+  const drawn = drawingOf(one), color = drawn && hardwareColors(drawn)[drawn.color];
+  return color ? { name: color.name, chips: `<i class="swatch" style="--c:${color.css}"></i>`, picture: hardwarePicture(drawn) } : { name: 'Your Photo', chips: '' };
+}
+const colorRowHTML = (item, copy, n) => { const { name, chips } = lookOf(item, copy); return `<span>Color<span class="visually-hidden"> of copy ${n}</span></span><span class="value">${chips}${esc(name)}</span>${icon('chevronDown')}`; };
+
+/** All copies in a row under the cover, to pick the one on show. */
+function looksHTML(item) {
+  if (!hasLooks(item)) return '';
+  const all = copiesOf(item), on = copyOnShow(item, all);
+  return `<div class="copy-row" role="group" aria-label="Your copies">${all.map((c, i) => {
+    const { name, chips, picture } = lookOf(item, c);
+    return `<button data-show-copy="${esc(c.id)}" aria-pressed="${c === on}" aria-label="Copy ${i + 1}: ${esc(name)}" title="Copy ${i + 1}: ${esc(name)}">${picture ? `<img src="${picture}" alt="">` : chips ? `<span class="chips">${chips}</span>` : i + 1}</button>`;
+  }).join('')}</div><p aria-live="polite">Copy ${all.indexOf(on) + 1} of ${all.length} · ${esc(lookOf(item, on).name)}</p>`;
+}
+
+function refreshLooks() {
+  const at = document.querySelector('[data-detail] [data-looks]'), item = at && store.get(at.closest('[data-detail]').dataset.detail);
+  if (!item) return;
+  const html = looksHTML(item), hit = stage().querySelector('.stage-hit');
+  if (hasLooks(item) && ['swap', 'slide'].includes(hit?.dataset.action) && !turned()) { hit.setAttribute('aria-label', 'Show the next copy'); hit.removeAttribute('aria-pressed'); }
+  copiesOf(item).forEach((c, i) => {
+    const row = document.querySelector(`[data-detail] [data-color-copy="${CSS.escape(c.id)}"]`);
+    if (row) row.innerHTML = colorRowHTML(item, c, i + 1);
+  });
+  if (at.shown === html) return;
+  const focused = at.contains(document.activeElement) ? document.activeElement.dataset.showCopy : null;
+  at.shown = html;
+  at.innerHTML = html;
+  if (focused != null) at.querySelector(`[data-show-copy="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+/** Above the choices of a color: which copy they're for. */
+const colorTitle = (item, text) => `<div class="group-title">${text}${hasLooks(item) ? ` · Copy ${placeOnShow(item) + 1}` : ''}</div>`;
+
 const swatch = (color) => `<i class="swatch" style="--c:${hexOf(color)}"></i>`;
 let vinylPart = 0; // which of the open record's colors the swatches change
 let vinylDisc = null; // and which record in the sleeve; null for all
@@ -603,7 +662,7 @@ const shellOf = (item) => { const medium = item.format === 'videoGame' && medium
 const cartNow = (item) => { const now = cartColor(item, shellOf(item)); return `${swatch(now.color)}${cartColorName(now)}`; };
 function cartHTML(item) {
   const medium = shellOf(item), now = cartColor(item, medium), usual = cartColor({ ...item, vinylColor: '' }, medium);
-  return `<div class="group-title">${isCard(medium) ? 'Game Card' : 'Cartridge'} Color</div>
+  return `${colorTitle(item, `${isCard(medium) ? 'Game Card' : 'Cartridge'} Color`)}
     <div class="group">
       <details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${cartNow(item)}</span>${icon('chevronDown')}</summary>
         <div class="pick">${swatchesHTML(now.by ? now.color : null, now.color)}</div>
@@ -623,9 +682,9 @@ function hardwareHTML(item) {
         <div class="pick"><div class="swatches" role="group" aria-label="Color">${colors.map((c) => `<button data-vinyl-color="${esc(c.name)}" aria-label="${esc(c.name)}" title="${esc(c.name)}" aria-pressed="${c === now}">${chip(c)}</button>`).join('')}</div></div>
         ${drawn.by === 'you' ? '<div class="pick"><button class="btn link-btn" data-vinyl-reset>Use the Color from the Title</button></div>' : ''}
       </details>` : '';
-  if (!item.hasArtwork) return color && `<div class="group-title">Look</div><div class="group">${color}</div>`;
+  if (!item.hasArtwork) return color && `${colorTitle(item, 'Look')}<div class="group">${color}</div>`;
   const src = store.cachedThumbURL(item.id) ?? store.cachedArtworkURL(item.id);
-  return `<div class="group-title">Look</div>
+  return `${colorTitle(item, 'Look')}
     <div class="group">${color}
       <div class="field look"><span class="look-photo"><img alt="Your photo" ${src ? `class="loaded" src="${src}"` : `data-art="${item.id}"`}></span>
         <span class="looks" role="group" aria-label="What to show">${[['drawing', 'Drawing', shown], ['photo', 'Your Photo', !shown]].map(([key, name, on]) => `<button class="btn toggle" data-hardware="${key}" aria-pressed="${on}">${name}</button>`).join('')}</span></div>
@@ -633,6 +692,7 @@ function hardwareHTML(item) {
 }
 
 function vinylHTML(item) {
+  item = seen(item);
   if (item.format === 'gameHardware') return hardwareHTML(item);
   if (shellOf(item)) return cartHTML(item);
   if (item.format !== 'vinyl') return '';
@@ -640,7 +700,7 @@ function vinylHTML(item) {
   if (vinylDisc >= count || count === 1) vinylDisc = null;
   const now = openVinyl(item), colors = vinylColors(now), chosen = colors[Math.min(vinylPart, colors.length - 1)];
   const choice = (key, value, on) => `<button class="btn toggle" data-vinyl-${key}="${value}" aria-pressed="${on}">${value}</button>`;
-  return `<div class="group-title">Vinyl Color</div>
+  return `${colorTitle(item, 'Vinyl Color')}
     <div class="group">
       <details class="vinyl-pick"><summary class="field"><span>Color</span><span class="value">${vinylNow(item)}</span>${icon('chevronDown')}</summary>
         <div class="pick vinyl-count"><span>Records in the Sleeve</span><div class="stepper" role="group" aria-label="Records in the sleeve">
@@ -663,9 +723,10 @@ function vinylHTML(item) {
 /** Redraws the open record and its color when that changed, keeping the choices open and the focus where it was. */
 function refreshVinyl() {
   const section = document.querySelector('[data-detail] [data-vinyl]');
-  const item = section && store.get(section.closest('[data-detail]').dataset.detail);
-  if (!item) return;
-  const html = vinylHTML(item);
+  const own = section && store.get(section.closest('[data-detail]').dataset.detail);
+  if (!own) return;
+  refreshLooks();
+  const item = seen(own), html = vinylHTML(own);
   const key = `${html}${item.vinylColor}`; // another photo reads the same
   if (section.shown === key) return;
   section.shown = key;
@@ -684,24 +745,25 @@ function refreshVinyl() {
     observeArtwork(section);
     if (had) ([...section.querySelectorAll('button')].find((b) => b.dataset[had[0]] === had[1]) ?? section.querySelector('summary'))?.focus({ preventScroll: true });
   }
-  if ((item.format === 'vinyl' || shellOf(item)) && lift.id === item.id) lift.kit?.paint();
+  if ((item.format === 'vinyl' || shellOf(item)) && lift.id === item.id && !lift.changing) lift.kit?.paint();
 }
 
 /** Does what a click on one of the choices says. Returns false for a click on something else. */
 function changeVinyl(item, data) {
+  item = seen(item);
   if (item.format === 'gameHardware') {
     if (!data.vinylColor && !data.hardware) return false;
-    store.update(item.id, { vinylColor: packHardwareColor(item, data.vinylColor ?? (data.hardware === 'photo' ? AS_PHOTO : '')) });
+    setColor(item, packHardwareColor(item, data.vinylColor ?? (data.hardware === 'photo' ? AS_PHOTO : '')));
     if (data.hardware) refreshDetailCover(item.id);
     return true;
   }
   if (shellOf(item)) {
     const { color, clear } = cartColor(item, shellOf(item));
     if (!data.vinylColor && !('vinylClear' in data)) return false;
-    store.update(item.id, { vinylColor: packCartColor(data.vinylColor ? { color: data.vinylColor, clear } : { color, clear: !clear }) });
+    setColor(item, packCartColor(data.vinylColor ? { color: data.vinylColor, clear } : { color, clear: !clear }));
     return true;
   }
-  if (data.vinylCount) { store.update(item.id, { vinylColor: withRecordCount(item, recordCount(item) + Number(data.vinylCount)) }); return true; }
+  if (data.vinylCount) { setColor(item, withRecordCount(item, recordCount(item) + Number(data.vinylCount))); return true; }
   let now = openVinyl(item);
   if (now.look === 'Photo') now = openVinyl({ ...item, vinylColor: '' }); // back to what Discogs says, to go on from there
   const colors = [...now.colors], at = Math.min(vinylPart, vinylColors(now).length - 1);
@@ -713,7 +775,7 @@ function changeVinyl(item, data) {
   else if ('vinylRemove' in data) { colors.splice(at, 1); vinylPart = Math.max(0, at - 1); change = { colors }; }
   else if ('vinylAdd' in data) { vinylPart = colors.push(['White', 'Black', 'Red', 'Blue', 'Yellow'].find((c) => !colors.includes(c))) - 1; change = { colors }; }
   else return false;
-  store.update(item.id, { vinylColor: withRecordColor(item, vinylDisc, changeVinylColor(now, change)) });
+  setColor(item, withRecordColor(item, vinylDisc, changeVinylColor(now, change)));
   return true;
 }
 
@@ -725,7 +787,8 @@ function openVinylPhoto(id, place) {
     onTry: (photo) => { if (lift.id === id) lift.kit?.paint(photo && { look: 'Photo', photo, colors: ['Black'] }, disc); },
     onUse: (photo) => {
       tool.replaceWith(before);
-      store.update(id, { vinylColor: withRecordColor(store.get(id), disc, changeVinylColor(vinylColor(store.get(id)), { look: 'Photo', photo })) });
+      const item = seen(store.get(id));
+      setColor(item, withRecordColor(item, disc, changeVinylColor(vinylColor(item), { look: 'Photo', photo })));
       const summary = document.querySelector('.vinyl-pick summary');
       summary.focus({ preventScroll: true });
       summary.style.scrollMarginTop = `${stage().getBoundingClientRect().bottom - $('sheet-body').getBoundingClientRect().top + 12}px`; // the record stays above it
@@ -831,6 +894,7 @@ function watchName(root) {
 function detailHTML(item) {
   return `<div class="detail" data-detail="${item.id}">
     <div class="stage" data-cover>${stageHTML(item)}</div>
+    <div class="copy-looks" data-looks>${looksHTML(item)}</div>
     <div class="open-name" data-name>${nameHTML(item)}</div>
     <div class="quick">
       ${item.isWishlist ? `<button class="btn primary own" data-action="own">${ownHTML(item)}</button>` : ''}
@@ -1052,7 +1116,24 @@ function bindDetail(root, id) {
     } else if ('vinylPhotos' in t.dataset) {
       openVinylPhoto(id, t.closest('.pick'));
     } else if ('vinylReset' in t.dataset) {
-      store.update(id, { vinylColor: item.format === 'vinyl' ? withRecordColor(item, vinylDisc, '') : item.format === 'gameHardware' ? packHardwareColor(item) : '' });
+      const one = seen(item);
+      setColor(one, item.format === 'vinyl' ? withRecordColor(one, vinylDisc, '') : item.format === 'gameHardware' ? packHardwareColor(one) : '');
+    } else if (t.dataset.showCopy != null) {
+      showCopy(t.dataset.showCopy);
+      haptic();
+    } else if (t.dataset.colorCopy != null) {
+      showCopy(t.dataset.colorCopy);
+      const pick = detail.querySelector('.vinyl-pick'), section = detail.querySelector('[data-vinyl]');
+      if (pick) pick.open = true;
+      stage().classList.toggle('stay', !!pick); // now, so that it's measured where it will be
+      section.style.scrollMarginTop = `${stage().offsetHeight + $('sheet-body').querySelector('.sheet-head').offsetHeight}px`;
+      section.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+      section.querySelector('summary, button')?.focus({ preventScroll: true });
+    } else if (['swap', 'slide'].includes(t.dataset.action) && hasLooks(item) && !turned() && !lift.opened) {
+      if (sheet.spring.value < 900) return; // the second click of a double click that opened it
+      const all = copiesOf(item);
+      showCopy(all[(placeOnShow(item, all) + 1) % all.length].id);
+      haptic();
     } else if (t.dataset.action === 'swap') {
       swapGame();
       haptic();
@@ -1786,6 +1867,8 @@ function openDetail(id, { fly = true, then } = {}) {
   if (!item) return;
   const before = JSON.stringify(item);
   state.anchor = id;
+  closeSheet({ immediate: true, replaced: true }); // the copy on show is the open item's
+  lift.copy = '';
   openSheet({
     html: `<div class="sheet-head"><span class="spacer"></span><span class="bar-title" aria-hidden="true">${esc(displayTitle(item))}</span><button class="btn link-btn" data-close title="Done (Esc)">Done</button></div>${detailHTML(item)}`,
     bind: (body) => bindDetail(body, id),
@@ -2083,6 +2166,8 @@ const lift = {
   id: null, // item whose cover is off the shelf
   kit: null, // the cover and its medium, see media.js
   key: '',
+  copy: '', // which of several copies is on show
+  changing: false, // whether what's inside is on its way in to come out as another copy
   game: null, // which of your games goes into a console; null until it's picked
   shown: false, // whether a console's show has played
   held: 0, // where a console's show was when it began to leave; it stays there while the console goes, see leave in hardware.js
@@ -2136,7 +2221,7 @@ lift.out.onRest = (v) => {
     poseKit();
     if (lift.wanted && sheet.open && v < 1000) { slideOut(true); return; }
   }
-  if (lift.swapping && !v && sheet.open) slideOut(true); else arrived();
+  if (lift.swapping && !v && sheet.open) { if (lift.changing) bringOut(); else slideOut(true); } else arrived();
 };
 lift.turn.onUpdate = () => { poseKit(); if (!sheet.open) putBack(); };
 lift.turn.onRest = (v) => { lift.turn.value = lift.turn.target = v - facing(); };
@@ -2184,7 +2269,7 @@ document.addEventListener('load', (e) => {
 
 /** Makes the cover and its medium, in the place and position of the ones that were there. */
 function buildKit() {
-  const item = store.get(lift.id), at = stage();
+  const own = store.get(lift.id), item = own && seen(own), at = stage();
   if (!item || !at) return;
   const box = getComputedStyle(at);
   const before = lift.kit, drawn = drawingOf(item);
@@ -2232,8 +2317,9 @@ async function insertGame() {
 /** Redraws them when the open item changed in a way that shows. `whole`: its picture did. */
 function refreshKit(whole = false) {
   const item = sheet.open && sheet.mode === 'lift' && store.get(lift.id);
-  if (!item || !lift.kit) return;
-  if (whole || kitKey(item) !== lift.key) { lift.ar = whole || !item.hasArtwork ? coverShape(item) : lift.ar; buildKit(); }
+  if (!item || !lift.kit || (lift.changing && !whole)) return;
+  Object.assign(lift.kit.item, seen(item)); // that one is a copy, which it draws from
+  if (whole || kitKey(lift.kit.item) !== lift.key) { lift.ar = whole || !item.hasArtwork ? coverShape(item) : lift.ar; buildKit(); }
 }
 
 /** Makes the cover one that opens, or not anymore, and puts the right pictures inside. */
@@ -2308,7 +2394,7 @@ function placeTurn() {
   if (!add || !kit) return;
   add.hidden = !turned() || !!kit.back || finding.has(lift.id) || boxLookups.get(lift.id)?.busy || photoLookups.get(store.get(lift.id)?.discogsID) === 'busy';
   add.style.left = `${restingPlace().x + kit.total - kit.w / 2}px`;
-  at.querySelector('.stage-hit').setAttribute('aria-label', turned() ? 'Turn to the front' : 'What’s inside');
+  at.querySelector('.stage-hit').setAttribute('aria-label', turned() ? 'Turn to the front' : hasLooks(kit.item) ? 'Show the next copy' : 'What’s inside');
   placeFoldHit();
 }
 
@@ -2364,6 +2450,61 @@ function swapGame() {
   out.drive(0, 0.75 * out.value / off);
 }
 
+/** Shows another copy, in its own color. A console makes way for the next one; from a cover, what's inside goes in and comes out as the other. */
+function showCopy(id) {
+  const item = store.get(lift.id);
+  if (!item || !lift.kit || copyOnShow(item).id === id) return;
+  const all = copiesOf(item), was = placeOnShow(item, all), to = all.findIndex((c) => c.id === id);
+  const back = to < was && !(to === 0 && was === all.length - 1); // after the last comes the first
+  lift.copy = id;
+  vinylPart = 0;
+  vinylDisc = null;
+  const section = document.querySelector('[data-detail] [data-vinyl]');
+  section.querySelector('.vinyl-photo')?.remove(); // a photo being cut out was for the other one
+  section.mixing = false;
+  section.shown = null;
+  if (item.format === 'gameHardware') {
+    const old = lift.kit.el;
+    lift.out.stop();
+    lift.out.value = lift.out.velocity = lift.held = 0;
+    lift.swapping = false;
+    buildKit();
+    refreshVinyl();
+    passBy(old, lift.kit.el, back ? -1 : 1);
+    slideOut(true);
+    return;
+  }
+  lift.changing = lift.swapping = true;
+  refreshVinyl();
+  if (lift.out.value) lift.out.to(0, { damping: 1, response: 0.24 }); else bringOut();
+}
+
+/** One moves off to the side while the next comes in from the other. */
+function passBy(old, next, way) {
+  if (reducedMotion.matches) return;
+  for (const gone of stage().querySelectorAll('.kit.gone')) gone.remove();
+  old.classList.add('gone');
+  next.before(old);
+  const timing = { duration: 280, easing: 'cubic-bezier(.2,0,0,1)' };
+  next.animate({ translate: [`${way * 90}px 0`, '0 0'], opacity: [0, 1] }, timing);
+  old.animate({ translate: ['0 0', `${way * -90}px 0`], opacity: [1, 0] }, { ...timing, duration: 200, fill: 'forwards' }).finished.then(() => old.remove(), () => {});
+}
+
+/** What's inside is out of sight: gives it the look of the copy on show. */
+function changeInside() {
+  const { kit } = lift;
+  lift.changing = false;
+  refreshKit();
+  return lift.kit === kit ? kit.paint() : lift.kit.painted;
+}
+async function bringOut() {
+  const painted = changeInside(), { kit } = lift;
+  await Promise.race([painted, new Promise((resolve) => { setTimeout(resolve, 500); })]);
+  if (lift.kit !== kit || !lift.swapping || lift.changing || !sheet.open) return;
+  for (const fade of kit.el.getAnimations({ subtree: true })) fade.finish(); // that was out of sight
+  slideOut(true);
+}
+
 const LEAVING = 0.38; // seconds
 
 /** A console goes back to how it sits on its shelf. */
@@ -2377,6 +2518,7 @@ function leave() {
 function slideOut(out) {
   lift.wanted = out;
   lift.swapping = false;
+  if (lift.changing) changeInside();
   const seconds = lift.kit?.seconds;
   if (seconds) {
     if (out && !lift.out.value && lift.shown) { lift.game++; insertGame(); }
@@ -2435,7 +2577,7 @@ function endLift() {
   lift.turn.stop();
   lift.turn.value = lift.turn.target = lift.turn.velocity = 0;
   lift.fold = null;
-  lift.opened = lift.shown = lift.swapping = false;
+  lift.opened = lift.shown = lift.swapping = lift.changing = false;
   lift.held = 0;
   hideLiftSource();
   $('sheet').style.opacity = '';

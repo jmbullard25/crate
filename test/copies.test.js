@@ -60,3 +60,21 @@ test('PriceCharting quantities become copies, and only new ones are added', () =
   assert.deepEqual(items.map(quantity), [3]);
   assert.equal(parseCollectionCSV(csv, items).items.length, 0);
 });
+
+test('each copy has its own color', () => {
+  const item = two(), colors = () => copiesOf(item).map((c) => c.vinylColor);
+  Object.assign(item, withCopyChanged(item, '', { vinylColor: 'Solid, Red' }));
+  assert.deepEqual(colors(), ['Solid, Red', '']); // only the one it was chosen for
+  Object.assign(item, withCopyChanged(item, '2', { vinylColor: 'Solid, Blue' }));
+  Object.assign(item, withCopy(item));
+  assert.deepEqual(colors(), ['Solid, Red', 'Solid, Blue', 'Solid, Red']); // a new one looks like the first
+  Object.assign(item, withoutCopy(item, ''));
+  assert.deepEqual(colors(), ['Solid, Blue', 'Solid, Red']);
+});
+
+test('copies from before they had colors look like the first, and keep that when it changes', () => {
+  const item = newItem({ title: 'Tetris', format: 'videoGame', vinylColor: 'Solid, Red', copies: '[{"id":"2"}]' });
+  assert.equal(copiesOf(item)[1].vinylColor, 'Solid, Red');
+  Object.assign(item, withCopyChanged(item, '', { vinylColor: 'Solid, Blue' }));
+  assert.deepEqual(copiesOf(item).map((c) => c.vinylColor), ['Solid, Blue', 'Solid, Red']);
+});
