@@ -189,7 +189,8 @@ let made = 0;
 /** The drawing as an element with its parts at hand. */
 function draw({ kind, color }, box) {
   const d = DRAWINGS[kind], el = document.createElement('div');
-  el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}" width="${box[2]}" height="${box[3]}" aria-hidden="true"><g transform="${d.tf ?? ''}">${d.draw(`hw${made++}`)}</g></svg>`;
+  // geometricPrecision: Safari fits letters to their size on screen, so a name would jump when its console has grown.
+  el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}" width="${box[2]}" height="${box[3]}" text-rendering="geometricPrecision" aria-hidden="true"><g transform="${d.tf ?? ''}">${d.draw(`hw${made++}`)}</g></svg>`;
   const svg = el.firstChild, parts = {};
   for (const part of svg.querySelectorAll('[data-p]')) parts[part.dataset.p] = part;
   const c = d.colors?.[color];
