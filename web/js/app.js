@@ -2410,13 +2410,13 @@ function applySheet(v) {
   } else {
     // v = progress 0…100
     const p = v / 100;
-    el.style.transform = `translate(-50%, -50%) scale(${0.94 + 0.06 * p})`;
+    el.style.transform = `translate(-50%, ${el.classList.contains('spot') ? 0 : -50}%) scale(${0.94 + 0.06 * p})`;
     el.style.opacity = String(Math.max(0, Math.min(1, p)));
     $('scrim').style.opacity = String(Math.max(0, Math.min(1, p)));
   }
 }
 
-function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null, origin, onClose, focus, still = false }) {
+function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null, spot = false, origin, onClose, focus, still = false }) {
   still &&= sheet.open; // takes over from the sheet that's showing, without moving
   turnPage?.();
   if (!$('layer').hidden) closeSheet({ immediate: true, replaced: true }); // also one that's still on its way out
@@ -2428,6 +2428,8 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
   el.classList.toggle('tall', tall);
   el.classList.toggle('wide', wide);
   el.classList.toggle('lift', !!liftOf);
+  el.classList.toggle('spot', spot); // hangs from the top of the window instead of in the middle
+  el.classList.remove('finding');
   if (liftOf) el.style.setProperty('--tint', FORMATS[store.get(liftOf.id).format].tint);
   $('sheet-body').innerHTML = html;
   el.setAttribute('aria-label', $('sheet-body').querySelector('h2')?.textContent ?? '');
@@ -2471,7 +2473,7 @@ function openSheet({ html, bind, tall = false, wide = false, lift: liftOf = null
     // Grow out of the element that opened it.
     if (origin) {
       const o = origin.getBoundingClientRect();
-      const r = { left: innerWidth / 2 - el.offsetWidth / 2, top: innerHeight / 2 - el.offsetHeight / 2 };
+      const r = { left: innerWidth / 2 - el.offsetWidth / 2, top: spot ? el.offsetTop : innerHeight / 2 - el.offsetHeight / 2 };
       el.style.transformOrigin = `${o.left + o.width / 2 - r.left}px ${o.top + o.height / 2 - r.top}px`;
     } else el.style.transformOrigin = 'center';
     sheet.spring.set(0);
@@ -2707,7 +2709,6 @@ const chosenGear = (title, artist, color) => drawnAs({ format: 'gameHardware', t
 /** `scan` is what a scanned barcode turned up: {code, match, trouble}, see openScan. */
 function openAdd(origin, scan) {
   const found = scan?.match;
-  const searchable = sync.connected; // your server has the list of games
   const here = parseDivision(state.section); // adding from a genre or console starts with it filled in
   const defaultFormat = formatOf(state.section) ?? 'vinyl';
   const toWishlist = (parseLibrary(state.section)?.base ?? state.section) === 'wishlist';
@@ -2722,15 +2723,16 @@ function openAdd(origin, scan) {
 
   openSheet({
     origin,
+    spot: true,
     still: !!scan,
-    focus: found ? undefined : '[data-find]',
-    html: `<div data-adding><div class="sheet-head"><button class="btn link-btn" data-close style="justify-content:flex-start;background:none">Cancel</button><h2>Add to Collection</h2><span class="spacer"></span></div>
+    focus: found ? undefined : scan ? '[data-find]' : '[data-spot] input',
+    html: `<div data-adding ${scan ? '' : 'hidden'}><div class="sheet-head"><button type="button" class="btn link-btn" ${scan ? 'data-close' : 'data-gear-back'} style="justify-content:flex-start;background:none">${scan ? 'Cancel' : 'Back'}</button><h2>Add to Collection</h2><span class="spacer"></span></div>
       <form class="add" autocomplete="off">
-        ${found ? '' : `<button type="button" class="find-open" data-find>${icon('search')}<span>Search music, films, games…</span></button>`}
-        ${scan ? scannedHTML(scan) : `<button type="button" class="btn large scan-open" data-scan>${icon('barcode')}Scan Barcode</button>`}
-        ${found?.fields.format ? `<details class="scan-format"><summary><span>Format</span><span data-format-name>${formatName()}</span>${icon('chevronDown')}</summary>` : ''}
+        ${found || !scan ? '' : `<button type="button" class="find-open" data-find>${icon('search')}<span>Search music, films, games…</span></button>`}
+        ${scan ? scannedHTML(scan) : ''}
+        <details class="scan-format" ${found?.fields.format ? '' : 'open'}><summary><span>Format</span><span data-format-name>${formatName()}</span>${icon('chevronDown')}</summary>
         <div class="formats" role="radiogroup" aria-label="Format">${tiles}</div>
-        ${found?.fields.format ? '</details>' : ''}
+        </details>
         <div class="gear-now" data-gear-now></div>
         <div class="group-title">Details</div>
         <div class="group">
@@ -2748,8 +2750,10 @@ function openAdd(origin, scan) {
           <button type="submit" class="btn primary" ${start.title ? '' : 'disabled'}>Add</button>
         </div>
       </form></div>
-      <div class="gear" data-gear hidden></div>`,
+      <div class="gear" data-gear hidden></div>
+      <div class="spot" data-spot ${scan ? 'hidden' : ''}></div>`,
     bind: (body) => {
+      const page = body.querySelector('[data-adding]'), search = body.querySelector('[data-spot]');
       const form = body.querySelector('form');
       const title = form.elements.title;
       const buttons = form.querySelectorAll('[data-another], [type="submit"]');
@@ -2758,8 +2762,7 @@ function openAdd(origin, scan) {
       const now = form.querySelector('[data-gear-now]');
       const showTiles = () => {
         for (const b of form.querySelectorAll('[data-format]')) b.setAttribute('aria-checked', b.dataset.format === format && (!b.dataset.part || b.dataset.part === part));
-        const picked = form.querySelector('[data-format-name]');
-        if (picked) picked.textContent = formatName();
+        form.querySelector('[data-format-name]').textContent = formatName();
       };
       /** Under the formats: how the console or accessory will look, or the way to pick one. */
       const showGear = () => {
@@ -2769,10 +2772,9 @@ function openAdd(origin, scan) {
           const several = one.versions?.length > 1 && one.fields.format === format;
           html = `<div class="group"><button type="button" class="gear-picked" data-find>${foundPicture(one)}<span class="txt"><strong>${esc(one.fields.title)}</strong><span>${esc(aboutFound(one, { format: false }))}</span></span><span class="gear-change">Change</span></button>
             ${several ? `<button type="button" class="find-pressing" data-pressing><span>Which one is yours?</span><span>Several versions</span>${icon('chevronDown')}</button>` : ''}</div>`;
-        } else if (isPlayed(format) && searchable) {
+        } else if (isPlayed(format)) {
           const game = pickedGame();
-          html = game ? `<div class="group"><button type="button" class="gear-picked" data-pick-game>${boxHTML(game)}<span class="txt"><strong>${esc(game.title)}</strong><span>${esc(aboutGame(game))}</span></span><span class="gear-change">Change</span></button></div>`
-            : `<button type="button" class="btn large gear-open" data-pick-game>${icon('search')}Find a Game…</button>`;
+          html = game ? `<div class="group"><button type="button" class="gear-picked" data-find>${boxHTML(game)}<span class="txt"><strong>${esc(game.title)}</strong><span>${esc(aboutGame(game))}</span></span><span class="gear-change">Change</span></button></div>` : '';
         } else if (format === 'gameHardware') {
           const drawn = title.value.trim() || any ? chosenGear(title.value, form.elements.artist.value, gearColor()) : null;
           if (drawn && drawn.kind !== 'other') {
@@ -2793,7 +2795,22 @@ function openAdd(origin, scan) {
       let any = ''; // set when it's one without a drawing of its own, see GENERIC in hardware.js
       const gearColor = () => packHardwareColor({ vinylColor: any }, color);
       let filled = ''; // the console that came with a pick
+      const details = form.querySelector('.scan-format');
+      const showForm = () => { if (page.hidden) goToPage(body, page, true); };
+      let filledIn = false; // by a pick
+      /** What a pick filled in says nothing about the next one. */
+      const clean = () => {
+        if (!filledIn) return;
+        filledIn = false;
+        game = match = null;
+        color = any = filled = filledGenre = '';
+        for (const k of ['title', 'artist', 'year', 'genre']) form.elements[k].value = start[k] ?? '';
+        setFormat(defaultFormat, 'console');
+        sync();
+      };
       const showPicked = () => {
+        filledIn = true;
+        showForm();
         sync();
         haptic();
         form.querySelector('[type="submit"]').focus({ preventScroll: true });
@@ -2812,9 +2829,11 @@ function openAdd(origin, scan) {
         showPicked();
         if (any) title.focus();
       };
-      const pickGear = () => openGear(body, part, {
-        named: (name) => { title.value = name; color = any = ''; sync(); title.focus(); },
-        picked: gearPicked,
+      /** From the form, or right from the search. */
+      const pickGear = (which = part) => openGear(body, which, {
+        named: (name) => { setFormat('gameHardware', which); title.value = name; color = any = ''; game = match = null; sync(); title.focus(); },
+        picked: (entry) => { setFormat('gameHardware', which); gearPicked(entry); },
+        back: () => (page.hidden ? find.focus() : body.querySelector(`[data-part="${which}"]`)?.focus({ preventScroll: true })),
       });
       let game = null; // the one picked from the list of games
       /** That one, as long as the form still says so: a shorter or longer title is fine, another console isn't. */
@@ -2841,17 +2860,22 @@ function openAdd(origin, scan) {
         showPicked();
       };
       const pickPressing = () => openPressings(body, match, (one) => pickMatch({ ...one, versions: match.versions }));
-      const findAnything = (shelf, text = '') => openFind(body, { text, artist: shelf === 'game' ? form.elements.artist.value.trim() : '', format, shelf }, {
+      let byHand = !!scan; // whether the next one is typed in as well
+      const find = makeFind(body, search, { artist: isPlayed(defaultFormat) ? start.artist : '', digital: defaultFormat === 'digitalGame', first: shelfOf(defaultFormat), back: scan && (() => goToPage(body, page, false)) }, {
         named: (typed, on) => {
           const { text: name, format: said } = readQuery(typed);
-          game = match = null;
-          title.value = name || title.value;
+          clean();
+          byHand = false;
           if (said) setFormat(said);
           else if (on !== 'all' && shelfOf(format) !== on) setFormat(usualFormats(on)[0]);
+          title.value = name;
+          details.open = !said;
+          showForm();
           sync();
-          title.focus();
+          title.focus({ preventScroll: true });
         },
         picked: (one) => {
+          byHand = false;
           if (one.gear) { setFormat('gameHardware', one.gear.part); gearPicked(one.gear); return; }
           if (!one.game) { pickMatch(one); return; }
           setFormat(one.fields.format);
@@ -2862,20 +2886,24 @@ function openAdd(origin, scan) {
           form.elements.year.value = game.year ?? '';
           showPicked();
         },
+        act: (what) => {
+          if (what === 'scan') { openScan(origin); return; }
+          byHand = what === 'hand';
+          if (!byHand) { pickGear(what); return; }
+          clean();
+          details.open = true;
+          showForm();
+          title.focus({ preventScroll: true });
+        },
       });
-      const pickGame = () => findAnything('game', pickedGame() ? '' : title.value.trim());
+      if (!scan) dressSheet(search);
+      const toSearch = () => { goToPage(body, search, false); find.focus(); };
+      page.querySelector('[data-gear-back]')?.addEventListener('click', toSearch);
       form.addEventListener('click', (e) => {
-        if (e.target.closest('[data-find]')) findAnything('all');
+        if (e.target.closest('[data-find]')) toSearch();
         else if (e.target.closest('[data-pressing]')) pickPressing();
       });
-      // Typing right away searches, as it used to fill in the title.
-      form.querySelector('.find-open')?.addEventListener('keydown', (e) => {
-        if (e.key.length !== 1 || e.key === ' ' || e.metaKey || e.ctrlKey || e.altKey) return;
-        e.preventDefault();
-        findAnything('all', e.key);
-      });
       now.addEventListener('click', (e) => {
-        if (e.target.closest('[data-pick-game]')) { pickGame(); return; }
         const dab = e.target.closest('[data-gear-color]');
         if (dab) { color = dab.dataset.gearColor; sync(); haptic(); } else if (e.target.closest('[data-pick-gear]')) pickGear();
       });
@@ -2890,7 +2918,6 @@ function openAdd(origin, scan) {
         sync();
       });
       sync();
-      body.querySelector('[data-scan]')?.addEventListener('click', () => openScan(origin));
       form.addEventListener('click', (e) => {
         const open = e.target.closest('[data-open-item]'), more = e.target.closest('[data-add-copy]');
         if (open) openDetail(open.dataset.openItem, { fly: false });
@@ -2908,8 +2935,7 @@ function openAdd(origin, scan) {
         format = to;
         part = its;
         showTiles();
-        const picked = body.querySelector('[data-format-name]');
-        if (picked) picked.closest('details').open = false;
+        details.open = false;
         body.querySelector('[data-artist-label]').textContent = creatorLabel(format);
         form.elements.artist.setAttribute('list', listFor(format));
         body.querySelector('[data-add-genre]').hidden = kindOf(format) === 'game';
@@ -2922,7 +2948,6 @@ function openAdd(origin, scan) {
         sync();
         haptic();
         if (t.dataset.part && !scan) pickGear();
-        else if (isPlayed(format) && !scan && searchable && !pickedGame()) pickGame();
       });
       const add = async (keepOpen) => {
         if (!title.value.trim()) return;
@@ -2956,7 +2981,8 @@ function openAdd(origin, scan) {
           color = '';
           game = match = null;
           sync();
-          (now.querySelector('[data-pick-gear], [data-pick-game]') ?? form.querySelector('[data-find]') ?? title).focus();
+          if (byHand) (now.querySelector('[data-pick-gear]') ?? title).focus();
+          else { clean(); body.querySelector('.added').textContent = ''; find.again(item.title); toSearch(); }
         } else {
           closeSheet();
           if (!state.query && inSection(item, state.section)) {
@@ -3021,15 +3047,10 @@ function changePage(body, from, to, deeper, resize) {
  * Shows the consoles or accessories to pick from in place of the form in `body`, which keeps what's in it.
  * picked(entry) gets the one that was picked, see gear.js; named(text) what was searched for when it isn't among them.
  */
-function openGear(body, part, { picked, named }) {
-  const form = body.querySelector('[data-adding]'), gear = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
-  const swap = (on) => changePage(body, on ? form : gear, on ? gear : form, on, () => {
-    $('sheet').classList.toggle('tall', on);
-    $('sheet').classList.toggle('wide', on);
-    $('sheet').setAttribute('aria-label', body.querySelector(on ? '[data-gear] h2' : '[data-adding] h2').textContent);
-    if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
-    body.scrollTop = on ? 0 : scrolled;
-  });
+function openGear(body, part, { picked, named, back }) {
+  turnPage?.();
+  const form = body.querySelector('[data-adding]'), gear = body.querySelector('[data-gear]'), came = [...body.children].find((page) => !page.hidden);
+  gear.className = 'gear drawings';
   const what = part === 'accessory' ? 'accessories' : 'consoles';
   gear.innerHTML = `<div class="gear-head"><div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>${part === 'accessory' ? 'Choose an Accessory' : 'Choose a Console'}</h2><span class="spacer"></span></div>
       <label class="search"><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Search ${what}" autocomplete="off" enterkeyhint="search" aria-label="Search ${what}"></label></div>
@@ -3061,11 +3082,11 @@ function openGear(body, part, { picked, named }) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (input.value.trim()) list.querySelector('.gear-tile, [data-gear-name]')?.click(); } });
   gear.onclick = (e) => {
     const one = e.target.closest('[data-gear-title]');
-    if (one) { swap(false); picked(entries.get(one.dataset.gearTitle)); }
-    else if (e.target.closest('[data-gear-name]')) { swap(false); named(input.value.trim()); }
-    else if (e.target.closest('[data-gear-back]')) { swap(false); body.querySelector(`[data-part="${part}"]`)?.focus({ preventScroll: true }); }
+    if (one) { goToPage(body, form, came !== form); picked(entries.get(one.dataset.gearTitle)); }
+    else if (e.target.closest('[data-gear-name]')) { goToPage(body, form, came !== form); named(input.value.trim()); }
+    else if (e.target.closest('[data-gear-back]')) { goToPage(body, came, false); back(); }
   };
-  swap(true);
+  goToPage(body, gear, true);
   if (matchMedia('(hover: hover)').matches) input.focus({ preventScroll: true }); else $('sheet').focus({ preventScroll: true }); // no keyboard over the pictures
 }
 
@@ -3135,19 +3156,32 @@ function haveFound({ fields, gear }) {
   return owned ? `You have it as ${FORMATS[owned.format].name}` : wanted.length ? 'On your wishlist' : '';
 }
 
+/** Shows another page of the sheet that adds things: the search, the form, or what's picked from. Each comes back scrolled as it was left. */
+function goToPage(body, to, deeper) {
+  turnPage?.();
+  const from = [...body.children].find((page) => !page.hidden);
+  from.scrolled = body.scrollTop;
+  changePage(body, from, to, deeper, () => {
+    dressSheet(to);
+    if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
+    body.scrollTop = deeper ? 0 : to.scrolled ?? 0;
+  });
+}
+function dressSheet(page) {
+  const el = $('sheet');
+  el.classList.toggle('finding', page.matches('.spot'));
+  el.classList.toggle('tall', !page.matches('[data-adding]'));
+  el.classList.toggle('wide', page.matches('.drawings'));
+  el.setAttribute('aria-label', page.querySelector('h2').textContent);
+}
+
 /** Puts a page with `title` in place of the form in `body`. Gives [the page, a function that goes back]. */
 function turnTo(body, title, html) {
-  const form = body.querySelector('[data-adding]'), page = body.querySelector('[data-gear]'), scrolled = body.scrollTop;
-  const swap = (on) => changePage(body, on ? form : page, on ? page : form, on, () => {
-    page.classList.toggle('games', on);
-    $('sheet').classList.toggle('tall', on);
-    $('sheet').setAttribute('aria-label', body.querySelector(on ? '[data-gear] h2' : '[data-adding] h2').textContent);
-    if (sheet.mode === 'sheet') sheet.height = $('sheet').offsetHeight;
-    body.scrollTop = on ? 0 : scrolled;
-  });
+  const form = body.querySelector('[data-adding]'), page = body.querySelector('[data-gear]');
+  page.className = 'gear games';
   page.innerHTML = html(`<div class="sheet-head"><button type="button" class="btn link-btn" data-gear-back style="justify-content:flex-start;background:none">Back</button><h2>${title}</h2><span class="spacer"></span></div>`);
-  swap(true);
-  return [page, () => { page.onclick = null; swap(false); }];
+  goToPage(body, page, true);
+  return [page, () => { page.onclick = null; goToPage(body, form, false); }];
 }
 
 /** The versions of an album to choose the exact one from. */
@@ -3172,21 +3206,35 @@ function openPressings(body, { versions }, picked) {
 }
 
 /**
- * Searches everything there is to add in place of the form in `body`, or one `shelf` of it (see find.js), starting with `text`; games also by the console `artist`.
- * picked(found) gets the one that was picked, always with a format; named(text, shelf) what was searched for when it isn't among them.
+ * The search for everything there is to add, as a page of the sheet: one large field, and below it what fits, see find.js. `first` is the shelf that
+ * leads when several fit as well, `artist` the console to begin with. picked(found) gets the one that was picked, always with a format; named(text, shelf)
+ * what was searched for when it isn't among them; act(what) 'scan', 'console', 'accessory' or 'hand'.
  */
-function openFind(body, { text, artist, format, shelf }, { picked, named }) {
-  const from = document.activeElement?.matches('[data-pick-game]') || shelf === 'game' ? '[data-pick-game]' : '[data-find]';
+function makeFind(body, page, { artist, digital, first, back }, { picked, named, act }) {
+  let shelf = 'all';
+  const keys = matchMedia('(hover: hover)').matches; // with a keyboard the best one is picked out, and Enter takes it
   const shelves = Object.keys(SHELVES).filter(canSearch);
   const groups = consoleChoices(store.suggestions('artist', (i) => isPlayed(i.format)), artist);
-  const [page, back] = turnTo(body, 'Search', (head) => `<div class="gear-head">${head}
-      <label class="search"><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Name, artist or console" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="What to add" value="${esc(text)}"></label>
-      <div class="shelves" role="group" aria-label="What to search">${['all', ...shelves].map((s) => `<button type="button" data-shelf="${s}">${SHELVES[s] ?? 'All'}</button>`).join('')}</div>
+  page.innerHTML = `<h2 class="visually-hidden">Add to Collection</h2>
+    <div class="spot-bar">
+      ${back ? `<button type="button" class="btn link-btn" data-gear-back>Back</button>` : ''}
+      <label><span class="search-icon">${icon('search')}</span><input type="search" placeholder="Add anything" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search music, films, games and hardware to add"></label>
+      ${back ? '' : '<button type="button" class="btn link-btn spot-cancel" data-close>Cancel</button>'}
+    </div>
+    <div class="spot-filter" hidden><div class="shelves" role="group" aria-label="What to search">${['all', ...shelves].map((s) => `<button type="button" data-shelf="${s}">${SHELVES[s] ?? 'All'}</button>`).join('')}</div>
       <label class="game-console"><span>Console</span><select><option value="">All Consoles</option>${groups.map(([name, consoles]) => `<optgroup label="${name}">${consoles.map((c) => `<option value="${esc(c)}" ${c === artist ? 'selected' : ''}>${esc(c)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
-    <div data-found></div><div data-foot></div><p class="visually-hidden" role="status" data-count></p>`);
-  const input = page.querySelector('input'), only = page.querySelector('select'), [list, foot, count] = ['found', 'foot', 'count'].map((k) => page.querySelector(`[data-${k}]`));
+    <div class="spot-start">
+      ${back ? '' : `<button type="button" class="btn" data-act="scan">${icon('barcode')}Scan Barcode</button>`}
+      <button type="button" class="btn" data-act="console">${icon('console')}Console</button>
+      <button type="button" class="btn" data-act="accessory">${icon('joystick')}Accessory</button>
+      <button type="button" class="btn link-btn" data-act="hand">Add by Hand</button>
+    </div>
+    <p class="spot-added" role="status"></p>
+    <div class="spot-list" hidden><div data-found></div><div data-foot></div></div><p class="visually-hidden" role="status" data-count></p>`;
+  const [input, only, scroller, start, filter, added] = ['input', 'select', '.spot-list', '.spot-start', '.spot-filter', '.spot-added'].map((s) => page.querySelector(s));
+  const [list, foot, count] = ['found', 'foot', 'count'].map((k) => page.querySelector(`[data-${k}]`));
   const known = new Map(); // what a shelf had for a search, or is still looking up
-  let found = {}, waiting = new Set(), failed = new Set(), later = false, shown = [], fresh = false, turn = 0, timer = 0, settle = 0, asking = Promise.resolve();
+  let found = {}, waiting = new Set(), failed = new Set(), later = false, shown = [], fresh = false, typing = false, turn = 0, timer = 0, settle = 0, asking = Promise.resolve();
   const near = new IntersectionObserver((seen) => {
     for (const { target, isIntersecting } of seen) if (isIntersecting) {
       near.unobserve(target);
@@ -3194,13 +3242,34 @@ function openFind(body, { text, artist, format, shelf }, { picked, named }) {
       else target.innerHTML = `<img src="${hardwarePicture(chosenGear(target.dataset.draw, target.dataset.for, ''))}" alt="">`;
     }
     nextBox();
-  }, { root: body, rootMargin: '80px' });
-  const done = () => { turn++; clearTimeout(timer); clearTimeout(settle); near.disconnect(); back(); };
+  }, { root: scroller, rootMargin: '80px' });
   const query = () => input.value.trim();
+
+  /** Lets the panel grow or shrink to what `change` makes of it, from wherever it is. */
+  let growing = null;
+  const grow = (change) => {
+    const el = $('sheet'), able = sheet.mode === 'dialog' && !page.hidden && !page.matches('.leaving') && !reducedMotion.matches, was = el.offsetHeight;
+    change();
+    growing?.cancel();
+    growing = null;
+    if (able && el.offsetHeight !== was) growing = el.animate({ height: [`${was}px`, `${el.offsetHeight}px`] }, { duration: 180, easing: 'cubic-bezier(.2,0,0,1)' });
+  };
+
+  const choices = () => [...page.querySelectorAll('.spot-list :is(.game-row, .find-more, .gear-none .btn)')];
+  const active = () => page.querySelector('.active');
+  const point = (to) => {
+    active()?.classList.remove('active');
+    if (!to || !keys) { input.removeAttribute('aria-activedescendant'); return; }
+    to.classList.add('active');
+    to.id ||= `spot-${newID()}`;
+    input.setAttribute('aria-activedescendant', to.id);
+    to.scrollIntoView({ block: 'nearest' });
+    if (to === choices()[0]) scroller.scrollTop = 0; // with the heading above it
+  };
 
   const row = (m, s, i) => {
     const have = haveFound(m), key = `${s}:${i}`;
-    return `<button type="button" class="game-row" data-found-at="${key}" ${m.fields.format ? '' : 'aria-expanded="false"'}>${foundPicture(m)}<span class="txt"><strong>${esc(m.fields.title)}</strong><span>${esc(aboutFound(m))}</span>${have ? `<span class="own">${have}</span>` : ''}</span></button>`;
+    return `<button type="button" class="game-row" tabindex="${keys ? -1 : 0}" data-found-at="${key}" ${m.fields.format ? '' : 'aria-expanded="false"'}>${foundPicture(m)}<span class="txt"><strong>${esc(m.fields.title)}</strong><span>${esc(aboutFound(m))}</span>${have ? `<span class="own">${have}</span>` : ''}</span><kbd aria-hidden="true">↩</kbd></button>`;
   };
   const section = (s) => {
     const all = found[s].slice(0, 40), few = shelf === 'all' ? all.slice(0, 4) : all;
@@ -3216,15 +3285,17 @@ function openFind(body, { text, artist, format, shelf }, { picked, named }) {
       if (!failed.size && !later) parts.push(`<p>${shown.length ? 'Not here?' : `Nothing found for “${esc(query())}”${shelf === 'game' && only.value ? ` on ${esc(only.value)}` : ''}.`}</p>`);
       if (!shown.length && shelf === 'game' && only.value) parts.push('<button type="button" class="btn" data-every-console>Search All Consoles</button>');
       if (!shown.length && shelf !== 'all') parts.push('<button type="button" class="btn" data-shelf="all">Search Everything</button>');
-      parts.push(`<button type="button" class="btn" data-gear-name>Add “${esc(query())}” by Name</button>`);
+      parts.push(`<button type="button" class="btn" data-gear-name>Add “${esc(query())}” by Hand</button>`);
     }
     foot.innerHTML = `<div class="gear-none">${parts.join('')}</div>`;
   };
   /** What's there already stays where it is, so nothing moves under a finger: what comes in later goes below. */
-  const show = () => {
+  const show = () => grow(() => {
     clearTimeout(settle);
-    const order = shelf === 'all' ? ranked(found, query(), shelfOf(format)) : found[shelf]?.length ? [shelf] : [];
-    if (fresh) { list.innerHTML = ''; near.disconnect(); shown = []; fresh = false; body.scrollTop = 0; }
+    typing = false;
+    const order = shelf === 'all' ? ranked(found, query(), first) : found[shelf]?.length ? [shelf] : [];
+    if (fresh) { list.innerHTML = ''; near.disconnect(); shown = []; fresh = false; scroller.scrollTop = 0; }
+    scroller.hidden = false;
     for (const s of order.filter((one) => !shown.includes(one))) {
       list.insertAdjacentHTML('beforeend', section(s));
       const its = list.lastElementChild;
@@ -3235,12 +3306,13 @@ function openFind(body, { text, artist, format, shelf }, { picked, named }) {
     }
     list.classList.remove('old');
     showFoot();
+    if (!active() && (shown.length || !waiting.size)) point(choices()[0]);
     if (!waiting.size) count.textContent = shown.length ? shown.map((s) => `${SHELVES[s]}: ${found[s].length}`).join(', ') : 'Nothing found';
-  };
+  });
   const ask = async (s, mine) => {
     const key = `${s}|${s === 'game' ? only.value : ''}|${query()}`;
     if (!known.has(key)) {
-      const before = asking, text = query(), options = { console: s === 'game' ? only.value : '', items: store.items, digital: format === 'digitalGame' };
+      const before = asking, text = query(), options = { console: s === 'game' ? only.value : '', items: store.items, digital };
       // Discogs is asked about one thing at a time, and not anymore when you've typed on meanwhile.
       const answer = (async () => {
         if (s === 'music') { await before; if (mine !== turn) throw new Error('old'); }
@@ -3253,18 +3325,22 @@ function openFind(body, { text, artist, format, shelf }, { picked, named }) {
     return known.get(key);
   };
   const look = (some = null) => {
-    const mine = some ? turn : ++turn;
+    const mine = some ? turn : ++turn, empty = query().length < 2;
     clearTimeout(timer);
-    if (query().length < 2) {
-      clearTimeout(settle);
-      waiting.clear(); failed.clear(); later = false; found = {}; shown = []; list.innerHTML = '';
-      foot.innerHTML = '<div class="gear-none"><p>Type a name, or part of it. You can add the artist, console or format: “tetris nes”, “jaws dvd”.</p></div>';
-      return;
-    }
+    clearTimeout(settle);
+    if (empty || filter.hidden) grow(() => {
+      start.hidden = !empty;
+      filter.hidden = empty;
+      if (!empty) { added.textContent = ''; return; }
+      typing = later = false;
+      waiting.clear(); failed.clear(); found = {}; shown = []; list.innerHTML = foot.innerHTML = '';
+      scroller.hidden = true;
+      point(null);
+    });
+    if (empty) return;
     const wanted = some ?? (shelf === 'all' ? shelves : [shelf]);
     if (!some) { found = {}; waiting = new Set(); failed = new Set(); later = false; fresh = true; list.classList.add('old'); }
     for (const s of wanted) { waiting.add(s); failed.delete(s); }
-    clearTimeout(settle);
     settle = setTimeout(show, 900); // the quick ones wait this long for the others, to come in the best order
     for (const s of wanted) {
       ask(s, mine).then((a) => {
@@ -3286,43 +3362,82 @@ function openFind(body, { text, artist, format, shelf }, { picked, named }) {
       for (const b of list.querySelectorAll('[aria-busy]')) b.removeAttribute('aria-busy');
       button.setAttribute('aria-busy', 'true');
       one = await versionsOf(m, as);
-      if (mine !== turn || !page.isConnected) return;
+      button.removeAttribute('aria-busy');
+      if (mine !== turn || !page.isConnected || page.hidden) return;
+      showFoot();
     }
-    done();
     picked(one);
   };
+  const fold = () => { for (const other of list.querySelectorAll('[aria-expanded="true"]')) { other.setAttribute('aria-expanded', 'false'); other.nextElementSibling.remove(); } };
   const goTo = (s) => {
     shelf = s;
     for (const b of page.querySelectorAll('.shelves [data-shelf]')) b.setAttribute('aria-pressed', b.dataset.shelf === s);
     page.querySelector('.game-console').hidden = s !== 'game';
     look();
   };
-  input.addEventListener('input', () => { turn++; clearTimeout(timer); clearTimeout(settle); timer = setTimeout(look, query().length < 2 ? 0 : 320); });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); look(); input.blur(); } });
+  input.addEventListener('input', () => { turn++; typing = true; clearTimeout(timer); clearTimeout(settle); timer = setTimeout(look, query().length < 2 ? 0 : 320); });
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (query().length < 2) return;
+      if (typing) { look(); typing = false; } else if (!fresh) active()?.click();
+      if (!keys) input.blur();
+    } else if (e.key === 'Escape' && input.value) { // like Spotlight: first the text goes, then the panel
+      e.preventDefault();
+      e.stopPropagation();
+      input.value = '';
+      look();
+    } else if (keys && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      const all = choices(), at = all.indexOf(active());
+      if (all.length) point(all[Math.max(0, Math.min(all.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]);
+    }
+  });
+  // Between the formats with the arrow keys; up, or Escape, goes back to the field.
+  list.addEventListener('keydown', (e) => {
+    const one = e.target.closest('[data-as]');
+    if (!one) return;
+    const to = { ArrowRight: one.nextElementSibling, ArrowDown: one.nextElementSibling, ArrowLeft: one.previousElementSibling }[e.key];
+    if (to) to.focus();
+    else if (e.key === 'ArrowUp' || e.key === 'Escape') { input.focus({ preventScroll: true }); grow(fold); } else if (!e.key.startsWith('Arrow')) return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
   only.addEventListener('change', () => look());
   page.onclick = (e) => {
-    const at = e.target.closest('[data-found-at]'), as = e.target.closest('[data-as]'), to = e.target.closest('[data-shelf]');
+    const at = e.target.closest('[data-found-at]'), as = e.target.closest('[data-as]'), to = e.target.closest('[data-shelf]'), does = e.target.closest('[data-act]');
     if (at) {
       const [s, i] = at.dataset.foundAt.split(':'), m = found[s][i];
+      point(at);
       if (m.fields.format) { choose(m, m.fields.format, at); return; }
       const open = at.getAttribute('aria-expanded') === 'true';
-      for (const other of list.querySelectorAll('[aria-expanded="true"]')) { other.setAttribute('aria-expanded', 'false'); other.nextElementSibling.remove(); }
+      grow(() => {
+        fold();
+        if (open) return;
+        at.setAttribute('aria-expanded', 'true');
+        at.insertAdjacentHTML('afterend', `<div class="find-formats" role="group" aria-label="Which format do you have?">${usualFormats(s).map((f) => `<button type="button" class="btn" data-as="${f}" data-of="${s}:${i}">${FORMATS[f].name}</button>`).join('')}</div>`);
+      });
       if (open) return;
-      at.setAttribute('aria-expanded', 'true');
-      at.insertAdjacentHTML('afterend', `<div class="find-formats" role="group" aria-label="Format">${usualFormats(s).map((f) => `<button type="button" class="btn" data-as="${f}" data-of="${s}:${i}">${FORMATS[f].name}</button>`).join('')}</div>`);
       at.nextElementSibling.scrollIntoView({ block: 'nearest' });
+      if (keys) at.nextElementSibling.firstElementChild.focus({ preventScroll: true });
     } else if (as) {
       const [s, i] = as.dataset.of.split(':');
       choose(found[s][i], as.dataset.as, as);
-    } else if (to) goTo(to.dataset.shelf);
-    else if (e.target.closest('[data-gear-name]')) { const typed = query(); done(); named(typed, shelf); }
+    } else if (to) { goTo(to.dataset.shelf); if (keys) input.focus({ preventScroll: true }); }
+    else if (does) act(does.dataset.act);
+    else if (e.target.closest('[data-gear-name]')) named(query(), shelf);
     else if (e.target.closest('[data-every-console]')) { only.value = ''; look(); }
     else if (e.target.closest('[data-again]')) look([...failed]);
-    else if (e.target.closest('[data-gear-back]')) { done(); (body.querySelector(from) ?? body.querySelector('[data-find]'))?.focus({ preventScroll: true }); }
+    else if (e.target.closest('[data-gear-back]')) back();
   };
-  goTo(shelf);
-  input.focus({ preventScroll: true });
-  input.setSelectionRange(input.value.length, input.value.length);
+  goTo('all');
+  const focus = () => { input.focus({ preventScroll: true }); input.select(); };
+  return {
+    focus,
+    /** Ready for the next one. */
+    again(name) { input.value = ''; goTo('all'); added.textContent = `✓ Added “${name}”`; },
+  };
 }
 
 /** Says so when what's being typed is here already. Several versions are only counted: which one to add to isn't clear. */
@@ -4289,6 +4404,7 @@ function bindEvents() {
   document.querySelectorAll('.seg').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
   $('sort-btn').addEventListener('click', (e) => openMenu(e.currentTarget, sortMenu()));
   $('more-btn').addEventListener('click', (e) => openMenu(e.currentTarget, moreMenu()));
+  $('add-btn').title = `Add (${/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl+K'})`;
   $('add-btn').addEventListener('click', (e) => openAdd(e.currentTarget));
   $('inspector-btn').addEventListener('click', () => {
     state.inspector = !state.inspector;
@@ -4343,7 +4459,7 @@ function onKey(e) {
   if (e.key === 'Escape') {
     if (menuTrigger) { closeMenu(); return; }
     if (navOpen()) { closeNav(); return; }
-    const back = sheet.open && $('sheet').querySelector('.gear:not([hidden], .leaving) [data-gear-back]');
+    const back = sheet.open && [...$('sheet').querySelectorAll('[data-gear-back]')].find((b) => b.offsetParent && !b.closest('.leaving'));
     if (back) { back.click(); return; }
     if (sheet.open) { closeSheet(); return; }
     if (typing) { e.target.blur(); return; }
@@ -4354,6 +4470,11 @@ function onKey(e) {
   if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing) {
     e.preventDefault();
     undo();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'k' && !e.shiftKey && !e.altKey) { // from anywhere, and once more to close it
+    if (!sheet.open) { e.preventDefault(); closeMenu(); if (navOpen()) closeNav(); openAdd($('add-btn')); }
+    else if ($('sheet').classList.contains('finding')) { e.preventDefault(); closeSheet(); }
     return;
   }
   if (typing || sheet.open || menuTrigger || navOpen()) return;
