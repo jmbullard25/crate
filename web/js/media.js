@@ -4,6 +4,7 @@ import { cartColor, dyed, hasShell } from './cart.js';
 import { CARTRIDGES } from './cartridges.js';
 import { isGatefold } from './extras.js';
 import { drawingOf } from './hardware.js';
+import { interiorName, makeInterior } from './interiors.js';
 import { dlcList, FORMATS, playTime } from './model.js';
 import { N, paint } from './paint.js';
 import { esc, short, sticker, svg, times } from './svg.js';
@@ -185,6 +186,8 @@ function solid({ el, cover, w, h, total, item, media }, thick, room) {
   reverse.style.transformOrigin = `${w - axis}px 50%`;
   for (const side of [spine, mouth]) side.style.cssText = `width:${t}px;left:${axis - t / 2}px`;
   el.classList.toggle('paper', paper);
+  const hollow = paper ? null : makeInterior(interiorName(item, ['disc', 'miniDVD'].includes(gameMedium(item.artist))), t, h, w);
+  if (hollow) mouth.append(hollow.el);
   for (const one of media) {
     const get = (name) => one.el.querySelector(name), m = one.m = Math.max(2, Math.min(t - 1, Math.round(one.thick * one.w)));
     Object.assign(one, { core: get('.kit-core'), axle: get('.axle'), left: get('.left'), right: get('.right'), front: get('.front'), back: get('.back') });
@@ -283,6 +286,10 @@ function solid({ el, cover, w, h, total, item, media }, thick, room) {
     reverse.classList.toggle('seen', -cos * eye > t / 2);
     spine.classList.toggle('seen', sin * eye > axis);
     mouth.classList.toggle('seen', -sin * eye > w - axis);
+    if (hollow && mouth.classList.contains('seen')) { // from where you are, as seen by the box
+      const tip = 3 * up * Math.PI / 180, level = eye * Math.cos(tip);
+      hollow.look(-level * cos, eye * Math.sin(tip), -level * sin - (w - axis));
+    }
     light(cover, a > 180 ? a - 360 : a);
     light(reverse, a - 180);
     // The shadow is as wide as the cover looks, and a little less than that, so only its soft edge shows.

@@ -477,6 +477,7 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .kit-shadow { transform-origin: 0 50%; background: rgba(0,0,0,.12); box-shadow: var(--shadow-lift); }
 .kit-side { --folds: linear-gradient(to right, rgba(0,0,0,.38), rgba(0,0,0,.12) 30%, rgba(255,255,255,.12) 55%, rgba(0,0,0,.3)); height: 100%; border-radius: 1px; background: var(--folds) var(--case, color-mix(in srgb, var(--tint) 40%, #cfc8bb)); }
 .kit-side.spine { z-index: 2; }
+.kit-side > svg { display: block; width: 100%; height: 100%; } /* the inside of a box, see interiors.js */
 .paper .mouth { background: linear-gradient(to right, #cfc8bb 24%, #1c1a18 24% 76%, #e4ddd0 76%); }
 .kit-light { position: absolute; inset: 0; overflow: hidden; border-radius: var(--corner, 0); pointer-events: none; visibility: hidden; }
 .spinning .kit-cover:not(.away) .kit-light, .spinning .kit-back.seen .kit-light { visibility: visible; }
