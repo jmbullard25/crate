@@ -30,7 +30,8 @@ test('the drawings are whole', () => {
 test('the drawing and its color come from the title', () => {
   for (const [title, artist, want] of [
     ['Nintendo NES Console', 'NES', 'nes'], ['Funtastic Jungle Green Nintendo 64 System', 'Nintendo 64', 'n64, Jungle Green'], ['Nintendo 64 Console', 'Nintendo 64', 'n64, Charcoal'],
-    ['Pokémon Game Boy Color', 'Nintendo Game Boy Color', 'gbc, Pokémon Yellow'], ['Game Boy Color, Teal', 'Nintendo Game Boy Color', 'gbc, Teal'], ['Game Boy Color', 'Nintendo Game Boy Color', 'gbc, Grape'],
+    ['Pokémon Game Boy Color', 'Nintendo Game Boy Color', 'gbc, Pokémon Yellow'], ['Game Boy Color [Pokemon Special Edition]', 'Nintendo Game Boy Color', 'gbc, Pokémon Yellow'], ['Yellow Pokémon Game Boy Color', 'Nintendo Game Boy Color', 'gbc, Pokémon Yellow'],
+    ['Game Boy Color, Yellow', 'Nintendo Game Boy Color', 'gbc, Yellow'], ['Game Boy Color, Teal', 'Nintendo Game Boy Color', 'gbc, Teal'], ['Game Boy Color', 'Nintendo Game Boy Color', 'gbc, Grape'],
     ['Black Nintendo Wii System [Wii Sports + Wii Sports Resort + Wii MotionPlus]', 'Nintendo Wii', 'wii, Black'], ['Wii Console', 'Nintendo Wii', 'wii, White'],
     ['Switch 2 (Mario Kart Bundle)', 'Nintendo Switch 2', 'switch2'], ['Nintendo Switch with Gray Joy-Con', 'Nintendo Switch', 'switch, Gray'], ['Xbox 360 Elite', 'Xbox 360', 'xbox360, Elite Black'],
     ['Sega Genesis with 2 Controllers', 'Sega Genesis', 'genesis'], ['Gaming PC', 'PC', 'pc'],
