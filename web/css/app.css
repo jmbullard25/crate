@@ -784,7 +784,15 @@ tr[aria-selected="true"] .fmt-cell .icon { color: inherit; }
 .sheet.lift .stars button { width: 36px; height: 40px; }
 @media (max-width: 759px) { .sheet.lift .btn, .sheet.lift .stars button { min-height: 44px; } }
 .sheet.lift .sheet-head { position: sticky; top: 0; z-index: 2; height: var(--head-h); padding: 8px 16px 0; background: var(--stage); touch-action: none; }
-.sheet.lift .sheet-head h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-title { flex: 1; min-width: 0; font-size: 17px; font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity 150ms ease-out; }
+.bar-title.on { opacity: 1; }
+.open-name { display: flex; align-items: center; gap: 14px; padding: 18px 4px 2px; }
+.open-name .mark { flex: none; width: 50px; height: 50px; color: var(--text-2); }
+.open-name > div { flex: 1; min-width: 0; }
+.open-name h2 { margin: 0; font-size: 30px; font-weight: 750; line-height: 1.12; letter-spacing: -.015em; text-wrap: balance; overflow-wrap: anywhere; }
+.open-name h2.long { font-size: 25px; }
+.open-name p { margin: 5px 0 0; font-size: 14px; color: var(--text-2); text-wrap: pretty; overflow-wrap: anywhere; }
+@media (max-width: 759px) { .open-name { gap: 12px; } .open-name .mark { width: 44px; height: 44px; } .open-name h2 { font-size: 26px; } .open-name h2.long { font-size: 22px; } }
 .sheet.lift .detail { padding: 0 18px 40px; }
 .sheet.lift .stage { margin: 0 -18px; }
 @media (max-width: 759px) { .stage { height: min(37dvh, 64vw); } .sheet.lift { --head-h: 64px; } .sheet.lift .sheet-head { padding-top: 14px; } }
